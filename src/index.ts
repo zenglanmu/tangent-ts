@@ -3,7 +3,7 @@
 // This is the module the WebView loads. `scripts/build-vendor-plugin.sh` bundles
 // it with rolldown into `plugins/tch/dist/index.js` and copies that single ES
 // module to `apps/desktop-ui/public/plugins/tch.js`. The host only knows the
-// `decode(ArrayBuffer) -> ArrayBuffer` shape registered on a stable global.
+// `decode` / `extractSemantics` shapes registered on a stable global.
 //
 // ABI v1 keeps the v2 **records** frame unchanged and extends the **result**
 // frame with derived primitives. Decoders live in `bit-reader.ts`, `wall.ts`,
@@ -11,13 +11,18 @@
 // two-pass dispatch, diagnostics and the result frame. Openings cut wall gaps
 // and reference their imported 2D block for real door/window symbols; unknown
 // layouts are reported, never guessed.
+//
+// ADR 0030 D8 adds a second namespace, not an ABI break: `extractSemantics`
+// turns the same records frame into `YANE` semantics rows (see `semantics.ts`),
+// and `decode` dispatches `YAND` / `YANS` on the input magic. Both return the
+// unchanged `YANR` result frame.
 
 import { decodeArrow, decodeElevation, decodeMultiLeader } from './annotation.ts';
 import { decodeDrawingIndex, decodeDrawingName, decodeNorthThumb } from './annotation-symbol.ts';
 import { decodeBlockInsert } from './block-insert.ts';
 import { decodeModi, decodeRupture } from './break-line.ts';
 import { decodeColumn } from './column.ts';
-import { bump } from './diagnostics.ts';
+import { bump, formatCounts } from './diagnostics.ts';
 import { decodeAxisLabel, decodeDimension2, decodeRadiusDim } from './dimension.ts';
 import { decodeCornerWindow, decodeIndexPointer, decodeSection } from './index-symbol.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
@@ -28,6 +33,13 @@ import {
   replaceRecordCache,
   type VendorPluginHost,
 } from './properties.ts';
+import {
+  decodeSemanticsFrame,
+  encodeSemanticsFrame,
+  extractSemanticsFromRecords,
+  renderSemantics,
+  SEMANTICS_REQUEST_MAGIC,
+} from './semantics.ts';
 import type { DecodedEntity, Primitive, VendorRecord } from './types.ts';
 import { decodeLineStair, decodeRectStair } from './stair.ts';
 import { decodeText } from './text.ts';
@@ -46,13 +58,14 @@ const RESULT_STATUS_OK = 0;
 const RESULT_STATUS_UNSUPPORTED = 1;
 const MAX_DIAGNOSTICS = 16;
 const MAX_DIAGNOSTIC_BYTES = 512;
-const MAX_COUNT_LENGTH = 400;
 const MAX_RESULT_BYTES = 4 * 1024 * 1024;
 
 /** The plugin surface the host reads from the global registration below. */
 export interface VendorPlugin {
   readonly abiVersion: number;
   decode(records: ArrayBuffer): ArrayBuffer;
+  /** Import pass: records frame (`YAND`) → semantics frame (`YANE`). */
+  extractSemantics(records: ArrayBuffer): ArrayBuffer;
   /** Optional ABI v1 extension; the host calls it once at startup. */
   register?(host: VendorPluginHost): void;
 }
@@ -62,7 +75,11 @@ declare global {
   var __YACR_VENDOR_PLUGIN__: VendorPlugin | undefined;
 }
 
-/** The one export the host calls for decoding. */
+/**
+ * The one export the host calls for decoding. Dispatches on the input magic:
+ * `YAND` keeps the ABI v1 records → primitives pass byte-identical, `YANS`
+ * rebuilds the same primitives from persisted semantics (ADR 0030 D8).
+ */
 export function decode(records: ArrayBuffer): ArrayBuffer {
   // Cache the parsed records for the optional `properties`/`command` handlers.
   // The views keep the records frame alive; cost is bounded by the 64 MiB
@@ -70,6 +87,10 @@ export function decode(records: ArrayBuffer): ArrayBuffer {
   // cache empty, so stale handles can never resolve.
   clearRecordCache();
   try {
+    if (records.byteLength < 4) throw new Error('vendor.truncated');
+    if (new DataView(records).getUint32(0, true) === SEMANTICS_REQUEST_MAGIC) {
+      return decodeSemantics(records);
+    }
     if (records.byteLength < RECORDS_HEADER_BYTES) {
       throw new Error('vendor.truncated');
     }
@@ -91,6 +112,49 @@ export function decode(records: ArrayBuffer): ArrayBuffer {
     clearRecordCache();
     throw error;
   }
+}
+
+/**
+ * Import-pass semantics extraction (`YAND` → `YANE`). Header and record
+ * validation is the same as `decode`; the records cache is left untouched so a
+ * `decode`/`extractSemantics` pair keeps the property handlers resolving.
+ */
+export function extractSemantics(records: ArrayBuffer): ArrayBuffer {
+  if (records.byteLength < RECORDS_HEADER_BYTES) {
+    throw new Error('vendor.truncated');
+  }
+  const view = new DataView(records);
+  if (view.getUint32(0, true) !== RECORDS_MAGIC) {
+    throw new Error('vendor.bad_magic');
+  }
+  const abi = view.getUint32(4, true);
+  if (abi !== abiVersion) {
+    throw new Error(`vendor.unsupported_abi: ${abi}`);
+  }
+  const token = view.getBigUint64(8, true);
+  const generation = view.getBigUint64(16, true);
+  const recordCount = view.getUint32(24, true);
+  const parsed = parseRecords(view, 28, recordCount);
+  return encodeSemanticsFrame(token, generation, extractSemanticsFromRecords(parsed));
+}
+
+/** `YANS` → the unchanged `YANR` primitive result frame. */
+function decodeSemantics(frame: ArrayBuffer): ArrayBuffer {
+  const decoded = decodeSemanticsFrame(frame);
+  const rendered = renderSemantics(decoded);
+  const applied = rendered.entities.reduce(
+    (sum, entity) => sum + entity.primitives.length,
+    0,
+  );
+  const status = rendered.entities.length > 0 ? RESULT_STATUS_OK : RESULT_STATUS_UNSUPPORTED;
+  return buildResult(
+    decoded.token,
+    decoded.generation,
+    status,
+    applied,
+    rendered.entities,
+    rendered.diagnostics,
+  );
 }
 
 /** Read one u32 at `offset`, demanding that the frame contains it. */
@@ -365,19 +429,6 @@ function buildDiagnostics(
   return messages.slice(0, MAX_DIAGNOSTICS);
 }
 
-function formatCounts(counts: Map<string, number>): string {
-  const keys = [...counts.keys()].sort();
-  let text = '';
-  for (const key of keys) {
-    const piece = `${text.length > 0 ? ',' : ''}${key}=${counts.get(key) ?? 0}`;
-    if (text.length + piece.length > MAX_COUNT_LENGTH) {
-      return `${text},...`;
-    }
-    text += piece;
-  }
-  return text;
-}
-
 export function buildResult(
   token: bigint,
   generation: bigint,
@@ -540,4 +591,4 @@ export type {
 // the canvas bootstrap): a module script cannot hand its exports to the page, so
 // it registers the plugin surface on a stable global. The host validates the
 // shape before calling it.
-globalThis.__YACR_VENDOR_PLUGIN__ = { abiVersion, decode, register };
+globalThis.__YACR_VENDOR_PLUGIN__ = { abiVersion, decode, extractSemantics, register };

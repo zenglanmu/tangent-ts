@@ -115,3 +115,64 @@ at the start of every call, and leaves it empty when it throws. Memory is
 bounded by the records-frame limit (<= 64 MiB); record streams are views into
 that single `ArrayBuffer`, so the frame stays reachable until the next decode
 but is not copied.
+
+## Semantics frames (YANE / YANS)
+
+A second namespace, not a change to the ABI v1 records/result pair (ADR 0030
+D7/D8). It carries the DWG-version-independent semantics that `.ymodel`
+persists in `tables/vendor.json`.
+
+- `extractSemantics(recordsYAND) -> YANE`: import only. The plugin parses the
+  same records frame and returns one row per record; it emits no primitives.
+- `YANS`: the host builds it from `tables/vendor.json` on reopen and passes it
+  to `decode`. `decode` dispatches on the input magic (`YAND` / `YANS`) and
+  still returns the existing `YANR` primitive result.
+- Both directions use the same little-endian layout (different magic so a
+  direction mistake is refused):
+
+```
+u32 magic            // 0x59414E45 "YANE" (plugin -> host) or
+                     // 0x59414E53 "YANS" (host -> plugin)
+u32 abi = 1
+u64 token
+u64 generation
+u32 row_count
+per row:
+  u64 key            // pass-local key: the source handle on both paths
+  u64 source_handle
+  u32 row_len, row bytes   // UTF-8 JSON object, see below
+```
+
+`row` is the same object the host persists:
+
+```json
+{
+  "kind": "tch", "class": "TCH_WALL", "schema": 1,
+  "status": "ok", "diagnostics": [],
+  "source": { "handle": "2F", "dwg_version": 1027, "tch_base": 6,
+              "class_version": 1, "decoder": 1, "raw_sha256": "…（可选）" },
+  "units": { "scale": 100, "unit": "mm" },
+  "attributes": [ { "name": "MATERIAL", "type": "i32", "value": 60 } ],
+  "params": { "start": [0, 0, 0], "end": [4000, 0, 0], "left": 120, "right": 120, "height": 3000 },
+  "refs": [ { "role": "wall", "entity": "<id>", "handle": "1A2B" } ]
+}
+```
+
+Rules:
+
+- Rows are bounded (row <= 1 MiB, frame <= 32 MiB, rows <= 200,000); a row that
+  exceeds the bound is `status: "unsupported"` with a stable diagnostic, never
+  silently dropped.
+- `schema` is the vendor semantics version. The plugin refuses a row with
+  `schema > max` using `vendor.semantics.unsupported_schema`; it never renders
+  an empty success. Within one major, new fields are additive and defaulted;
+  renaming/removing a field bumps the major.
+- `status: "unsupported"` is not an error: it records a record the decoder
+  already refuses. `diagnostics` preserves the import-time reason codes.
+- `key` is opaque to the plugin: it is echoed in the primitive result group so
+  the host can attach primitives to the right entity. The host resolves the
+  pass-local key; the plugin never invents a persistent id.
+- The host validates the row count, token/generation, UTF-8 JSON, and bounds
+  before writing `tables/vendor.json`. A semantics validation failure is
+  reported as `vendor.semantics.*` and does not block the primitive display
+  pass or write a partial table.

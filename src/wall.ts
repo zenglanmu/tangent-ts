@@ -11,6 +11,8 @@ export interface WallData {
   start: Point3; end: Point3; left: number; right: number; height: number;
   joins: number[]; openings: number; length: number;
   angle: number; material: number; insulation: number;
+  /** Drawing scale from the base-6 header (provenance, not applied here). */
+  scale: number;
 }
 
 export function parseWall(record: VendorRecord, reasons: Map<string, number>): WallData | null {
@@ -102,7 +104,7 @@ export function parseWall(record: VendorRecord, reasons: Map<string, number>): W
     bump(reasons, 'vendor.tch.wall_geometry_invalid');
     return null;
   }
-  return { start, end, left, right, height, joins, openings, length, angle, material, insulation };
+  return { start, end, left, right, height, joins, openings, length, angle, material, insulation, scale };
 }
 
 /** Build the wall body, splitting both sides around merged opening intervals. */

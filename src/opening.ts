@@ -23,6 +23,10 @@ export interface OpeningData {
   wall: bigint;
   cut: OpeningCut;
   block2d: bigint;
+  /** 3D symbol block (0 = none); not rendered here, persisted as a ref. */
+  block3d: bigint;
+  /** Style record (0 = none); not rendered here, persisted as a ref. */
+  style: bigint;
   kind: number;
   mirror: number;
   angle: number;
@@ -39,6 +43,8 @@ export interface OpeningData {
   segments: OpeningSegment[];
   /** Composite (`kind === 8`) children; empty for every other kind. */
   parts: OpeningData[];
+  /** Drawing scale from the base-6 header (provenance, not applied here). */
+  scale: number;
 }
 
 /**
@@ -85,7 +91,7 @@ export function decodeOpening(
   const fields = readOpeningFields(main, classText, reasons);
   if (fields === null || !validOpening(fields, reasons)) return null;
 
-  const partFields: Array<{ fields: OpeningFields; handles: number }> = [];
+  const partFields: Array<{ fields: OpeningFields; handles: number; scale: number }> = [];
   if (fields.kind === 8) {
     if (main.readByte() !== 0) {
       bump(reasons, 'vendor.tch.opening_group_version');
@@ -118,7 +124,7 @@ export function decodeOpening(
         bump(reasons, 'vendor.tch.opening_group_part_kind');
         return null;
       }
-      partFields.push({ fields: part, handles: partBase.handles });
+      partFields.push({ fields: part, handles: partBase.handles, scale: partBase.scale });
     }
   }
 
@@ -132,13 +138,13 @@ export function decodeOpening(
   const handles = reader(record.handleStream, record.handleBits, record.handleSkipBits);
   for (let index = 0; index < handleCount; index += 1) handles.readHandle(record.handle);
   const block2d = handles.readHandle(record.handle);
-  handles.readHandle(record.handle);
+  const block3d = handles.readHandle(record.handle);
   const wall = handles.readHandle(record.handle);
   if (wall === 0n) {
     bump(reasons, 'vendor.tch.opening_no_wall');
     return null;
   }
-  handles.readHandle(record.handle); // style
+  const style = handles.readHandle(record.handle); // style
   for (let index = 0; index < 4; index += 1) handles.readHandle(record.handle);
 
   // Group parts: `4 + partBase.handleCount` slots, then the part's own handles.
@@ -146,18 +152,20 @@ export function decodeOpening(
   for (const part of partFields) {
     for (let index = 0; index < 4 + part.handles; index += 1) handles.readHandle(record.handle);
     const partBlock2d = handles.readHandle(record.handle);
-    handles.readHandle(record.handle);
+    const partBlock3d = handles.readHandle(record.handle);
     const partWall = handles.readHandle(record.handle);
-    handles.readHandle(record.handle); // style
+    const partStyle = handles.readHandle(record.handle); // style
     for (let index = 0; index < 4; index += 1) handles.readHandle(record.handle);
     if (partBlock2d === 0n) {
       bump(reasons, 'vendor.tch.opening_group_part_block_missing');
       return null;
     }
-    parts.push(buildOpening(part.fields, partBlock2d, partWall, []));
+    parts.push(buildOpening(
+      part.fields, partBlock2d, partBlock3d, partWall, partStyle, [], part.scale,
+    ));
   }
 
-  return buildOpening(fields, block2d, wall, parts);
+  return buildOpening(fields, block2d, block3d, wall, style, parts, scale);
 }
 
 interface OpeningFields {
@@ -291,13 +299,18 @@ function validOpening(fields: OpeningFields, reasons: Map<string, number>): bool
 function buildOpening(
   fields: OpeningFields,
   block2d: bigint,
+  block3d: bigint,
   wall: bigint,
+  style: bigint,
   parts: OpeningData[],
+  scale: number,
 ): OpeningData {
   return {
     wall,
     cut: { x: fields.position.x, y: fields.position.y, width: fields.width },
     block2d,
+    block3d,
+    style,
     kind: fields.kind,
     mirror: fields.mirror,
     angle: fields.angle,
@@ -313,6 +326,7 @@ function buildOpening(
     flags: fields.flags,
     segments: fields.segments,
     parts,
+    scale,
   };
 }
 

@@ -15,18 +15,43 @@ refusals through the registration extension below.
 ```ts
 export const abiVersion: 1;
 export function decode(records: ArrayBuffer): ArrayBuffer;
+/** Import pass: records frame (`YAND`) -> semantics frame (`YANE`). */
+export function extractSemantics(records: ArrayBuffer): ArrayBuffer;
 
 // Optional extension; hosts that do not call it keep only `decode`.
 export function register(host: VendorPluginHost): void;
 ```
 
 The built module also registers itself on
-`globalThis.__YACR_VENDOR_PLUGIN__ = { abiVersion, decode, register }`; the host
-validates that global before use.
+`globalThis.__YACR_VENDOR_PLUGIN__ = { abiVersion, decode, extractSemantics, register }`;
+the host validates that global before use.
 
 The binary frames are specified in [docs/abi-v1.md](docs/abi-v1.md). The result
 frame contains entity groups and primitives (lines/segments/arcs/circles/text/
 block inserts), with `applied` equal to the primitive count.
+
+## Semantics frames (ADR 0030 D7/D8)
+
+`extractSemantics(YAND) -> YANE` is the import pass for `tables/vendor.json`: one
+row per record, carrying **source parameters** instead of display primitives.
+`decode` dispatches on the input magic, so `decode(YANS) -> YANR` rebuilds the
+same primitive result from those rows on reopen. `YANE`/`YANS` are a second
+namespace: the ABI v1 records/result pair is unchanged.
+
+- P0 classes: `TCH_WALL`, `TCH_OPENING` (including composite `parts` and
+  wall/2D-block/3D-block/style refs), `TCH_TEXT`/`TCH_MTEXT`, and
+  `TCH_BLOCK_INSERT` (origin/scale/rotation/normal plus the block ref).
+- Every other class is `status: "unsupported"` with
+  `vendor.tch.semantics_not_implemented` and empty `params`; nothing is guessed
+  and P1 can extend coverage without changing the frame.
+- Cut wall polygons are never persisted: `renderSemantics` recomputes the
+  wall/opening cuts from the opening rows, so deleting an opening updates the
+  wall.
+- Limits: row <= 1 MiB, frame <= 32 MiB, rows <= 200,000. Truncation, trailing
+  bytes, wrong magic, ABI/token/generation mismatch, non-UTF-8 rows and
+  `schema > 1` (`vendor.semantics.unsupported_schema`) are refused, never
+  repaired. A row that would exceed a bound is downgraded to `status:
+  "unsupported"` with a stable diagnostic instead of being dropped.
 
 ## Optional registration extension
 
@@ -130,6 +155,9 @@ Integration/contract tests live in the host repository:
 - `apps/desktop-ui/test/vendor-plugin.test.ts` — frame header, token/generation
   echo, records-frame validation, primitive result frame, and the base-6
   `TCH_WALL` / `TCH_COLUMN` decoders.
+- `apps/desktop-ui/test/vendor-plugin-semantics.test.ts` — `extractSemantics`
+  rows (wall/opening/text/block-insert, unsupported classes) and the
+  `decode(YANS)` / `decode(YAND)` primitive equivalence plus frame rejections.
 - `apps/desktop-ui/test/stacking-regression.test.ts` — display ordering with
   vendor-derived primitives.
 

@@ -20,6 +20,9 @@ export interface TextData {
   wrapWidth: number;
   attachment: number;
   text: string;
+  /** Body version (1..2) and base-6 drawing scale, for provenance only. */
+  version: number;
+  scale: number;
 }
 
 /** Parse and validate `TCH_TEXT` / `TCH_MTEXT` fields without building primitives. */
@@ -123,6 +126,8 @@ export function parseText(
     wrapWidth,
     attachment,
     text: value,
+    version,
+    scale,
   };
 }
 

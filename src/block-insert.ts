@@ -3,6 +3,7 @@
 // symbols use; the host resolves and expands the imported block definition.
 // Mirror of MiniCAD `Tch::DecodeBlockInsert`.
 import { MAX_POINT_ABS, reader } from './bit-reader.ts';
+import type { Point3 } from './bit-reader.ts';
 import { readBase6 } from './base6.ts';
 import { bump } from './diagnostics.ts';
 import type { Primitive, VendorRecord } from './types.ts';
@@ -13,14 +14,26 @@ const MAX_OWNED_ENTITIES = 100000;
 const CLASS_VERSION_MAX = 4;
 const NORMAL_EPSILON = 1e-12;
 
+export interface BlockInsertData {
+  origin: Point3;
+  scale: Point3;
+  rotation: number;
+  normal: Point3;
+  block: bigint;
+  /** Tianzheng class version byte (0..4). */
+  version: number;
+  /** Base-6 drawing scale when the tail is present, for provenance only. */
+  baseScale?: number;
+}
+
 /**
- * Decode one block insert. Returns a single derived block primitive or `null`
- * for an unsupported version/layout; short reads throw `vendor.truncated`.
+ * Parse one block insert and expose the parsed values. Returns `null` for an
+ * unsupported version/layout; short reads throw `vendor.truncated`.
  */
-export function decodeBlockInsert(
+export function parseBlockInsert(
   record: VendorRecord,
   reasons: Map<string, number>,
-): Primitive[] | null {
+): BlockInsertData | null {
   if (record.dwgVersion < MIN_DWG_VERSION || record.dwgVersion > MAX_DWG_VERSION) {
     bump(reasons, 'vendor.tch.block_insert_unsupported_version');
     return null;
@@ -78,9 +91,10 @@ export function decodeBlockInsert(
   // scale, empty property bag). MiniCAD only checks that the cursor stays
   // inside the stream; consuming the header keeps the exact-end check
   // meaningful instead of accepting arbitrary trailing bits.
+  let baseScale: number | undefined;
   if (main.remaining > 0) {
     try {
-      readBase6(main);
+      baseScale = readBase6(main).scale;
     } catch (error) {
       if (error instanceof Error && error.message === 'vendor.truncated') throw error;
       bump(reasons, 'vendor.tch.block_insert_layout');
@@ -115,5 +129,32 @@ export function decodeBlockInsert(
     return null;
   }
 
-  return [{ kind: 5, block, origin, scale: { x, y, z }, rotation }];
+  return {
+    origin,
+    scale: { x, y, z },
+    rotation,
+    normal,
+    block,
+    version,
+    baseScale,
+  };
+}
+
+/**
+ * Decode one block insert. Returns a single derived block primitive or `null`
+ * for an unsupported version/layout; short reads throw `vendor.truncated`.
+ */
+export function decodeBlockInsert(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): Primitive[] | null {
+  const data = parseBlockInsert(record, reasons);
+  if (!data) return null;
+  return [{
+    kind: 5,
+    block: data.block,
+    origin: data.origin,
+    scale: data.scale,
+    rotation: data.rotation,
+  }];
 }
