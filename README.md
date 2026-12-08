@@ -117,22 +117,26 @@ T30 cipher bodies (base 9…14) are refused with a stable
 `vendor.tch.*_cipher_unsupported` / `*_unsupported_base` reason, never guessed.
 
 The real `test-tangent-hvac.dwg` fixture is **AC1018 (R2004)** with 5,366 vendor
-records. The plugin decodes 2,631 entities / 7,813 primitives:
+records. The plugin decodes 3,434 entities / 8,616 primitives:
 
 | group | decoded |
 |---|---|
 | text / annotation | `TCH_TEXT` 286, `TCH_MTEXT` 61, `TCH_ARROW` 16, `TCH_MULTILEADER` 121, `TCH_DIMENSION2` 106, `TCH_DRAWINGNAME` 25, `TCH_RUPTURE` 23 |
 | HVAC | `TCH_DBHVACDUCT` 657 (+79 vertical risers with no plan rectangle → `no_display`), `TCH_DBHFITTING` 1,126 (+32 riser flanges/other no-display), `TCH_HVACDIMENSION` 210 |
+| pipe | `TCH_PIPE` 803 (line/arc/riser circle + diameter label); `TCH_PIPEFITTING` 1,148 validated as `no_display` (the connected pipes own the visible geometry) |
 
 R2004 HVAC/equipment records merge the base and class maps into the single block
 after the bag; the class decoder uses that map and consumes a short
 version/edge tail. `TCH_HVACDIMENSION` style 1 in this sample is the same
 single-line label as style 0 plus a leader to `Pt7` (style 4 keeps the 2×2
-table). Pipe/equipment classes (`TCH_PIPE`, `TCH_PIPEFITTING`, `TCH_PIPEVALVE`,
-`TCH_EQUIPMENT`, `TCH_DBHEQUIPMENT`) are still outside this plugin's class set
-and stay explicit `unsupported`. The AC1027 fixture carries none of the HVAC
-classes, so their AC1027 contract tests are synthetic; the AC1018 sample
-provides the real inline/merged-map evidence.
+table). `TCH_PIPE` / `TCH_PIPEFITTING` now decode; equipment and valves
+(`TCH_EQUIPMENT` 46, `TCH_PIPEVALVE` 8) use a post-node field layout that the
+reference does not cover and stay explicit `unsupported`, and the 617
+`TCH_DBHEQUIPMENT` records have no MiniCAD decoder at all.
+The AC1027 fixture carries none of the HVAC/pipe classes, so their AC1027
+contract tests are synthetic; the AC1018 sample provides the real
+inline/merged-map and pipe evidence. Pipes are persisted through
+`extractSemantics` / `decode(YANS)`.
 
 `TCH_BLOCK_INSERT` and the door/window symbols emit a block reference by
 **source handle** (kind 5); the host resolves it through

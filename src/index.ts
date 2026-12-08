@@ -28,6 +28,7 @@ import { decodeCurveMesh } from './curve-mesh.ts';
 import { decodeHvacDimension, decodeHvacDuct, decodeHvacFitting } from './hvac.ts';
 import { decodeCornerWindow, decodeIndexPointer, decodeSection } from './index-symbol.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
+import { decodeEquipment, decodePipe, decodePipeFitting, decodePipeValve } from './pipe.ts';
 import type { OpeningCut, OpeningData } from './opening.ts';
 import {
   clearRecordCache,
@@ -343,6 +344,16 @@ function decodeRecords(
         primitives = decodeHvacDimension(record, reasons);
       } else if (record.className === 'TCH_CURVEMESH2') {
         primitives = decodeCurveMesh(record, reasons);
+      } else if (record.className === 'TCH_PIPE' || record.className === 'TCH_DOUBLELINEPIPE') {
+        primitives = decodePipe(record, reasons);
+      } else if (record.className === 'TCH_PIPEFITTING') {
+        primitives = decodePipeFitting(record, reasons);
+      } else if (record.className === 'TCH_EQUIPMENT') {
+        primitives = decodeEquipment(record, reasons);
+      } else if (record.className === 'TCH_PIPEVALVE') {
+        primitives = decodePipeValve(record, reasons);
+      } else if (record.className === 'TCH_DBHEQUIPMENT') {
+        bump(reasons, 'vendor.tch.dbhequipment_no_decoder');
       }
       // Every record lands in exactly one bucket: it produced display
       // primitives, it is valid but draws nothing (for example a revision-cloud
@@ -403,6 +414,12 @@ function failurePrefix(className: string): string {
     case 'TCH_DBHFITTING': return 'vendor.tch.hvacfitting';
     case 'TCH_HVACDIMENSION': return 'vendor.tch.hvacdimension';
     case 'TCH_CURVEMESH2': return 'vendor.tch.curvemesh';
+    case 'TCH_PIPE':
+    case 'TCH_DOUBLELINEPIPE': return 'vendor.tch.pipe';
+    case 'TCH_PIPEFITTING': return 'vendor.tch.pipefitting';
+    case 'TCH_EQUIPMENT': return 'vendor.tch.equipment';
+    case 'TCH_PIPEVALVE': return 'vendor.tch.pipevalve';
+    case 'TCH_DBHEQUIPMENT': return 'vendor.tch.dbhequipment';
     default: return 'vendor.tch.text';
   }
 }

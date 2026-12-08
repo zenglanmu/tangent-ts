@@ -20,6 +20,8 @@ import { buildCurveMesh, parseCurveMesh } from './curve-mesh.ts';
 import type { CurveMeshData } from './curve-mesh.ts';
 import { bump, formatCounts } from './diagnostics.ts';
 import { buildHvacDimension, buildHvacDuct, buildHvacFitting, parseHvacDimension, parseHvacDuct, parseHvacFitting } from './hvac.ts';
+import { buildPipe, parsePipe } from './pipe.ts';
+import type { PipeData } from './pipe.ts';
 import type { HvacDimension, HvacFitting, HvacFittingKind } from './hvac.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
 import type { OpeningCut, OpeningData, OpeningSegment } from './opening.ts';
@@ -236,6 +238,9 @@ function extractParams(
       return hvacDimensionSemantics(record, reasons);
     case 'TCH_CURVEMESH2':
       return curveMeshSemantics(record, reasons);
+    case 'TCH_PIPE':
+    case 'TCH_DOUBLELINEPIPE':
+      return pipeSemantics(record, reasons);
     default:
       return null;
   }
@@ -434,6 +439,37 @@ function hvacDimensionSemantics(
       scale: data.scale,
       style: data.style,
       values: data.values.slice(),
+    },
+    refs: [],
+  };
+}
+
+function pipeSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parsePipe(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: scaleUnits(data.scale),
+    params: {
+      start: pointJson(data.start),
+      end: pointJson(data.end),
+      sweep: data.sweep,
+      riserRadius: data.riserRadius,
+      diameter: data.diameter,
+      label: data.label,
+      labelX: data.labelX,
+      labelY: data.labelY,
+      labelHeight: data.labelHeight,
+      labelPrefix: data.labelPrefix,
+      labelSuffix: data.labelSuffix,
+      visibleMiddle: data.visibleMiddle,
+      visibleLength: data.visibleLength,
+      width: data.width,
+      bendRatio: data.bendRatio,
+      doubleLine: data.doubleLine,
     },
     refs: [],
   };
@@ -706,6 +742,18 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
         primitivesByIndex.set(index, buildHvacDimension(dimension));
         return;
       }
+      case 'TCH_PIPE':
+      case 'TCH_DOUBLELINEPIPE': {
+        const pipe = pipeFromRow(row);
+        const primitives = pipe ? buildPipe(pipe) : null;
+        if (primitives === null) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, primitives);
+        return;
+      }
       case 'TCH_CURVEMESH2': {
         const mesh = curveMeshFromRow(row);
         const primitives = mesh ? buildCurveMesh(mesh) : null;
@@ -960,6 +1008,34 @@ function hvacFittingFromRow(row: SemanticsRow): HvacFitting | null {
     roundEnd: params.roundEnd === true,
     axis,
     planar: params.planar !== false,
+  };
+}
+
+function pipeFromRow(row: SemanticsRow): PipeData | null {
+  const params = asParams(row.params);
+  const start = pointFrom(params.start);
+  const end = pointFrom(params.end);
+  const scale = numberFrom(params.scale) ?? unitScale(row.units);
+  const sweep = numberFrom(params.sweep) ?? 0;
+  if (!start || !end || !(scale > 0)) return null;
+  return {
+    start,
+    end,
+    sweep,
+    riserRadius: numberFrom(params.riserRadius) ?? 0,
+    diameter: numberFrom(params.diameter) ?? 0,
+    scale,
+    label: params.label === true,
+    labelX: numberFrom(params.labelX) ?? 0,
+    labelY: numberFrom(params.labelY) ?? 0,
+    labelHeight: numberFrom(params.labelHeight) ?? 3,
+    labelPrefix: typeof params.labelPrefix === 'string' ? params.labelPrefix : '',
+    labelSuffix: typeof params.labelSuffix === 'string' ? params.labelSuffix : '',
+    visibleMiddle: numberFrom(params.visibleMiddle) ?? 0,
+    visibleLength: numberFrom(params.visibleLength) ?? 0,
+    width: numberFrom(params.width) ?? 0,
+    bendRatio: numberFrom(params.bendRatio) ?? 1,
+    doubleLine: params.doubleLine === true,
   };
 }
 
