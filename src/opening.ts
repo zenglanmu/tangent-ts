@@ -1,8 +1,8 @@
 // `TCH_OPENING`: base-6 fields, owning wall, 2D block, band-window segments and
 // composite (group) parts.
-import { MAX_POINT_ABS, reader, skipPropertyBag } from './bit-reader.ts';
+import { MAX_POINT_ABS, reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
-import { consumeTexts, readBase6, ClassText } from './base6.ts';
+import { readBase6, ClassText, openRecord } from './base6.ts';
 import { add, bump } from './diagnostics.ts';
 import { bulgeArc } from './geometry.ts';
 import type { Primitive } from './types.ts';
@@ -56,37 +56,18 @@ export function decodeOpening(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): OpeningData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-
-  const base = main.readByte();
-  if (base !== 6) {
-    bump(reasons, 'vendor.tch.opening_unsupported_base');
-    return null;
-  }
-  const scale = main.readBitDouble();
-  main.readBitDouble(); // second value of ReadTchBase (ignored)
-  const baseFlags = main.readByte();
-  let handleCount = 0;
-  if ((baseFlags & 1) !== 0) handleCount += main.readByte();
-  if ((baseFlags & 2) !== 0) handleCount += main.readByte();
-  if (!Number.isFinite(scale) || scale <= 0) {
+  const streams = openRecord(record);
+  const main = streams.main;
+  let base;
+  try {
+    base = readBase6(streams);
+  } catch {
     bump(reasons, 'vendor.tch.opening_header_mismatch');
     return null;
   }
-  if (record.dwgVersion < 1021) {
-    bump(reasons, 'vendor.tch.opening_text_stream_unsupported');
-    return null;
-  }
-  const bag = skipPropertyBag(main, null, 0);
-  handleCount += bag.handles;
-
-  // Synthetic contract records may omit the text stream entirely; real TCH
-  // records always carry one (AC1027). A missing stream means no strings.
-  const text = record.textBits > 0
-    ? reader(record.text, record.textBits, record.textSkipBits)
-    : null;
-  if (text) consumeTexts(text, bag.texts);
-  const classText = text ? new ClassText(text) : null;
+  const scale = base.scale;
+  let handleCount = base.handles;
+  const classText = new ClassText(streams.text);
 
   const fields = readOpeningFields(main, classText, reasons);
   if (fields === null || !validOpening(fields, reasons)) return null;
@@ -116,8 +97,13 @@ export function decodeOpening(
         bump(reasons, 'vendor.tch.opening_group_header');
         return null;
       }
-      const partBase = readBase6(main);
-      if (text) consumeTexts(text, partBase.texts);
+      let partBase;
+      try {
+        partBase = readBase6(streams);
+      } catch {
+        bump(reasons, 'vendor.tch.opening_group_part_base');
+        return null;
+      }
       const part = readOpeningFields(main, classText, reasons);
       if (part === null || !validOpening(part, reasons)) return null;
       if (part.kind !== 0 && part.kind !== 1) {
@@ -198,7 +184,7 @@ const GROUP_PART_PREFIXES = [
 /** MiniCAD `Detail::ReadOpeningFields` (version 2..5). */
 function readOpeningFields(
   main: BitReader,
-  classText: ClassText | null,
+  classText: ClassText,
   reasons: Map<string, number>,
 ): OpeningFields | null {
   const version = main.readByte();
@@ -214,7 +200,7 @@ function readOpeningFields(
   const mirror = main.readByte();
   const kind = main.readByte();
   main.readBitDouble(); // unused
-  const label = classText ? classText.next() : '';
+  const label = classText.next();
   const labelX = main.readBitDouble();
   const labelY = main.readBitDouble();
   main.readBitDouble();
@@ -256,7 +242,7 @@ function readOpeningFields(
     main.readBitLong();
     main.readBitShort();
     main.readBit();
-    if (classText) classText.next();
+    classText.next();
     for (let index = 0; index < 4; index += 1) main.readBitDouble();
   }
   if (version > 3) main.readBitDouble();

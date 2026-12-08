@@ -1,5 +1,6 @@
 // `TCH_WALL`: base-6 protected geometry and opening-driven side/jamb cuts.
 import { MAX_POINT_ABS, reader } from './bit-reader.ts';
+import { readVariableText } from './t20.ts';
 import type { Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import type { OpeningCut } from './opening.ts';
@@ -83,6 +84,9 @@ export function parseWall(record: VendorRecord, reasons: Map<string, number>): W
   ];
   const signatureByte = main.readByte();
   const signatureBits = main.readBits(3);
+  // R2004 walls carry one inline string after the signature (MiniCAD
+  // `ReadVariableText`); the value is not used by the display builder.
+  if (record.dwgVersion < 1021) readVariableText(main, record.dwgVersion);
   // Trailing bytes are padding (observed 0); the record must still end exactly.
   while (main.remaining >= 8) main.readByte();
   if (signatureByte !== 0 || signatureBits !== 2 || main.remaining !== 0) {

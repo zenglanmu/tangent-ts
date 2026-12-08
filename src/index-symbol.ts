@@ -7,12 +7,12 @@
 // switch; when a version-2 record could select the new style this is recorded
 // with `vendor.tch.section_style_default` instead of guessing. Anything else
 // unsupported is an explicit reason, never a guessed success.
-import { consumeTexts, readBase6, readSymbolBase6, textStream, ClassText } from './base6.ts';
+import { readBase6, readSymbolBase6, ClassText, openRecord } from './base6.ts';
 import type { SymbolBase6, TchBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import { text } from './geometry.ts';
+import type { T20Streams } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
 const MAX_POINT_ABS = 1e12;
@@ -130,12 +130,12 @@ function circlePrimitive(cx: number, cy: number, radius: number): Primitive | nu
 }
 
 function symbolBase(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): SymbolBase6 | null {
   try {
-    return readSymbolBase6(main);
+    return readSymbolBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -144,12 +144,12 @@ function symbolBase(
 }
 
 function base6(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): TchBase6 | null {
   try {
-    return readBase6(main);
+    return readBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -175,12 +175,11 @@ function decodeSectionData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): SectionData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.section_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.section_layout');
   if (!base) return null;
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const version = main.readByte();
   if (version < 1 || version > 2) {
@@ -337,8 +336,9 @@ function decodeIndexPointerData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): IndexPointerData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.indexpointer_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.indexpointer_layout');
   if (!base) return null;
 
   const version = main.readByte();
@@ -360,8 +360,14 @@ function decodeIndexPointerData(
     const radius = main.readBitDouble();
     const run = main.readBitDouble();
     const mark = main.readBitDouble();
+    const classText = new ClassText(streams.text);
+    const number = classText.next();
+    const sheet = classText.next();
+    const above = classText.next();
+    const below = classText.next();
     const list1 = main.readByte();
     const list2 = main.readByte();
+    for (let index = 0; index < list1 + list2; index += 1) classText.next();
     main.readBitDouble();
     main.readBitDouble();
     main.readByte();
@@ -377,19 +383,11 @@ function decodeIndexPointerData(
       main.readBitDouble();
     }
     main.readBitDouble();
+    classText.next();
     if (main.remaining !== 0) {
       bump(reasons, 'vendor.tch.indexpointer_layout');
       return null;
     }
-
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    const classText = new ClassText(textReader);
-    const number = classText.next();
-    const sheet = classText.next();
-    const above = classText.next();
-    const below = classText.next();
-    for (let index = 0; index < list1 + list2 + 1; index += 1) classText.next();
 
     const values = [pointX, pointY, cornerX, cornerY, radius, run, mark];
     if (!values.every(finite) || !(base.scale > 0) || !(base.textHeight > 0) || !(radius > 0)) {
@@ -525,8 +523,15 @@ function decodeCornerWindowData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): CornerWindowData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = base6(main, reasons, 'vendor.tch.cornerwindow_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  if (record.dwgVersion < 1021) {
+    // MiniCAD refuses R2004 corner windows: the label position in the inline
+    // main stream is not verified.
+    bump(reasons, 'vendor.tch.cornerwindow_unsupported_version');
+    return null;
+  }
+  const base = base6(streams, reasons, 'vendor.tch.cornerwindow_layout');
   if (!base) return null;
 
   const version = main.readByte();
@@ -582,9 +587,7 @@ function decodeCornerWindowData(
       return null;
     }
 
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    const classText = new ClassText(textReader);
+    const classText = new ClassText(streams.text);
     const label = classText.next();
 
     const values = [

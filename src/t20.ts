@@ -92,11 +92,16 @@ export interface T20Streams {
 
 /** Open the main/text streams at the class body. */
 export function openT20Streams(record: VendorRecord): T20Streams {
+  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  return openT20StreamsAt(record, main);
+}
+
+/** Wrap an already-positioned main reader (e.g. after an inherited prefix). */
+export function openT20StreamsAt(record: VendorRecord, main: BitReader): T20Streams {
   if (record.dwgVersion < 1015) {
     layout('vendor.tch.version_unsupported');
   }
   const inline = record.dwgVersion < INLINE_TEXT_BELOW;
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
   const text = inline
     ? new TextCursor(main, true, record.dwgVersion)
     : new TextCursor(reader(record.text, record.textBits, record.textSkipBits), false, record.dwgVersion);
@@ -110,6 +115,14 @@ export interface T20Base {
   handles: number;
   /** Text slots consumed by the base (count only). */
   texts: number;
+  /**
+   * The map immediately after the field bag.
+   *
+   * For most AC1027/AC1018 classes this is the shared (usually empty) base map.
+   * In the real R2004 HVAC/equipment records it is the class map itself; the
+   * class readers then use this map and parse only the short tail.
+   */
+  map: XDataMap;
 }
 
 /**
@@ -137,16 +150,28 @@ export function readT20Base(streams: T20Streams): T20Base {
   handles += bag.handles;
   let texts = bag.texts;
 
-  const map = readXDataMap(main, text);
-  handles += map.handles;
-  texts += map.texts;
+  // Synthetic records and some old objects omit the block entirely; the real
+  // AC1018/AC1027 records always carry one (empty for non-HVAC classes).
+  let map = new XDataMap();
+  if (peekIsMapStart(text)) {
+    const parsed = readXDataMap(main, text);
+    handles += parsed.handles;
+    texts += parsed.texts;
+    map = parsed.map;
+  }
 
   if (version === 8) {
     // Inline GUID after the map, in the main stream even on R2007+.
     readVariableText(main, dwgVersion);
   }
   // `TchBase.Scale` may legitimately be 0; callers fall back to 100 explicitly.
-  return { version, scale: Number.isFinite(scale) ? scale : 0, handles, texts };
+  return {
+    version,
+    scale: Number.isFinite(scale) ? scale : 0,
+    handles,
+    texts,
+    map,
+  };
 }
 
 /**
@@ -215,6 +240,18 @@ function readBag(main: BitReader, text: TextCursor, depth = 0): { handles: numbe
     }
   }
   return { handles, texts };
+}
+
+/** `true` when the next text string is the map BEGIN sentinel, without consuming it. */
+function peekIsMapStart(text: TextCursor): boolean {
+  const position = text.reader.position;
+  try {
+    return text.next() === DATAMAP_BEGIN;
+  } catch {
+    return false;
+  } finally {
+    text.reader.position = position;
+  }
 }
 
 export interface XDataValue {

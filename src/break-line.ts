@@ -5,12 +5,12 @@
 // (`DecodeModi` / `BuildModi`). Real records start with base 6 / AC1027 and
 // must consume the main stream exactly; every other class-body version or
 // layout is an explicit unsupported layout, never a guessed success.
-import { consumeTexts, readBase6, readSymbolBase6, textStream, ClassText } from './base6.ts';
+import { readBase6, readSymbolBase6, ClassText, openRecord } from './base6.ts';
 import type { TchBase6, SymbolBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
 import type { Point3 } from './bit-reader.ts';
 import { bump } from './diagnostics.ts';
 import { bulgeArc } from './geometry.ts';
+import type { T20Streams } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
 const MAX_POINT_ABS = 1e12;
@@ -34,9 +34,9 @@ function validPoint(p: Point3): boolean {
 }
 
 /** `readBase6`, treating an unsupported base layout as one stable reason. */
-function parseBase(main: ReturnType<typeof reader>, reasons: Map<string, number>, reason: string): TchBase6 | null {
+function parseBase(streams: T20Streams, reasons: Map<string, number>, reason: string): TchBase6 | null {
   try {
-    return readBase6(main);
+    return readBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -46,12 +46,12 @@ function parseBase(main: ReturnType<typeof reader>, reasons: Map<string, number>
 
 /** `readSymbolBase6`, treating an unsupported symbol base layout as one reason. */
 function parseSymbolBase(
-  main: ReturnType<typeof reader>,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): SymbolBase6 | null {
   try {
-    return readSymbolBase6(main);
+    return readSymbolBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -73,8 +73,9 @@ interface RuptureData {
 }
 
 function decodeRuptureData(record: VendorRecord, reasons: Map<string, number>): RuptureData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = parseBase(main, reasons, 'vendor.tch.rupture_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = parseBase(streams, reasons, 'vendor.tch.rupture_layout');
   if (!base) return null;
 
   const version = main.readByte();
@@ -175,13 +176,12 @@ interface ModiData {
 }
 
 function decodeModiData(record: VendorRecord, reasons: Map<string, number>): ModiData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = parseSymbolBase(main, reasons, 'vendor.tch.modi_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = parseSymbolBase(streams, reasons, 'vendor.tch.modi_layout');
   if (!base) return null;
 
-  const text = textStream(record);
-  consumeTexts(text, base.texts);
-  const classText = new ClassText(text);
+  const classText = new ClassText(streams.text);
 
   const version = main.readByte();
   if (version !== 1) {

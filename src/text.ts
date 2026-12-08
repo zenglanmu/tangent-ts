@@ -1,7 +1,6 @@
 // `TCH_TEXT` / `TCH_MTEXT`: base-6 text fields. `TCH_MTEXTNEW` is unsupported.
-import { readText, reader, skipPropertyBag } from './bit-reader.ts';
 import type { Point3 } from './bit-reader.ts';
-import { ClassText } from './base6.ts';
+import { ClassText, openRecord, readBase6 } from './base6.ts';
 import { bump } from './diagnostics.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
@@ -30,28 +29,15 @@ export function parseText(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): TextData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-
-  const base = main.readByte();
-  if (base !== 6) {
-    bump(reasons, 'vendor.tch.text_unsupported_base');
-    return null;
-  }
-  const scale = main.readBitDouble();
-  main.readBitDouble(); // second value of ReadTchBase (ignored)
-  const flags = main.readByte();
-  if ((flags & 1) !== 0) main.readByte();
-  if ((flags & 2) !== 0) main.readByte();
-  if (!Number.isFinite(scale) || scale <= 0) {
-    bump(reasons, 'vendor.tch.text_geometry_invalid');
-    return null;
-  }
-  if (record.dwgVersion < 1021) {
-    // Pre-R2007 text is inline in `main`; this layout is not verified here.
+  const streams = openRecord(record);
+  const main = streams.main;
+  let scale: number;
+  try {
+    scale = readBase6(streams).scale;
+  } catch {
     bump(reasons, 'vendor.tch.text_layout');
     return null;
   }
-  const bag = skipPropertyBag(main, null, 0);
 
   const version = main.readByte();
   if (version < 1 || version > 2) {
@@ -59,10 +45,9 @@ export function parseText(
     return null;
   }
 
-  // Base text slots come first; the text value is the next string.
-  const text = reader(record.text, record.textBits, record.textSkipBits);
-  for (let index = 0; index < bag.texts; index += 1) readText(text);
-  const value = new ClassText(text).next();
+  // The base (bag + shared map) is already consumed; the value is the first
+  // class string (inline in `main` for R2004).
+  const value = new ClassText(streams.text).next();
 
   const x = main.readBitDouble();
   const y = main.readBitDouble();

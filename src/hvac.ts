@@ -36,20 +36,26 @@ export function parseHvacDuct(record: VendorRecord, reasons: Map<string, number>
   try {
     const streams = openT20Streams(record);
     const base = readT20Base(streams);
-    readInterfaces(streams.main);
-    if (streams.main.readBitShort() !== 1) {
-      bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
-      return null;
-    }
-    const map = readClassMap(streams);
-    readEdgesAndLinks(streams.main);
-    if (streams.main.readBitShort() > 1) {
-      bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
-      return null;
-    }
-    if (streams.main.remaining !== 0) {
-      bump(reasons, 'vendor.tch.hvacduct_layout');
-      return null;
+    let map: XDataMap;
+    if (isMergedClassMap(streams, base, ['Start', 'End', 'R2'])) {
+      map = base.map;
+      if (!readMergedTail(streams, reasons, 'vendor.tch.hvacduct')) return null;
+    } else {
+      readInterfaces(streams.main);
+      if (streams.main.readBitShort() !== 1) {
+        bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
+        return null;
+      }
+      map = readClassMap(streams);
+      readEdgesAndLinks(streams.main);
+      if (streams.main.readBitShort() > 1) {
+        bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
+        return null;
+      }
+      if (streams.main.remaining !== 0) {
+        bump(reasons, 'vendor.tch.hvacduct_layout');
+        return null;
+      }
     }
     const start = map.point('Start');
     const end = map.point('End');
@@ -70,11 +76,12 @@ export function decodeHvacDuct(record: VendorRecord, reasons: Map<string, number
   return duct ? buildHvacDuct(duct) : null;
 }
 
-export function buildHvacDuct(duct: HvacDuct): Primitive[] | null {
+/** Vertical ducts have no plan rectangle; the record is valid with no display. */
+export function buildHvacDuct(duct: HvacDuct): Primitive[] {
   const dx = duct.end.x - duct.start.x;
   const dy = duct.end.y - duct.start.y;
   const length = Math.hypot(dx, dy);
-  if (!(length >= EPS)) return null;
+  if (!(length >= EPS)) return [];
   const nx = (-dy / length) * duct.width / 2;
   const ny = (dx / length) * duct.width / 2;
   const corners: PathVertex[] = [
@@ -120,6 +127,8 @@ export interface HvacFitting {
   roundStart: boolean;
   roundEnd: boolean;
   axis: Point3;
+  /** `false` for riser flanges/reducers whose two ends coincide in plan. */
+  planar: boolean;
 }
 
 function zeroPoint(): Point3 {
@@ -130,20 +139,26 @@ export function parseHvacFitting(record: VendorRecord, reasons: Map<string, numb
   try {
     const streams = openT20Streams(record);
     const base = readT20Base(streams);
-    readInterfaces(streams.main);
-    if (streams.main.readBitShort() !== 1) {
-      bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
-      return null;
-    }
-    const map = readClassMap(streams);
-    readEdgesAndLinks(streams.main);
-    if (streams.main.readBitShort() > 2) {
-      bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
-      return null;
-    }
-    if (streams.main.remaining !== 0) {
-      bump(reasons, 'vendor.tch.hvacfitting_layout');
-      return null;
+    let map: XDataMap;
+    if (isMergedClassMap(streams, base, ['Pt0', 'Pt2'])) {
+      map = base.map;
+      if (!readMergedTail(streams, reasons, 'vendor.tch.hvacfitting')) return null;
+    } else {
+      readInterfaces(streams.main);
+      if (streams.main.readBitShort() !== 1) {
+        bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
+        return null;
+      }
+      map = readClassMap(streams);
+      readEdgesAndLinks(streams.main);
+      if (streams.main.readBitShort() > 2) {
+        bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
+        return null;
+      }
+      if (streams.main.remaining !== 0) {
+        bump(reasons, 'vendor.tch.hvacfitting_layout');
+        return null;
+      }
     }
     return classifyFitting(map, base.scale, reasons);
   } catch (error) {
@@ -188,6 +203,7 @@ function classifyFitting(
     roundStart: false,
     roundEnd: false,
     axis: zeroPoint(),
+    planar: true,
   };
   const p1 = map.point('Pt1');
   if (map.has('R22')) {
@@ -325,6 +341,12 @@ function classifyFitting(
     return null;
   }
   if (Math.hypot(fitting.pt2.x - fitting.pt0.x, fitting.pt2.y - fitting.pt0.y) < EPS) {
+    // Risers connect flanges/reducers between floors; their two ends coincide
+    // in plan, so they are valid but have no drawable outline.
+    if (fitting.type === 'flange' || fitting.type === 'reducer') {
+      fitting.planar = false;
+      return fitting;
+    }
     bump(reasons, 'vendor.tch.hvacfitting_geometry');
     return null;
   }
@@ -360,6 +382,7 @@ function arcBulge(center: V2, from: V2, to: V2): number {
 
 export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
   const out: Primitive[] = [];
+  if (!fitting.planar) return out;
   const o0: V2 = fitting.pt0;
   const o2: V2 = fitting.pt2;
   const length2d = Math.hypot(o2.x - o0.x, o2.y - o0.y);
@@ -675,14 +698,29 @@ export function parseHvacDimension(record: VendorRecord, reasons: Map<string, nu
   try {
     const streams = openT20Streams(record);
     const base = readT20Base(streams);
-    if (streams.main.readBitShort() !== 1) {
-      bump(reasons, 'vendor.tch.hvacdimension_unsupported_version');
-      return null;
-    }
-    const map = readClassMap(streams);
-    if (streams.main.remaining !== 0) {
-      bump(reasons, 'vendor.tch.hvacdimension_layout');
-      return null;
+    let map: XDataMap;
+    if (isMergedClassMap(streams, base, ['Pt6'])) {
+      map = base.map;
+      // Merged R2004 records keep a short class-version tail; the cached
+      // edges/links of other classes are not present here.
+      if (streams.main.remaining > 0) {
+        const version = streams.main.readBitShort();
+        if (version < 1 || version > 2) {
+          bump(reasons, 'vendor.tch.hvacdimension_layout');
+          return null;
+        }
+      }
+      streams.main.position = streams.main.bitLength;
+    } else {
+      if (streams.main.readBitShort() !== 1) {
+        bump(reasons, 'vendor.tch.hvacdimension_unsupported_version');
+        return null;
+      }
+      map = readClassMap(streams);
+      if (streams.main.remaining !== 0) {
+        bump(reasons, 'vendor.tch.hvacdimension_layout');
+        return null;
+      }
     }
     const anchor = map.point('Pt6');
     if (!anchor || !finitePoint(anchor)) {
@@ -703,7 +741,7 @@ export function parseHvacDimension(record: VendorRecord, reasons: Map<string, nu
       style: style !== undefined ? Math.trunc(style) : 0,
       values: [],
     };
-    if (dimension.style !== 0 && dimension.style !== 4) {
+    if (dimension.style !== 0 && dimension.style !== 1 && dimension.style !== 4) {
       bump(reasons, 'vendor.tch.hvacdimension_style');
       return null;
     }
@@ -748,8 +786,13 @@ export function buildHvacDimension(dimension: HvacDimension): Primitive[] {
     if (!value) return;
     out.push(text(x, y, 0, dimension.height * dimension.scale, rotation, value, 5));
   };
-  if (dimension.style === 0) {
+  if (dimension.style === 0 || dimension.style === 1) {
     addText(dimension.anchor.x, dimension.anchor.y, upright(dimension.angle), dimension.values[0] ?? '');
+    // The R2004 sample uses style 1 for the same label plus a leader from the
+    // anchor to the corner; style 0 stops at the text.
+    if (dimension.style === 1) {
+      out.push(...linePairs([[dimension.anchor, dimension.corner]]));
+    }
     return out;
   }
   const height = dimension.height * dimension.scale;
@@ -804,6 +847,35 @@ function readInterfaces(main: BitReader): void {
   const version = main.readBitShort();
   if (version > 1) throw new T20LayoutError('vendor.tch.interfaces_version');
   // Version 1 adds two interface handles; the plugin never resolves them.
+}
+
+/** R2004 HVAC records merge the base and class maps into one block. */
+function isMergedClassMap(streams: T20Streams, base: { map: XDataMap }, keys: readonly string[]): boolean {
+  return streams.inline && keys.every(key => base.map.has(key));
+}
+
+/**
+ * Merged R2004 tail: interfaces version, pipe/class version, then the cached
+ * edge/link lists. The map already carries every parameter the builders use;
+ * the cached lists are consumed wholesale (never interpreted as geometry).
+ */
+function readMergedTail(
+  streams: T20Streams,
+  reasons: Map<string, number>,
+  prefix: string,
+): boolean {
+  const main = streams.main;
+  const interfaces = main.readBitShort();
+  const version = main.readBitShort();
+  if (interfaces > 1 || version < 1 || version > 2) {
+    bump(reasons, `${prefix}_unsupported_version`);
+    return false;
+  }
+  if (main.remaining > 0) {
+    bump(reasons, `${prefix}_cached_edges_ignored`);
+    main.position = main.bitLength;
+  }
+  return true;
 }
 
 function readClassMap(streams: T20Streams): XDataMap {

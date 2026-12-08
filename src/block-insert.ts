@@ -3,6 +3,7 @@
 // symbols use; the host resolves and expands the imported block definition.
 // Mirror of MiniCAD `Tch::DecodeBlockInsert`.
 import { MAX_POINT_ABS, reader } from './bit-reader.ts';
+import { openT20StreamsAt } from './t20.ts';
 import type { Point3 } from './bit-reader.ts';
 import { readBase6 } from './base6.ts';
 import { bump } from './diagnostics.ts';
@@ -94,7 +95,7 @@ export function parseBlockInsert(
   let baseScale: number | undefined;
   if (main.remaining > 0) {
     try {
-      baseScale = readBase6(main).scale;
+      baseScale = readBase6(openT20StreamsAt(record, main)).scale;
     } catch (error) {
       if (error instanceof Error && error.message === 'vendor.truncated') throw error;
       bump(reasons, 'vendor.tch.block_insert_layout');

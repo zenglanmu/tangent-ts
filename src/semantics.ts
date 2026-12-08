@@ -137,7 +137,18 @@ export function extractSemanticsFromRecords(
 
 function extractRecord(record: VendorRecord): SemanticsFrameRow {
   const reasons = new Map<string, number>();
-  const parsed = extractParams(record, reasons);
+  let parsed: ExtractedParams | null = null;
+  try {
+    parsed = extractParams(record, reasons);
+  } catch (error) {
+    // One malformed record must not abort the whole import pass.
+    bump(
+      reasons,
+      error instanceof Error && error.message === 'vendor.truncated'
+        ? 'vendor.tch.semantics_truncated'
+        : 'vendor.tch.semantics_layout',
+    );
+  }
   let diagnostics = [...reasons.keys()].sort();
   const source: SemanticsSource = {
     handle: handleHex(record.handle),
@@ -400,6 +411,7 @@ function hvacFittingSemantics(
       roundStart: data.roundStart,
       roundEnd: data.roundEnd,
       axis: pointJson(data.axis),
+      planar: data.planar,
     },
     refs: [],
   };
@@ -666,7 +678,7 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
       case 'TCH_DBHVACDUCT': {
         const duct = hvacDuctFromRow(row);
         const primitives = duct ? buildHvacDuct(duct) : null;
-        if (!primitives) {
+        if (primitives === null) {
           bump(reasons, 'vendor.semantics.invalid_params');
           bump(unsupported, row.class);
           return;
@@ -947,6 +959,7 @@ function hvacFittingFromRow(row: SemanticsRow): HvacFitting | null {
     roundStart: params.roundStart === true,
     roundEnd: params.roundEnd === true,
     axis,
+    planar: params.planar !== false,
   };
 }
 
@@ -985,7 +998,7 @@ function hvacDimensionFromRow(row: SemanticsRow): HvacDimension | null {
   const scale = numberFrom(params.scale);
   const style = integerFrom(params.style);
   if (!anchor || !corner || height === null || !(height > 0) || scale === null || !(scale > 0)) return null;
-  if (style !== 0 && style !== 4) return null;
+  if (style !== 0 && style !== 1 && style !== 4) return null;
   const rawValues = params.values;
   if (!Array.isArray(rawValues) || rawValues.length !== 4) return null;
   const values: string[] = [];

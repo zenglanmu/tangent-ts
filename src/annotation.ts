@@ -4,12 +4,12 @@
 // `TchSymbol.h`. The real records are base 6 / AC1027 and consume the main
 // stream exactly; anything else is an explicit unsupported layout, never a
 // guessed success.
-import { readSymbolBase6, textStream, consumeTexts, ClassText } from './base6.ts';
+import { readSymbolBase6, ClassText, openRecord } from './base6.ts';
 import type { SymbolBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import { bulgeArc, formatNumber, text, upright } from './geometry.ts';
+import type { T20Streams } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
 const MAX_POLY_VERTICES = 4096;
@@ -35,12 +35,12 @@ function validPoint(p: Point3): boolean {
 
 /** Parse a symbol base, treating unsupported base layouts as a stable reason. */
 function symbolBase(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): SymbolBase6 | null {
   try {
-    return readSymbolBase6(main);
+    return readSymbolBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -168,17 +168,16 @@ function decodeElevationData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): ElevationData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.elevation_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.elevation_layout');
   if (!base) return null;
   const version = main.readByte();
   if (version < 1 || version > 4) {
     bump(reasons, 'vendor.tch.elevation_unsupported_version');
     return null;
   }
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const flags = main.readByte();
   const x = main.readRawDouble();
@@ -269,17 +268,16 @@ interface ArrowData {
 }
 
 function decodeArrowData(record: VendorRecord, reasons: Map<string, number>): ArrowData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.arrow_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.arrow_layout');
   if (!base) return null;
   const version = main.readByte();
   if (version < 4 || version > 5) {
     bump(reasons, 'vendor.tch.arrow_unsupported_version');
     return null;
   }
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const mode = main.readByte();
   const text1 = classText.next();
@@ -434,17 +432,16 @@ function decodeMultiLeaderData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): MultiLeaderData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.multileader_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.multileader_layout');
   if (!base) return null;
   const version = main.readByte();
   if (version < 1 || version > 6) {
     bump(reasons, 'vendor.tch.multileader_unsupported_version');
     return null;
   }
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const arrow = main.readByte();
   const elbowX = main.readRawDouble();

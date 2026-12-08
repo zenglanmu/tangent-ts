@@ -5,12 +5,12 @@
 // other class-body version or layout is an explicit unsupported layout, never a
 // guessed success. The ABI carries no dimension-style payload, so the builders
 // use MiniCAD's documented default style and say so in diagnostics.
-import { consumeTexts, readBase6, textStream, ClassText } from './base6.ts';
+import { readBase6, ClassText, openRecord } from './base6.ts';
 import type { TchBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import { formatNumber, text, upright } from './geometry.ts';
+import type { T20Streams } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
 const MAX_POINTS = 1e12;
@@ -48,12 +48,12 @@ function validPoint(p: Point3): boolean {
 
 /** `DecodeDimension` / `DecodeAxisLabel` / `DecodeRadiusDim` all share this header. */
 function base6(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   layoutReason: string,
 ): TchBase6 | null {
   try {
-    return readBase6(main);
+    return readBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, layoutReason);
@@ -151,19 +151,18 @@ function decodeDimensionData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): DimensionData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  const streams = openRecord(record);
+  const main = streams.main;
   let data: DimensionData | null = null;
   const ok = decodePhase(reasons, 'vendor.tch.dimension_layout', () => {
-    const base = base6(main, reasons, 'vendor.tch.dimension_layout');
+    const base = base6(streams, reasons, 'vendor.tch.dimension_layout');
     if (!base) return;
     const version = main.readByte();
     if (version !== 1) {
       bump(reasons, 'vendor.tch.dimension_unsupported_version');
       return;
     }
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    const classText = new ClassText(textReader);
+    const classText = new ClassText(streams.text);
 
     const position = main.read3BitDouble();
     const angle = main.readBitDouble();
@@ -429,19 +428,18 @@ function decodeAxisLabelData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): AxisLabelData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  const streams = openRecord(record);
+  const main = streams.main;
   let data: AxisLabelData | null = null;
   const ok = decodePhase(reasons, 'vendor.tch.axis_layout', () => {
-    const base = base6(main, reasons, 'vendor.tch.axis_layout');
+    const base = base6(streams, reasons, 'vendor.tch.axis_layout');
     if (!base) return;
     const version = main.readByte();
     if (version < 1 || version > 6) {
       bump(reasons, 'vendor.tch.axis_unsupported_version');
       return;
     }
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    const classText = new ClassText(textReader);
+    const classText = new ClassText(streams.text);
     const mode = version < 3 ? main.readByte() : main.readBitShort();
 
     const start = point(main.readRawDouble(), main.readRawDouble());
@@ -634,19 +632,18 @@ function decodeRadiusDimData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): RadiusDimData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  const streams = openRecord(record);
+  const main = streams.main;
   let data: RadiusDimData | null = null;
   const ok = decodePhase(reasons, 'vendor.tch.radiusdim_layout', () => {
-    const base = base6(main, reasons, 'vendor.tch.radiusdim_layout');
+    const base = base6(streams, reasons, 'vendor.tch.radiusdim_layout');
     if (!base) return;
     const version = main.readByte();
     if (version !== 1) {
       bump(reasons, 'vendor.tch.radiusdim_unsupported_version');
       return;
     }
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    const classText = new ClassText(textReader);
+    const classText = new ClassText(streams.text);
 
     const flags = main.readBitShort();
     const leader = main.readBitDouble();

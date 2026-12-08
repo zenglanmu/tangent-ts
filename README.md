@@ -93,8 +93,11 @@ buffer alive until the next `decode` but copies no payload bytes.
 
 ## Coverage
 
-Current coverage against the real `test-tangent-real.dwg` fixture (10,612 vendor
-records; 9,889 entities / 14,911 primitives):
+Current coverage against the real `test-tangent-real.dwg` fixture (AC1027, 10,612
+vendor records; 9,929 entities / 14,951 primitives). Consuming the shared map
+block also fixed 39 `TCH_OPENING` records whose `holeType` row had been read as
+an unknown body version, plus one `TCH_COLUMN`; the earlier 9,889 / 14,911
+counts are superseded.
 
 | group | classes |
 |---|---|
@@ -107,14 +110,29 @@ records; 9,889 entities / 14,911 primitives):
 | HVAC | `TCH_DBHVACDUCT` (rectangle + centreline), `TCH_DBHFITTING` (flange, reducer, round/segmented elbow, tee styles 1/3/5/7, cross, lateral/vertical offset), `TCH_HVACDIMENSION` (single text and leader + 2×2 table) |
 | curve | `TCH_CURVEMESH2` (plain points/bulges, closed or open) |
 
-HVAC and curve-mesh records are decoded from the Tianzheng xdata map
-(`t20.ts`) for plain base 6…8 and R2004+ records. R2004 and older keep their
-strings inline in the main stream; R2007+ uses the UTF-16 text stream. T30
-cipher bodies (base 9…14) are refused with
-`vendor.tch.hvac_cipher_unsupported` / `vendor.tch.curvemesh_cipher_unsupported`,
-never guessed. The real fixture carries none of these classes, so their
-contract tests are synthetic; the table above still reports the unchanged real
-sample counts.
+All plain decoders now share `t20.ts` / `base6.ts`: base 6…8, the field bag and
+the `TDBXDATAMAP` block are consumed once, then class strings are read inline
+from `main` for R2004 and older or from the UTF-16 text stream for R2007+.
+T30 cipher bodies (base 9…14) are refused with a stable
+`vendor.tch.*_cipher_unsupported` / `*_unsupported_base` reason, never guessed.
+
+The real `test-tangent-hvac.dwg` fixture is **AC1018 (R2004)** with 5,366 vendor
+records. The plugin decodes 2,631 entities / 7,813 primitives:
+
+| group | decoded |
+|---|---|
+| text / annotation | `TCH_TEXT` 286, `TCH_MTEXT` 61, `TCH_ARROW` 16, `TCH_MULTILEADER` 121, `TCH_DIMENSION2` 106, `TCH_DRAWINGNAME` 25, `TCH_RUPTURE` 23 |
+| HVAC | `TCH_DBHVACDUCT` 657 (+79 vertical risers with no plan rectangle → `no_display`), `TCH_DBHFITTING` 1,126 (+32 riser flanges/other no-display), `TCH_HVACDIMENSION` 210 |
+
+R2004 HVAC/equipment records merge the base and class maps into the single block
+after the bag; the class decoder uses that map and consumes a short
+version/edge tail. `TCH_HVACDIMENSION` style 1 in this sample is the same
+single-line label as style 0 plus a leader to `Pt7` (style 4 keeps the 2×2
+table). Pipe/equipment classes (`TCH_PIPE`, `TCH_PIPEFITTING`, `TCH_PIPEVALVE`,
+`TCH_EQUIPMENT`, `TCH_DBHEQUIPMENT`) are still outside this plugin's class set
+and stay explicit `unsupported`. The AC1027 fixture carries none of the HVAC
+classes, so their AC1027 contract tests are synthetic; the AC1018 sample
+provides the real inline/merged-map evidence.
 
 `TCH_BLOCK_INSERT` and the door/window symbols emit a block reference by
 **source handle** (kind 5); the host resolves it through
@@ -124,8 +142,8 @@ entities.
 
 Still unsupported and counted explicitly rather than drawn: `TCH_SPACE` (383;
 MiniCAD decodes it only from the cipher layout), `TCH_WALL` records that fail
-the verified header/arc layout (157), `TCH_OPENING` records with an unknown
-body version or a null wall (70), `TCH_DIMENSION` (35, the older class;
+the verified header/arc layout (157), `TCH_OPENING` records with a null wall
+(31), `TCH_DIMENSION` (35, the older class;
 MiniCAD has no decoder for it either), `TCH_SHEET` (1), and `TCH_ERRORMSG` (1).
 Records whose class body is valid but has no drawable geometry land in
 `vendor.tch.no_display`. The result frame carries a coverage proof:
@@ -177,6 +195,9 @@ Integration/contract tests live in the host repository:
   refusal and semantics round-trip.
 - `apps/desktop-ui/test/vendor-plugin-curvemesh.test.ts` — `TCH_CURVEMESH2`
   points/bulges, closed/open outlines, cipher refusal and semantics round-trip.
+- `apps/desktop-ui/test/vendor-plugin-1018.test.ts` — R2004 inline strings
+  (`TCH_TEXT`, `TCH_COLUMN`, wall+opening), merged-map HVAC duct/dimension,
+  style-1 leader and riser-degenerate flange `no_display`.
 - `apps/desktop-ui/test/stacking-regression.test.ts` — display ordering with
   vendor-derived primitives.
 

@@ -10,8 +10,7 @@
 // MiniCAD version-4 layout by one trailing `BitShort` that `BuildRectStair`
 // does not use. All 54 fixture records end at exactly that scalar, so it is
 // consumed and ignored rather than rejecting otherwise displayable geometry.
-import { readBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
+import { readBase6, openRecord } from './base6.ts';
 import type { Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import { local, text } from './geometry.ts';
@@ -245,10 +244,11 @@ export function decodeLineStair(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): Primitive[] | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  const streams = openRecord(record);
+  const main = streams.main;
   let data: LineStairData | null = null;
   try {
-    readBase6(main); // base-6 header (scale is not used by BuildLineStair)
+    readBase6(streams); // base header (scale is not used by BuildLineStair)
 
     // Detail::ReadFlightBase
     const flightVersion = main.readByte();
@@ -440,10 +440,11 @@ export function decodeRectStair(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): Primitive[] | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
+  const streams = openRecord(record);
+  const main = streams.main;
   let data: RectStairData | null = null;
   try {
-    const base = readBase6(main);
+    const base = readBase6(streams);
     const stairBase = main.readByte();
     if (stairBase < 1 || stairBase > 2) {
       bump(reasons, 'vendor.tch.rectstair_layout');

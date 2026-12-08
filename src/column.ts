@@ -1,6 +1,7 @@
 // `TCH_COLUMN`: base-6 outline, closed polyline and bulge arcs.
-import { MAX_BULGE, MAX_POINT_ABS, reader, skipPropertyBag } from './bit-reader.ts';
+import { MAX_BULGE, MAX_POINT_ABS } from './bit-reader.ts';
 import type { Point3 } from './bit-reader.ts';
+import { readBase6, openRecord } from './base6.ts';
 import { bump } from './diagnostics.ts';
 import type { ArcPrimitive, Primitive, VendorRecord } from './types.ts';
 
@@ -21,30 +22,15 @@ export function parseColumn(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): ColumnData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const text = reader(record.text, record.textBits, record.textSkipBits);
-
-  const base = main.readByte();
-  if (base !== 6) {
-    bump(reasons, 'vendor.tch.column_unsupported_base');
-    return null;
-  }
-  const scale = main.readBitDouble();
-  main.readBitDouble(); // second value of ReadTchBase (ignored)
-  const baseFlags = main.readByte();
-  if ((baseFlags & 1) !== 0) main.readByte(); // handle count, unused
-  if ((baseFlags & 2) !== 0) main.readByte(); // handle count, unused
-  if (!Number.isFinite(scale) || scale <= 0) {
+  const streams = openRecord(record);
+  const main = streams.main;
+  let scale: number;
+  try {
+    scale = readBase6(streams).scale;
+  } catch {
     bump(reasons, 'vendor.tch.column_header_mismatch');
     return null;
   }
-  if (record.dwgVersion < 1021) {
-    // Property-bag names are inline in `main` before R2007; that layout is not
-    // verified here, so refuse instead of guessing the string encoding.
-    bump(reasons, 'vendor.tch.column_text_stream_unsupported');
-    return null;
-  }
-  skipPropertyBag(main, text, 0);
 
   const version = main.readByte();
   if (version < 1 || version > 6) {

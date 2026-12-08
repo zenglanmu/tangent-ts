@@ -4,12 +4,12 @@
 // `TchSymbol.h`. Every real fixture record starts with base 6, so
 // `IsCipherObject` is false and only the plain layout is modelled. Anything
 // else is an explicit unsupported layout, never a guessed success.
-import { consumeTexts, readBase6, readSymbolBase6, textStream, ClassText } from './base6.ts';
+import { readBase6, readSymbolBase6, ClassText, openRecord } from './base6.ts';
 import type { TchBase6, SymbolBase6 } from './base6.ts';
-import { reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
 import { add, bump } from './diagnostics.ts';
 import { text } from './geometry.ts';
+import type { T20Streams } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
 
 /** MTEXT attachment for the C++ builders' centered/bottom-left defaults. */
@@ -54,12 +54,12 @@ function charCount(value: string): number {
 
 /** Parse a symbol base, treating unsupported base layouts as a stable reason. */
 function symbolBase(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): SymbolBase6 | null {
   try {
-    return readSymbolBase6(main);
+    return readSymbolBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -69,12 +69,12 @@ function symbolBase(
 
 /** Parse a plain base-6 header, also mapping base failures to `reason`. */
 function base6(
-  main: BitReader,
+  streams: T20Streams,
   reasons: Map<string, number>,
   reason: string,
 ): TchBase6 | null {
   try {
-    return readBase6(main);
+    return readBase6(streams);
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, reason);
@@ -103,17 +103,16 @@ function decodeDrawingIndexData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): DrawingIndexData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = symbolBase(main, reasons, 'vendor.tch.drawingindex_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = symbolBase(streams, reasons, 'vendor.tch.drawingindex_layout');
   if (!base) return null;
   const version = main.readByte();
   if (version < 1 || version > 2) {
     bump(reasons, 'vendor.tch.drawingindex_unsupported_version');
     return null;
   }
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const x = main.readRawDouble();
   const y = main.readRawDouble();
@@ -245,12 +244,11 @@ function decodeDrawingNameData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): DrawingNameData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = base6(main, reasons, 'vendor.tch.drawingname_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = base6(streams, reasons, 'vendor.tch.drawingname_layout');
   if (!base) return null;
-  const textReader = textStream(record);
-  consumeTexts(textReader, base.texts);
-  const classText = new ClassText(textReader);
+  const classText = new ClassText(streams.text);
 
   const version = main.readBitShort();
   if (version < 1 || version > 3) {
@@ -404,8 +402,9 @@ function decodeNorthThumbData(
   record: VendorRecord,
   reasons: Map<string, number>,
 ): NorthThumbData | null {
-  const main = reader(record.main, record.mainBits, record.mainSkipBits);
-  const base = base6(main, reasons, 'vendor.tch.norththumb_layout');
+  const streams = openRecord(record);
+  const main = streams.main;
+  const base = base6(streams, reasons, 'vendor.tch.norththumb_layout');
   if (!base) return null;
   const version = main.readByte();
   if (version < 1 || version > 2) {
@@ -425,9 +424,7 @@ function decodeNorthThumbData(
     color = main.readBitShort();
     main.readRawDouble();
     main.readRawDouble();
-    const textReader = textStream(record);
-    consumeTexts(textReader, base.texts);
-    value = new ClassText(textReader).next();
+    value = new ClassText(streams.text).next();
   }
 
   if (main.remaining !== 0) {
