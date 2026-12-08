@@ -16,7 +16,11 @@
 
 import type { Point3 } from './bit-reader.ts';
 import { parseBlockInsert } from './block-insert.ts';
+import { buildCurveMesh, parseCurveMesh } from './curve-mesh.ts';
+import type { CurveMeshData } from './curve-mesh.ts';
 import { bump, formatCounts } from './diagnostics.ts';
+import { buildHvacDimension, buildHvacDuct, buildHvacFitting, parseHvacDimension, parseHvacDuct, parseHvacFitting } from './hvac.ts';
+import type { HvacDimension, HvacFitting, HvacFittingKind } from './hvac.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
 import type { OpeningCut, OpeningData, OpeningSegment } from './opening.ts';
 import { parseText } from './text.ts';
@@ -213,6 +217,14 @@ function extractParams(
       return textSemantics(record, reasons);
     case 'TCH_BLOCK_INSERT':
       return blockInsertSemantics(record, reasons);
+    case 'TCH_DBHVACDUCT':
+      return hvacDuctSemantics(record, reasons);
+    case 'TCH_DBHFITTING':
+      return hvacFittingSemantics(record, reasons);
+    case 'TCH_HVACDIMENSION':
+      return hvacDimensionSemantics(record, reasons);
+    case 'TCH_CURVEMESH2':
+      return curveMeshSemantics(record, reasons);
     default:
       return null;
   }
@@ -337,9 +349,110 @@ function blockInsertSemantics(
 }
 
 // ---------------------------------------------------------------------------
-// Frame encode / decode
+// HVAC rows
 // ---------------------------------------------------------------------------
 
+function hvacDuctSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseHvacDuct(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: {},
+    params: {
+      start: pointJson(data.start),
+      end: pointJson(data.end),
+      width: data.width,
+    },
+    refs: [],
+  };
+}
+
+function hvacFittingSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseHvacFitting(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: {},
+    params: {
+      kind: data.type,
+      pt0: pointJson(data.pt0),
+      pt1: pointJson(data.pt1),
+      pt2: pointJson(data.pt2),
+      pt3: pointJson(data.pt3),
+      pt5: pointJson(data.pt5),
+      width0: data.width0,
+      width2: data.width2,
+      width3: data.width3,
+      width5: data.width5,
+      teeStyle: data.teeStyle,
+      straight: data.straight,
+      bend: data.bend,
+      rise: data.rise,
+      extra: data.extra,
+      ratio: data.ratio,
+      pieces: data.pieces,
+      roundStart: data.roundStart,
+      roundEnd: data.roundEnd,
+      axis: pointJson(data.axis),
+    },
+    refs: [],
+  };
+}
+
+function hvacDimensionSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseHvacDimension(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: scaleUnits(data.scale),
+    params: {
+      anchor: pointJson(data.anchor),
+      corner: pointJson(data.corner),
+      angle: data.angle,
+      height: data.height,
+      scale: data.scale,
+      style: data.style,
+      values: data.values.slice(),
+    },
+    refs: [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Curve mesh rows
+// ---------------------------------------------------------------------------
+
+function curveMeshSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseCurveMesh(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: {},
+    params: {
+      points: data.points.map(pointJson),
+      bulges: data.bulges.slice(),
+      closed: data.closed,
+    },
+    refs: [],
+    classVersion: data.version,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Frame encode / decode
+// ---------------------------------------------------------------------------
 /** Encode a `YANE` frame (plugin → host). */
 export function encodeSemanticsFrame(
   token: bigint,
@@ -550,6 +663,48 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
         primitivesByIndex.set(index, primitives);
         return;
       }
+      case 'TCH_DBHVACDUCT': {
+        const duct = hvacDuctFromRow(row);
+        const primitives = duct ? buildHvacDuct(duct) : null;
+        if (!primitives) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, primitives);
+        return;
+      }
+      case 'TCH_DBHFITTING': {
+        const fitting = hvacFittingFromRow(row);
+        if (!fitting) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, buildHvacFitting(fitting));
+        return;
+      }
+      case 'TCH_HVACDIMENSION': {
+        const dimension = hvacDimensionFromRow(row);
+        if (!dimension) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, buildHvacDimension(dimension));
+        return;
+      }
+      case 'TCH_CURVEMESH2': {
+        const mesh = curveMeshFromRow(row);
+        const primitives = mesh ? buildCurveMesh(mesh) : null;
+        if (!primitives) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, primitives);
+        return;
+      }
       default:
         bump(reasons, 'vendor.semantics.unsupported_class');
         bump(unsupported, row.class);
@@ -743,6 +898,110 @@ function blockPrimitives(row: SemanticsRow): Primitive[] | null {
     scale,
     rotation: numberFrom(params.rotation) ?? 0,
   }];
+}
+
+// ---------------------------------------------------------------------------
+// HVAC rows → builder value types
+// ---------------------------------------------------------------------------
+
+const HVAC_KINDS: readonly HvacFittingKind[] = ['flange', 'reducer', 'elbow', 'tee', 'cross', 'offset'];
+
+function hvacDuctFromRow(row: SemanticsRow): { start: Point3; end: Point3; width: number } | null {
+  const params = asParams(row.params);
+  const start = pointFrom(params.start);
+  const end = pointFrom(params.end);
+  const width = numberFrom(params.width);
+  if (!start || !end || width === null || !(width > 0)) return null;
+  return { start, end, width };
+}
+
+function hvacFittingFromRow(row: SemanticsRow): HvacFitting | null {
+  const params = asParams(row.params);
+  const kind = params.kind;
+  if (typeof kind !== 'string' || !HVAC_KINDS.includes(kind as HvacFittingKind)) return null;
+  const pt0 = pointFrom(params.pt0);
+  const pt1 = pointFrom(params.pt1);
+  const pt2 = pointFrom(params.pt2);
+  const pt3 = pointFrom(params.pt3);
+  const pt5 = pointFrom(params.pt5);
+  const axis = pointFrom(params.axis);
+  if (!pt0 || !pt1 || !pt2 || !pt3 || !pt5 || !axis) return null;
+  return {
+    type: kind as HvacFittingKind,
+    pt0,
+    pt1,
+    pt2,
+    pt3,
+    pt5,
+    width0: numberFrom(params.width0) ?? 0,
+    width2: numberFrom(params.width2) ?? 0,
+    width3: numberFrom(params.width3) ?? 0,
+    width5: numberFrom(params.width5) ?? 0,
+    teeStyle: integerFrom(params.teeStyle) ?? 1,
+    straight: numberFrom(params.straight) ?? 50,
+    bend: numberFrom(params.bend) ?? 0,
+    rise: numberFrom(params.rise) ?? 0,
+    extra: numberFrom(params.extra) ?? 0,
+    ratio: numberFrom(params.ratio) ?? 0,
+    pieces: integerFrom(params.pieces) ?? 0,
+    roundStart: params.roundStart === true,
+    roundEnd: params.roundEnd === true,
+    axis,
+  };
+}
+
+function curveMeshFromRow(row: SemanticsRow): CurveMeshData | null {
+  const params = asParams(row.params);
+  const rawPoints = params.points;
+  const rawBulges = params.bulges;
+  if (!Array.isArray(rawPoints) || !Array.isArray(rawBulges)) return null;
+  if (rawPoints.length !== rawBulges.length || rawPoints.length < 3) return null;
+  const points: Point3[] = [];
+  const bulges: number[] = [];
+  for (const raw of rawPoints) {
+    const point = pointFrom(raw);
+    if (!point) return null;
+    points.push(point);
+  }
+  for (const raw of rawBulges) {
+    const bulge = numberFrom(raw);
+    if (bulge === null) return null;
+    bulges.push(bulge);
+  }
+  const source = row.source as SemanticsSource | undefined;
+  return {
+    points,
+    bulges,
+    closed: params.closed === true,
+    version: typeof source?.class_version === 'number' ? source.class_version : 0,
+  };
+}
+
+function hvacDimensionFromRow(row: SemanticsRow): HvacDimension | null {
+  const params = asParams(row.params);
+  const anchor = pointFrom(params.anchor);
+  const corner = pointFrom(params.corner);
+  const height = numberFrom(params.height);
+  const scale = numberFrom(params.scale);
+  const style = integerFrom(params.style);
+  if (!anchor || !corner || height === null || !(height > 0) || scale === null || !(scale > 0)) return null;
+  if (style !== 0 && style !== 4) return null;
+  const rawValues = params.values;
+  if (!Array.isArray(rawValues) || rawValues.length !== 4) return null;
+  const values: string[] = [];
+  for (const value of rawValues) {
+    if (typeof value !== 'string') return null;
+    values.push(value);
+  }
+  return {
+    anchor,
+    corner,
+    angle: numberFrom(params.angle) ?? 0,
+    height,
+    scale,
+    style,
+    values,
+  };
 }
 
 // ---------------------------------------------------------------------------

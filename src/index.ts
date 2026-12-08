@@ -24,6 +24,8 @@ import { decodeModi, decodeRupture } from './break-line.ts';
 import { decodeColumn } from './column.ts';
 import { bump, formatCounts } from './diagnostics.ts';
 import { decodeAxisLabel, decodeDimension2, decodeRadiusDim } from './dimension.ts';
+import { decodeCurveMesh } from './curve-mesh.ts';
+import { decodeHvacDimension, decodeHvacDuct, decodeHvacFitting } from './hvac.ts';
 import { decodeCornerWindow, decodeIndexPointer, decodeSection } from './index-symbol.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
 import type { OpeningCut, OpeningData } from './opening.ts';
@@ -333,6 +335,14 @@ function decodeRecords(
         primitives = decodeIndexPointer(record, reasons);
       } else if (record.className === 'TCH_CORNER_WINDOW') {
         primitives = decodeCornerWindow(record, reasons);
+      } else if (record.className === 'TCH_DBHVACDUCT') {
+        primitives = decodeHvacDuct(record, reasons);
+      } else if (record.className === 'TCH_DBHFITTING') {
+        primitives = decodeHvacFitting(record, reasons);
+      } else if (record.className === 'TCH_HVACDIMENSION') {
+        primitives = decodeHvacDimension(record, reasons);
+      } else if (record.className === 'TCH_CURVEMESH2') {
+        primitives = decodeCurveMesh(record, reasons);
       }
       // Every record lands in exactly one bucket: it produced display
       // primitives, it is valid but draws nothing (for example a revision-cloud
@@ -389,6 +399,10 @@ function failurePrefix(className: string): string {
     case 'TCH_SYMB_SECTION': return 'vendor.tch.section';
     case 'TCH_INDEXPOINTER': return 'vendor.tch.indexpointer';
     case 'TCH_CORNER_WINDOW': return 'vendor.tch.cornerwindow';
+    case 'TCH_DBHVACDUCT': return 'vendor.tch.hvacduct';
+    case 'TCH_DBHFITTING': return 'vendor.tch.hvacfitting';
+    case 'TCH_HVACDIMENSION': return 'vendor.tch.hvacdimension';
+    case 'TCH_CURVEMESH2': return 'vendor.tch.curvemesh';
     default: return 'vendor.tch.text';
   }
 }

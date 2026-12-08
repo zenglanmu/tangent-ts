@@ -41,6 +41,34 @@ export function text(
   return { kind: 4, origin: { x, y, z }, height, rotation, wrapWidth, attachment, text: value };
 }
 
+/** Expand AutoCAD `\U+XXXX` escapes (MiniCAD `Codec::DecodeUnicodeEscapes`). */
+export function decodeUnicodeEscapes(value: string): string {
+  if (!value.includes('\\U+') && !value.includes('\\u+')) return value;
+  let out = '';
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] === '\\' && index + 7 <= value.length &&
+        (value[index + 1] === 'U' || value[index + 1] === 'u') && value[index + 2] === '+') {
+      let code = 0;
+      let valid = true;
+      for (let digit = 3; digit < 7; digit += 1) {
+        const number = parseInt(value[index + digit], 16);
+        if (Number.isNaN(number)) {
+          valid = false;
+          break;
+        }
+        code = code * 16 + number;
+      }
+      if (valid) {
+        out += String.fromCodePoint(code);
+        index += 6;
+        continue;
+      }
+    }
+    out += value[index];
+  }
+  return out;
+}
+
 /** `snprintf("%.*f")` for a non-negative decimal count, as the ported builders need. */
 export function formatNumber(value: number, decimals: number): string {
   const places = Math.min(Math.max(Math.trunc(decimals), 0), 8);

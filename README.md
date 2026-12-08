@@ -39,8 +39,10 @@ same primitive result from those rows on reopen. `YANE`/`YANS` are a second
 namespace: the ABI v1 records/result pair is unchanged.
 
 - P0 classes: `TCH_WALL`, `TCH_OPENING` (including composite `parts` and
-  wall/2D-block/3D-block/style refs), `TCH_TEXT`/`TCH_MTEXT`, and
-  `TCH_BLOCK_INSERT` (origin/scale/rotation/normal plus the block ref).
+  wall/2D-block/3D-block/style refs), `TCH_TEXT`/`TCH_MTEXT`,
+  `TCH_BLOCK_INSERT` (origin/scale/rotation/normal plus the block ref), the
+  HVAC rows (`TCH_DBHVACDUCT`, `TCH_DBHFITTING`, `TCH_HVACDIMENSION`) and
+  `TCH_CURVEMESH2` (points/bulges/closed).
 - Every other class is `status: "unsupported"` with
   `vendor.tch.semantics_not_implemented` and empty `params`; nothing is guessed
   and P1 can extend coverage without changing the frame.
@@ -102,6 +104,17 @@ records; 9,889 entities / 14,911 primitives):
 | dimension | `TCH_DIMENSION2`, `TCH_AXIS_LABEL`, `TCH_RADIUSDIM` |
 | stair | `TCH_LINESTAIR`, `TCH_RECTSTAIR` |
 | symbol / line work | `TCH_SYMB_SECTION`, `TCH_INDEXPOINTER`, `TCH_CORNER_WINDOW`, `TCH_BLOCK_INSERT`, `TCH_RUPTURE`, `TCH_MODI` |
+| HVAC | `TCH_DBHVACDUCT` (rectangle + centreline), `TCH_DBHFITTING` (flange, reducer, round/segmented elbow, tee styles 1/3/5/7, cross, lateral/vertical offset), `TCH_HVACDIMENSION` (single text and leader + 2×2 table) |
+| curve | `TCH_CURVEMESH2` (plain points/bulges, closed or open) |
+
+HVAC and curve-mesh records are decoded from the Tianzheng xdata map
+(`t20.ts`) for plain base 6…8 and R2004+ records. R2004 and older keep their
+strings inline in the main stream; R2007+ uses the UTF-16 text stream. T30
+cipher bodies (base 9…14) are refused with
+`vendor.tch.hvac_cipher_unsupported` / `vendor.tch.curvemesh_cipher_unsupported`,
+never guessed. The real fixture carries none of these classes, so their
+contract tests are synthetic; the table above still reports the unchanged real
+sample counts.
 
 `TCH_BLOCK_INSERT` and the door/window symbols emit a block reference by
 **source handle** (kind 5); the host resolves it through
@@ -109,13 +122,14 @@ records; 9,889 entities / 14,911 primitives):
 distinct handles in the real fixture resolve to imported blocks that have
 entities.
 
-Still unsupported and counted explicitly rather than drawn: `TCH_SPACE` (383),
-`TCH_WALL` records that fail the verified header/arc layout (157), `TCH_OPENING`
-records with an unknown body version or a null wall (70), `TCH_DIMENSION` (35,
-the older class; MiniCAD has no decoder for it either), `TCH_SHEET` (1), and
-`TCH_ERRORMSG` (1). Records whose class body is valid but has no drawable
-geometry land in `vendor.tch.no_display`. The result frame carries a coverage
-proof: `decoded + unsupported + no_display == record count`; a mismatch emits
+Still unsupported and counted explicitly rather than drawn: `TCH_SPACE` (383;
+MiniCAD decodes it only from the cipher layout), `TCH_WALL` records that fail
+the verified header/arc layout (157), `TCH_OPENING` records with an unknown
+body version or a null wall (70), `TCH_DIMENSION` (35, the older class;
+MiniCAD has no decoder for it either), `TCH_SHEET` (1), and `TCH_ERRORMSG` (1).
+Records whose class body is valid but has no drawable geometry land in
+`vendor.tch.no_display`. The result frame carries a coverage proof:
+`decoded + unsupported + no_display == record count`; a mismatch emits
 `vendor.tch.unaccounted`.
 
 The class text stream starts with a shared `TDBXDATAMAP_BLOCK_BEGIN_ … _END_`
@@ -158,6 +172,11 @@ Integration/contract tests live in the host repository:
 - `apps/desktop-ui/test/vendor-plugin-semantics.test.ts` — `extractSemantics`
   rows (wall/opening/text/block-insert, unsupported classes) and the
   `decode(YANS)` / `decode(YAND)` primitive equivalence plus frame rejections.
+- `apps/desktop-ui/test/vendor-plugin-hvac.test.ts` — HVAC duct/fitting/
+  dimension geometry, xdata-map parsing, base 6…8, R2004 inline strings, cipher
+  refusal and semantics round-trip.
+- `apps/desktop-ui/test/vendor-plugin-curvemesh.test.ts` — `TCH_CURVEMESH2`
+  points/bulges, closed/open outlines, cipher refusal and semantics round-trip.
 - `apps/desktop-ui/test/stacking-regression.test.ts` — display ordering with
   vendor-derived primitives.
 

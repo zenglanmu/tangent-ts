@@ -1,0 +1,887 @@
+// `TCH_DBHVACDUCT` / `TCH_DBHFITTING` / `TCH_HVACDIMENSION`.
+//
+// Ported from MiniCAD `TchHvac.h` and its `ReadCableTrayMap` /
+// `ReadCableFittingMap` base readers in `TchElec.h`. HVAC geometry lives almost
+// entirely in the Tianzheng xdata map (`Pt0`, `R5`, `I4`, …), so every decoder
+// here starts with the shared T20 base + map reader (`t20.ts`).
+//
+// Coverage: plain base 6…8 layouts in R2004+ records. T30 cipher bodies (base
+// 9…14) are refused with a stable `vendor.tch.hvac_cipher_unsupported` reason;
+// nothing is guessed.
+import type { BitReader, Point3 } from './bit-reader.ts';
+import { bump } from './diagnostics.ts';
+import { bulgeArc, decodeUnicodeEscapes, text } from './geometry.ts';
+import { openT20Streams, readT20Base, readXDataMap, T20LayoutError } from './t20.ts';
+import type { T20Streams, XDataMap } from './t20.ts';
+import type { Primitive, VendorRecord } from './types.ts';
+
+const EPS = 1e-9;
+const HALF_PI = Math.PI / 2;
+const MAX_COORD = 1e12;
+
+interface V2 { x: number; y: number }
+interface PathVertex { x: number; y: number; z?: number; bulge?: number }
+
+// ---------------------------------------------------------------------------
+// Duct (`TCH_DBHVACDUCT`)
+// ---------------------------------------------------------------------------
+
+export interface HvacDuct {
+  start: Point3;
+  end: Point3;
+  width: number;
+}
+
+export function parseHvacDuct(record: VendorRecord, reasons: Map<string, number>): HvacDuct | null {
+  try {
+    const streams = openT20Streams(record);
+    const base = readT20Base(streams);
+    readInterfaces(streams.main);
+    if (streams.main.readBitShort() !== 1) {
+      bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
+      return null;
+    }
+    const map = readClassMap(streams);
+    readEdgesAndLinks(streams.main);
+    if (streams.main.readBitShort() > 1) {
+      bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
+      return null;
+    }
+    if (streams.main.remaining !== 0) {
+      bump(reasons, 'vendor.tch.hvacduct_layout');
+      return null;
+    }
+    const start = map.point('Start');
+    const end = map.point('End');
+    const width = map.number('R2');
+    if (!start || !end || width === undefined || !finitePoint(start) || !finitePoint(end) || !(width > 0) || !Number.isFinite(width)) {
+      bump(reasons, 'vendor.tch.hvacduct_geometry');
+      return null;
+    }
+    return { start, end, width };
+  } catch (error) {
+    throwOrBump(error, reasons, 'vendor.tch.hvacduct');
+    return null;
+  }
+}
+
+export function decodeHvacDuct(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
+  const duct = parseHvacDuct(record, reasons);
+  return duct ? buildHvacDuct(duct) : null;
+}
+
+export function buildHvacDuct(duct: HvacDuct): Primitive[] | null {
+  const dx = duct.end.x - duct.start.x;
+  const dy = duct.end.y - duct.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length >= EPS)) return null;
+  const nx = (-dy / length) * duct.width / 2;
+  const ny = (dx / length) * duct.width / 2;
+  const corners: PathVertex[] = [
+    { x: duct.start.x + nx, y: duct.start.y + ny },
+    { x: duct.end.x + nx, y: duct.end.y + ny },
+    { x: duct.end.x - nx, y: duct.end.y - ny },
+    { x: duct.start.x - nx, y: duct.start.y - ny },
+    { x: duct.start.x + nx, y: duct.start.y + ny },
+  ];
+  return [
+    ...pathPrimitives(corners),
+    ...pathPrimitives([
+      { x: duct.start.x, y: duct.start.y },
+      { x: duct.end.x, y: duct.end.y },
+    ]),
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// Fittings (`TCH_DBHFITTING`)
+// ---------------------------------------------------------------------------
+
+export type HvacFittingKind = 'flange' | 'reducer' | 'elbow' | 'tee' | 'cross' | 'offset';
+
+export interface HvacFitting {
+  type: HvacFittingKind;
+  pt0: Point3;
+  pt1: Point3;
+  pt2: Point3;
+  pt3: Point3;
+  pt5: Point3;
+  width0: number;
+  width2: number;
+  width3: number;
+  width5: number;
+  teeStyle: number;
+  straight: number;
+  bend: number;
+  rise: number;
+  extra: number;
+  ratio: number;
+  pieces: number;
+  roundStart: boolean;
+  roundEnd: boolean;
+  axis: Point3;
+}
+
+function zeroPoint(): Point3 {
+  return { x: 0, y: 0, z: 0 };
+}
+
+export function parseHvacFitting(record: VendorRecord, reasons: Map<string, number>): HvacFitting | null {
+  try {
+    const streams = openT20Streams(record);
+    const base = readT20Base(streams);
+    readInterfaces(streams.main);
+    if (streams.main.readBitShort() !== 1) {
+      bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
+      return null;
+    }
+    const map = readClassMap(streams);
+    readEdgesAndLinks(streams.main);
+    if (streams.main.readBitShort() > 2) {
+      bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
+      return null;
+    }
+    if (streams.main.remaining !== 0) {
+      bump(reasons, 'vendor.tch.hvacfitting_layout');
+      return null;
+    }
+    return classifyFitting(map, base.scale, reasons);
+  } catch (error) {
+    throwOrBump(error, reasons, 'vendor.tch.hvacfitting');
+    return null;
+  }
+}
+
+function classifyFitting(
+  map: XDataMap,
+  scale: number,
+  reasons: Map<string, number>,
+): HvacFitting | null {
+  const p0 = map.point('Pt0');
+  const p2 = map.point('Pt2');
+  if (!p0 || !p2 || !finitePoint(p0) || !finitePoint(p2)) {
+    bump(reasons, 'vendor.tch.hvacfitting_geometry');
+    return null;
+  }
+  const band = (key: string): number | undefined => {
+    const value = map.number(key);
+    return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+  };
+  const fitting: HvacFitting = {
+    type: 'flange',
+    pt0: p0,
+    pt1: zeroPoint(),
+    pt2: p2,
+    pt3: zeroPoint(),
+    pt5: zeroPoint(),
+    width0: 0,
+    width2: 0,
+    width3: 0,
+    width5: 0,
+    teeStyle: 1,
+    straight: 50,
+    bend: 0,
+    rise: 0,
+    extra: 0,
+    ratio: 0,
+    pieces: 0,
+    roundStart: false,
+    roundEnd: false,
+    axis: zeroPoint(),
+  };
+  const p1 = map.point('Pt1');
+  if (map.has('R22')) {
+    const width = band('R2');
+    const rim = map.number('R22');
+    if (width === undefined || rim === undefined || !Number.isFinite(rim) || rim < 0) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    fitting.type = 'flange';
+    fitting.width0 = width;
+    fitting.width2 = width;
+    fitting.extra = rim * (scale > 0 ? scale : 100) / 100;
+  } else if (map.has('R21') && p1) {
+    const w0 = band('R5');
+    const w2 = map.number('R7');
+    const ratio = band('R21');
+    const straight = map.number('R0');
+    if (w0 === undefined || ratio === undefined || !finitePoint(p1)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    if (w2 !== undefined && Math.abs(w2 - w0) > 1e-6) {
+      bump(reasons, 'vendor.tch.hvacfitting_reducing_elbow');
+      return null;
+    }
+    fitting.type = 'elbow';
+    fitting.pt1 = p1;
+    fitting.width0 = w0;
+    fitting.width2 = w0;
+    fitting.ratio = ratio;
+    fitting.extra = straight !== undefined && Number.isFinite(straight) && straight > 0 ? straight : 0;
+    const style = map.number('I4');
+    if (style !== undefined && style >= 3 && style < 64) {
+      const pieces = map.number('I5');
+      fitting.pieces = pieces !== undefined && pieces >= 2 && pieces < 64
+        ? Math.trunc(pieces)
+        : Math.trunc(style) - 1;
+    }
+  } else if (map.has('R11') && map.has('R13') && map.point('Pt4') && map.point('Pt5')) {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const w4 = band('R11');
+    const w5 = band('R13');
+    const p4 = map.point('Pt4');
+    const p5 = map.point('Pt5');
+    if (w0 === undefined || w2 === undefined || w4 === undefined || w5 === undefined ||
+        !p4 || !p5 || !finitePoint(p4) || !finitePoint(p5)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    fitting.type = 'cross';
+    fitting.pt3 = p4;
+    fitting.pt5 = p5;
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.width3 = w4;
+    fitting.width5 = w5;
+    const r0 = map.number('R0');
+    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
+  } else if (map.has('R9') && map.point('Pt3')) {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const w3 = band('R9');
+    const style = map.number('I4');
+    const p3 = map.point('Pt3');
+    if (w0 === undefined || w2 === undefined || w3 === undefined || !p3 || !finitePoint(p3)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    if (style !== 1 && style !== 3 && style !== 5 && style !== 7) {
+      bump(reasons, 'vendor.tch.hvacfitting_tee_style');
+      return null;
+    }
+    fitting.type = 'tee';
+    fitting.teeStyle = style;
+    const r0 = map.number('R0');
+    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
+    fitting.pt3 = p3;
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.width3 = w3;
+    const dx = fitting.pt2.x - fitting.pt0.x;
+    const dy = fitting.pt2.y - fitting.pt0.y;
+    const length = Math.hypot(dx, dy);
+    const along = ((p3.x - p0.x) * dx + (p3.y - p0.y) * dy) / length;
+    const side = Math.abs((p3.x - p0.x) * dy - (p3.y - p0.y) * dx) / length;
+    if (length < EPS || side <= Math.max(w0, w2) / 2 ||
+        along - w3 / 2 < 0 || along + w3 / 2 > length) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+  } else if (map.has('R28') && map.has('R34') && !map.has('Vt6')) {
+    const w = band('R5');
+    const depth = map.number('R3');
+    const rise = band('R2');
+    const bend = band('R34');
+    if (w === undefined || rise === undefined || bend === undefined || bend >= HALF_PI + EPS) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    fitting.type = 'offset';
+    fitting.width0 = w;
+    fitting.width2 = w;
+    fitting.width3 = depth !== undefined && Number.isFinite(depth) && depth > 0 ? depth : w;
+    fitting.rise = rise;
+    fitting.bend = bend;
+    const r0 = map.number('R0');
+    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
+    const axis = map.point('Vt0');
+    if (axis && finitePoint(axis) && Math.hypot(axis.x, axis.y) > EPS) fitting.axis = axis;
+  } else if (map.has('R28') && map.has('Vt6')) {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const round0 = map.number('I0');
+    const round2 = map.number('I7');
+    if (w0 === undefined || w2 === undefined) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    if ((round0 !== undefined && round0 !== 0 && round0 !== 1) ||
+        (round2 !== undefined && round2 !== 0 && round2 !== 1)) {
+      bump(reasons, 'vendor.tch.hvacfitting_transition');
+      return null;
+    }
+    fitting.type = 'reducer';
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.roundStart = round0 === 1;
+    fitting.roundEnd = round2 === 1;
+    const axis = map.point('Vt0');
+    if (axis && finitePoint(axis) && Math.hypot(axis.x, axis.y) > EPS) fitting.axis = axis;
+  } else {
+    bump(reasons, 'vendor.tch.hvacfitting_type');
+    return null;
+  }
+  if (Math.hypot(fitting.pt2.x - fitting.pt0.x, fitting.pt2.y - fitting.pt0.y) < EPS) {
+    bump(reasons, 'vendor.tch.hvacfitting_geometry');
+    return null;
+  }
+  return fitting;
+}
+
+export function decodeHvacFitting(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
+  const fitting = parseHvacFitting(record, reasons);
+  return fitting ? buildHvacFitting(fitting) : null;
+}
+
+function unit(dx: number, dy: number): V2 {
+  const length = Math.hypot(dx, dy);
+  if (!(length >= EPS)) return { x: 1, y: 0 };
+  return { x: dx / length, y: dy / length };
+}
+
+function at(origin: V2, direction: V2, t: number, normal: V2, s: number): V2 {
+  return {
+    x: origin.x + direction.x * t + normal.x * s,
+    y: origin.y + direction.y * t + normal.y * s,
+  };
+}
+
+function arcBulge(center: V2, from: V2, to: V2): number {
+  const ax = from.x - center.x;
+  const ay = from.y - center.y;
+  const bx = to.x - center.x;
+  const by = to.y - center.y;
+  const cross = ax * by - ay * bx;
+  return Math.tan(Math.atan2(Math.abs(cross), ax * bx + ay * by) / 4) * (cross >= 0 ? 1 : -1);
+}
+
+export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
+  const out: Primitive[] = [];
+  const o0: V2 = fitting.pt0;
+  const o2: V2 = fitting.pt2;
+  const length2d = Math.hypot(o2.x - o0.x, o2.y - o0.y);
+  const d = unit(o2.x - o0.x, o2.y - o0.y);
+  const n: V2 = { x: -d.y, y: d.x };
+
+  if (fitting.type === 'flange') {
+    const mid: V2 = { x: (o0.x + o2.x) / 2, y: (o0.y + o2.y) / 2 };
+    const half = fitting.width0 / 2 + fitting.extra;
+    out.push(...linePairs([[at(mid, d, 0, n, -half), at(mid, d, 0, n, half)]]));
+    return out;
+  }
+
+  if (fitting.type === 'reducer') {
+    const w0 = fitting.width0 / 2;
+    const w2 = fitting.width2 / 2;
+    const axis = Math.hypot(fitting.axis.x, fitting.axis.y) > EPS
+      ? unit(fitting.axis.x, fitting.axis.y)
+      : d;
+    const m: V2 = { x: -axis.y, y: axis.x };
+    const a0 = at(o0, axis, 0, m, w0);
+    const b0 = at(o0, axis, 0, m, -w0);
+    const a2 = at(o2, axis, 0, m, w2);
+    const b2 = at(o2, axis, 0, m, -w2);
+    out.push(...pathPrimitives([a0, a2]));
+    out.push(...pathPrimitives([b0, b2]));
+    out.push(...pathPrimitives([a0, b0]));
+    out.push(...pathPrimitives([a2, b2]));
+    out.push(...pathPrimitives([o0, o2]));
+    if (fitting.roundEnd && !fitting.roundStart) {
+      out.push(...pathPrimitives([o2, a0]));
+      out.push(...pathPrimitives([o2, b0]));
+    } else if (fitting.roundStart && !fitting.roundEnd) {
+      out.push(...pathPrimitives([o0, a2]));
+      out.push(...pathPrimitives([o0, b2]));
+    }
+    return out;
+  }
+
+  if (fitting.type === 'offset') {
+    const axis = Math.hypot(fitting.axis.x, fitting.axis.y) > EPS
+      ? unit(-fitting.axis.x, -fitting.axis.y)
+      : d;
+    const m: V2 = { x: -axis.y, y: axis.x };
+    const rx = o2.x - o0.x;
+    const ry = o2.y - o0.y;
+    const run = rx * axis.x + ry * axis.y;
+    const lateral = rx * m.x + ry * m.y;
+    const dir = run < 0 ? -1 : 1;
+    const u: V2 = { x: axis.x * dir, y: axis.y * dir };
+    const v: V2 = { x: -u.y, y: u.x };
+    const offset = lateral * dir;
+    const length = Math.abs(run);
+    if (Math.abs(offset) < 1e-6) {
+      const w = fitting.width3 / 2;
+      const k = (u.y < -1e-6 ? -1 : 1) * w / 3;
+      const tick = length / 12;
+      const lean = (fitting.pt2.z > fitting.pt0.z ? 1 : -1) * (k > 0 ? 1 : -1) * tick * Math.tan(Math.PI / 24);
+      out.push(...pathPrimitives([at(o0, u, 0, v, w), at(o0, u, length, v, w)]));
+      out.push(...pathPrimitives([at(o0, u, 0, v, -w), at(o0, u, length, v, -w)]));
+      out.push(...pathPrimitives([
+        at(o0, u, length / 4, v, -k),
+        at(o0, u, length * 5 / 12, v, -k),
+        at(o0, u, length * 7 / 12, v, k),
+        at(o0, u, length * 3 / 4, v, k),
+        at(o0, u, length * 3 / 4 - tick, v, k + lean),
+      ]));
+      out.push(...pathPrimitives([at(o0, u, 0, v, w), at(o0, u, 0, v, -w)]));
+      out.push(...pathPrimitives([at(o0, u, length, v, w), at(o0, u, length, v, -w)]));
+      out.push(...pathPrimitives([o0, at(o0, u, length, v, 0)]));
+      return out;
+    }
+    const side = offset > 0 ? 1 : -1;
+    const theta = fitting.bend;
+    const radius = Math.abs(offset) / (2 * (1 - Math.cos(theta)));
+    const straight = Math.max(0, (length - 2 * radius * Math.sin(theta)) / 2);
+    const half = fitting.width0 / 2;
+    const a: V2 = { x: o0.x + u.x * straight, y: o0.y + u.y * straight };
+    const b: V2 = { x: o2.x - u.x * straight, y: o2.y - u.y * straight };
+    const mid: V2 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    const t: V2 = {
+      x: u.x * Math.cos(theta) - u.y * Math.sin(theta) * side,
+      y: u.y * Math.cos(theta) + u.x * Math.sin(theta) * side,
+    };
+    const tn: V2 = { x: -t.y, y: t.x };
+    const k = Math.tan(theta / 4) * side;
+    const edge = (s: number): PathVertex[] => [
+      at(o0, u, 0, v, s),
+      { ...at(a, u, 0, v, s), bulge: k },
+      { x: mid.x + tn.x * s, y: mid.y + tn.y * s, bulge: -k },
+      at(b, u, 0, v, s),
+      at(o2, u, 0, v, s),
+    ];
+    out.push(...pathPrimitives(edge(half)));
+    out.push(...pathPrimitives(edge(-half)));
+    out.push(...pathPrimitives(edge(0)));
+    out.push(...pathPrimitives([at(o0, u, 0, v, half), at(o0, u, 0, v, -half)]));
+    out.push(...pathPrimitives([at(o2, u, 0, v, half), at(o2, u, 0, v, -half)]));
+    return out;
+  }
+
+  if ((fitting.type === 'tee' && fitting.teeStyle !== 1) || fitting.type === 'cross') {
+    // Curved branch: main straight R0, quarter arcs into the branch edges.
+    const length = Math.hypot(o2.x - o0.x, o2.y - o0.y);
+    const r0 = fitting.straight;
+    const h0 = fitting.width0 / 2;
+    const h2 = fitting.width2 / 2;
+    const style = fitting.type === 'cross' ? 3 : fitting.teeStyle;
+    const local = (b: V2, t: number, s: number): V2 => ({
+      x: o0.x + d.x * t + b.x * s,
+      y: o0.y + d.y * t + b.y * s,
+    });
+    let inner: V2 = { x: 0, y: 0 };
+    let innerR = 0;
+    const branch = (pt: Point3, width: number): V2 => {
+      const along = (pt.x - o0.x) * d.x + (pt.y - o0.y) * d.y;
+      const toward = (pt.x - o0.x) * n.x + (pt.y - o0.y) * n.y;
+      const b: V2 = toward >= 0 ? n : { x: -n.x, y: -n.y };
+      const depth = Math.abs(toward);
+      const h3 = width / 2;
+      const rIn = along - h3 - r0;
+      const c1 = local(b, r0, h0 + rIn);
+      const near: PathVertex[] = [{ ...local(b, 0, h0) }];
+      if (rIn > EPS) {
+        near.push({
+          ...local(b, r0, h0),
+          bulge: arcBulge(c1, local(b, r0, h0), local(b, along - h3, h0 + rIn)),
+        });
+        near.push(local(b, along - h3, h0 + rIn));
+      } else {
+        near.push(local(b, along - h3, h0));
+      }
+      near.push(local(b, along - h3, depth));
+      out.push(...pathPrimitives(near));
+
+      const far: PathVertex[] = [local(b, along + h3, depth)];
+      const r2 = length - r0 - (along + h3);
+      if (style === 3 && rIn > EPS) {
+        const rOut = rIn + 2 * h3;
+        const lift = h0 + rIn - h2;
+        const from = local(b, along + h3, h0 + rIn);
+        far.push({ ...from });
+        if (rOut > Math.abs(lift)) {
+          const to = local(b, r0 + Math.sqrt(rOut * rOut - lift * lift), h2);
+          far[far.length - 1].bulge = arcBulge(c1, from, to);
+          far.push(to);
+        }
+      } else if (style !== 3 && r2 > EPS) {
+        const c2 = local(b, length - r0, h2 + r2);
+        const from = local(b, along + h3, h2 + r2);
+        const to = local(b, length - r0, h2);
+        far.push({ ...from, bulge: arcBulge(c2, from, to) });
+        far.push(to);
+      }
+      far.push(local(b, length, h2));
+      out.push(...pathPrimitives(far));
+      out.push(...linePairs([[local(b, along - h3, depth), local(b, along + h3, depth)]]));
+      out.push(...linePairs([[{ x: pt.x, y: pt.y }, local(b, along, 0)]]));
+      inner = c1;
+      innerR = rIn;
+      return b;
+    };
+    const b = branch(fitting.pt3, fitting.width3);
+    if (fitting.type === 'cross') {
+      branch(fitting.pt5, fitting.width5);
+    } else {
+      const opposite: V2 = { x: -b.x, y: -b.y };
+      const along = (fitting.pt3.x - o0.x) * d.x + (fitting.pt3.y - o0.y) * d.y;
+      const r2 = length - r0 - (along + fitting.width3 / 2);
+      const far: PathVertex[] = [local(opposite, 0, h0), local(opposite, r0, h0)];
+      if (style === 5 && innerR > EPS && r2 > EPS) {
+        const c2 = local(b, length - r0, h2 + r2);
+        const ra = innerR + 2 * h0;
+        const rb = r2 + 2 * h2;
+        const dx = c2.x - inner.x;
+        const dy = c2.y - inner.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > EPS && dist < ra + rb && dist > Math.abs(ra - rb)) {
+          const t = (ra * ra - rb * rb + dist * dist) / (2 * dist);
+          const height = Math.sqrt(Math.max(0, ra * ra - t * t));
+          const base: V2 = { x: inner.x + (dx / dist) * t, y: inner.y + (dy / dist) * t };
+          const x1: V2 = { x: base.x - (dy / dist) * height, y: base.y + (dx / dist) * height };
+          const x2: V2 = { x: base.x + (dy / dist) * height, y: base.y - (dx / dist) * height };
+          const away = (q: V2): number => (q.x - o0.x) * opposite.x + (q.y - o0.y) * opposite.y;
+          const x = away(x1) > away(x2) ? x1 : x2;
+          far[far.length - 1].bulge = arcBulge(inner, local(opposite, r0, h0), x);
+          far.push({ ...x, bulge: arcBulge(c2, x, local(opposite, length - r0, h2)) });
+        }
+        far.push(local(opposite, length - r0, h2));
+      } else if (style === 7) {
+        far.push(local(opposite, length - r0, h2));
+      }
+      far.push(local(opposite, length, h2));
+      out.push(...pathPrimitives(far));
+    }
+    out.push(...linePairs([[at(o0, d, 0, n, h0), at(o0, d, 0, n, -h0)]]));
+    out.push(...linePairs([[at(o2, d, 0, n, h2), at(o2, d, 0, n, -h2)]]));
+    out.push(...linePairs([[o0, o2]]));
+    return out;
+  }
+
+  if (fitting.type === 'tee') {
+    const length = Math.hypot(o2.x - o0.x, o2.y - o0.y);
+    const along = (fitting.pt3.x - o0.x) * d.x + (fitting.pt3.y - o0.y) * d.y;
+    const toward = (fitting.pt3.x - o0.x) * n.x + (fitting.pt3.y - o0.y) * n.y > 0 ? 1 : -1;
+    const b: V2 = { x: n.x * toward, y: n.y * toward };
+    const w0 = fitting.width0 / 2;
+    const w2 = fitting.width2 / 2;
+    const w3 = fitting.width3 / 2;
+    const edge = (t: number): number => w0 + ((w2 - w0) * t) / length;
+    const c = at(o0, d, along, b, 0);
+    const ia = at(o0, d, along - w3, b, edge(along - w3));
+    const ib = at(o0, d, along + w3, b, edge(along + w3));
+    const ea = at(fitting.pt3, d, -w3, b, 0);
+    const eb = at(fitting.pt3, d, w3, b, 0);
+    out.push(...pathPrimitives([at(o0, d, 0, b, -w0), at(o2, d, 0, b, -w2)]));
+    out.push(...pathPrimitives([at(o0, d, 0, b, w0), ia]));
+    out.push(...pathPrimitives([ib, at(o2, d, 0, b, w2)]));
+    out.push(...pathPrimitives([ia, ea]));
+    out.push(...pathPrimitives([ib, eb]));
+    const m = at(o0, d, along, b, edge(along) - 0.15 * fitting.width3);
+    const ax = ia.x - m.x;
+    const ay = ia.y - m.y;
+    const bx = ib.x - m.x;
+    const by = ib.y - m.y;
+    const angle = Math.atan2(Math.abs(ax * by - ay * bx), ax * bx + ay * by);
+    const right = (ib.x - ia.x) * (m.y - ia.y) - (ib.y - ia.y) * (m.x - ia.x);
+    out.push(...pathPrimitives([
+      { ...ia, bulge: Math.tan((Math.PI - angle) / 2) * (right < 0 ? 1 : -1) },
+      ib,
+    ]));
+    out.push(...linePairs([[at(o0, d, 0, b, w0), at(o0, d, 0, b, -w0)]]));
+    out.push(...linePairs([[at(o2, d, 0, b, w2), at(o2, d, 0, b, -w2)]]));
+    out.push(...linePairs([[ea, eb]]));
+    out.push(...linePairs([[o0, c]]));
+    out.push(...linePairs([[o2, c]]));
+    out.push(...linePairs([[fitting.pt3, c]]));
+    return out;
+  }
+
+  // Elbow (round or segmented).
+  const l0 = Math.hypot(fitting.pt1.x - o0.x, fitting.pt1.y - o0.y);
+  const l2 = Math.hypot(o2.x - fitting.pt1.x, o2.y - fitting.pt1.y);
+  if (l0 < EPS || l2 < EPS || length2d < EPS) return out;
+  const u = unit(fitting.pt1.x - o0.x, fitting.pt1.y - o0.y);
+  const v = unit(o2.x - fitting.pt1.x, o2.y - fitting.pt1.y);
+  const turn = Math.atan2(Math.abs(u.x * v.y - u.y * v.x), u.x * v.x + u.y * v.y);
+  if (turn < 1e-6 || turn > Math.PI - 1e-6) return out;
+  const cross = u.x * v.y - u.y * v.x;
+  const straight = Math.abs(turn - HALF_PI) < 1e-4 ? fitting.extra : 0.1;
+  const tangent = Math.max(0, l0 - straight);
+  const half = fitting.width0 / 2;
+  const bulge = Math.tan(turn / 4) * (cross > 0 ? 1 : -1);
+  const nu: V2 = { x: -u.y, y: u.x };
+  const nv: V2 = { x: -v.y, y: v.x };
+  const a: V2 = { x: fitting.pt1.x - u.x * tangent, y: fitting.pt1.y - u.y * tangent };
+  const b: V2 = { x: fitting.pt1.x + v.x * tangent, y: fitting.pt1.y + v.y * tangent };
+  const edge = (s: number): PathVertex[] => [
+    at(o0, u, 0, nu, s),
+    { ...at(a, u, 0, nu, s), bulge },
+    at(b, v, 0, nv, s),
+    at(o2, v, 0, nv, s),
+  ];
+  if (fitting.pieces > 0) {
+    const side = cross > 0 ? 1 : -1;
+    const radius = tangent / Math.tan(turn / 2);
+    const center: V2 = { x: a.x + nu.x * side * radius, y: a.y + nu.y * side * radius };
+    const onArc = (k: number, s: number): V2 => {
+      const phi = side * turn * k / fitting.pieces;
+      const rx = a.x - center.x;
+      const ry = a.y - center.y;
+      const c = Math.cos(phi);
+      const sn = Math.sin(phi);
+      const q: V2 = { x: center.x + rx * c - ry * sn, y: center.y + rx * sn + ry * c };
+      const len = Math.hypot(q.x - center.x, q.y - center.y);
+      const k2 = (len - side * s) / len;
+      return { x: center.x + (q.x - center.x) * k2, y: center.y + (q.y - center.y) * k2 };
+    };
+    for (const s of [half, -half]) {
+      const vertices: PathVertex[] = [at(o0, u, 0, nu, s)];
+      for (let k = 0; k <= fitting.pieces; k += 1) vertices.push(onArc(k, s));
+      vertices.push(at(o2, v, 0, nv, s));
+      out.push(...pathPrimitives(vertices));
+    }
+    for (let k = 1; k < fitting.pieces; k += 1) {
+      out.push(...linePairs([[onArc(k, half), onArc(k, -half)]]));
+    }
+  } else {
+    out.push(...pathPrimitives(edge(half)));
+    out.push(...pathPrimitives(edge(-half)));
+  }
+  out.push(...pathPrimitives(edge(0)));
+  out.push(...linePairs([[at(o0, u, 0, nu, half), at(o0, u, 0, nu, -half)]]));
+  out.push(...linePairs([[at(o2, v, 0, nv, half), at(o2, v, 0, nv, -half)]]));
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Duct dimension (`TCH_HVACDIMENSION`)
+// ---------------------------------------------------------------------------
+
+export interface HvacDimension {
+  anchor: Point3;
+  corner: Point3;
+  angle: number;
+  height: number;
+  scale: number;
+  style: number;
+  values: string[];
+}
+
+export function parseHvacDimension(record: VendorRecord, reasons: Map<string, number>): HvacDimension | null {
+  try {
+    const streams = openT20Streams(record);
+    const base = readT20Base(streams);
+    if (streams.main.readBitShort() !== 1) {
+      bump(reasons, 'vendor.tch.hvacdimension_unsupported_version');
+      return null;
+    }
+    const map = readClassMap(streams);
+    if (streams.main.remaining !== 0) {
+      bump(reasons, 'vendor.tch.hvacdimension_layout');
+      return null;
+    }
+    const anchor = map.point('Pt6');
+    if (!anchor || !finitePoint(anchor)) {
+      bump(reasons, 'vendor.tch.hvacdimension_geometry');
+      return null;
+    }
+    const cornerPoint = map.point('Pt7');
+    const corner = cornerPoint && finitePoint(cornerPoint) ? cornerPoint : anchor;
+    const angle = map.number('R25');
+    const height = map.number('R24');
+    const style = map.number('I4');
+    const dimension: HvacDimension = {
+      anchor,
+      corner,
+      angle: angle !== undefined && Number.isFinite(angle) ? angle : 0,
+      height: height !== undefined && Number.isFinite(height) && height > 0 ? height : 3,
+      scale: base.scale > 0 ? base.scale : 100,
+      style: style !== undefined ? Math.trunc(style) : 0,
+      values: [],
+    };
+    if (dimension.style !== 0 && dimension.style !== 4) {
+      bump(reasons, 'vendor.tch.hvacdimension_style');
+      return null;
+    }
+    const whole = decodeUnicodeEscapes(map.text('S1'));
+    dimension.values = whole.split('|');
+    while (dimension.values.length < 4) dimension.values.push('');
+    dimension.values = dimension.values.slice(0, 4);
+    return dimension;
+  } catch (error) {
+    throwOrBump(error, reasons, 'vendor.tch.hvacdimension');
+    return null;
+  }
+}
+
+export function decodeHvacDimension(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
+  const dimension = parseHvacDimension(record, reasons);
+  return dimension ? buildHvacDimension(dimension) : null;
+}
+
+/** Symbol `TchTextStyleRule{}` defaults: ASCII step 0.604, wide step 0.69. */
+function sheetTextWidth(value: string, nominal: number): number {
+  let width = 0;
+  let superscript = false;
+  for (let index = 0; index < value.length;) {
+    if (value.startsWith('^U', index)) {
+      superscript = !superscript;
+      index += 2;
+      continue;
+    }
+    const code = value.codePointAt(index) ?? 0;
+    const wide = code >= 0x80;
+    const step = wide ? 0.69 : (code === 0x2e || code === 0x2c ? 0.2 * 0.604 : 0.604);
+    width += (superscript ? 0.35 : 1) * step;
+    index += code > 0xffff ? 2 : 1;
+  }
+  return width * nominal;
+}
+
+export function buildHvacDimension(dimension: HvacDimension): Primitive[] {
+  const out: Primitive[] = [];
+  const addText = (x: number, y: number, rotation: number, value: string): void => {
+    if (!value) return;
+    out.push(text(x, y, 0, dimension.height * dimension.scale, rotation, value, 5));
+  };
+  if (dimension.style === 0) {
+    addText(dimension.anchor.x, dimension.anchor.y, upright(dimension.angle), dimension.values[0] ?? '');
+    return out;
+  }
+  const height = dimension.height * dimension.scale;
+  const row = 1.6 * height;
+  const pad = 0.3 * height;
+  const width = (a: number, b: number): number => {
+    return Math.max(
+      sheetTextWidth(dimension.values[a] ?? '', height),
+      sheetTextWidth(dimension.values[b] ?? '', height),
+    ) + 2 * pad;
+  };
+  const c1 = width(0, 2);
+  const c2 = width(1, 3);
+  const total = c1 + c2;
+  const left = Math.cos(dimension.angle) < 0 ? dimension.corner.x - total : dimension.corner.x;
+  const mid = left + c1;
+  const right = left + total;
+  const y = dimension.corner.y;
+  const top = y + row;
+  const bottom = y - row;
+  out.push(...linePairs([[dimension.anchor, dimension.corner]]));
+  out.push(...linePairs([[{ x: left, y }, { x: right, y }]]));
+  out.push(...pathPrimitives([
+    { x: left, y },
+    { x: left, y: top },
+    { x: right, y: top },
+    { x: right, y: bottom },
+    { x: left, y: bottom },
+    { x: left, y },
+  ]));
+  out.push(...linePairs([[{ x: mid, y: top }, { x: mid, y: bottom }]]));
+  addText((left + mid) / 2, y + row / 2, 0, dimension.values[0] ?? '');
+  addText((mid + right) / 2, y + row / 2, 0, dimension.values[1] ?? '');
+  addText((left + mid) / 2, y - row / 2, 0, dimension.values[2] ?? '');
+  addText((mid + right) / 2, y - row / 2, 0, dimension.values[3] ?? '');
+  return out;
+}
+
+function upright(angle: number): number {
+  const twoPi = Math.PI * 2;
+  let value = Math.atan2(Math.sin(angle), Math.cos(angle));
+  if (value > HALF_PI + 1e-9) value -= Math.PI;
+  else if (value <= -HALF_PI + 1e-9) value += Math.PI;
+  return value;
+}
+
+// ---------------------------------------------------------------------------
+// Shared stream helpers
+// ---------------------------------------------------------------------------
+
+function readInterfaces(main: BitReader): void {
+  const version = main.readBitShort();
+  if (version > 1) throw new T20LayoutError('vendor.tch.interfaces_version');
+  // Version 1 adds two interface handles; the plugin never resolves them.
+}
+
+function readClassMap(streams: T20Streams): XDataMap {
+  // `readT20Base` already consumed the base bag and its map, so the class map
+  // starts exactly at the current cursors (MiniCAD re-reads from the start and
+  // skips `base.TextCount`, landing in the same place).
+  return readXDataMap(streams.main, streams.text).map;
+}
+
+function readEdgesAndLinks(main: BitReader): void {
+  const edges = main.readBitLong();
+  if (edges < 0 || edges > 1024) throw new T20LayoutError('vendor.tch.hvac_edges');
+  for (let edge = 0; edge < edges; edge += 1) {
+    const segments = main.readBitLong();
+    if (segments < 0 || segments > 4096) throw new T20LayoutError('vendor.tch.hvac_edges');
+    for (let segment = 0; segment < segments; segment += 1) {
+      main.read3BitDouble();
+      main.readBitShort();
+      main.readBitLong();
+      main.readBitDouble();
+    }
+  }
+  const links = main.readBitLong();
+  if (links < 0 || links > 4096) throw new T20LayoutError('vendor.tch.hvac_links');
+}
+
+function finitePoint(point: Point3): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y) &&
+    Math.abs(point.x) <= MAX_COORD && Math.abs(point.y) <= MAX_COORD;
+}
+
+function throwOrBump(error: unknown, reasons: Map<string, number>, prefix: string): void {
+  if (error instanceof T20LayoutError) {
+    bump(reasons, `vendor.tch.hvac_${error.reason.replace('vendor.tch.', '')}`);
+    return;
+  }
+  if (error instanceof Error && error.message === 'vendor.truncated') {
+    bump(reasons, `${prefix}_truncated`);
+    return;
+  }
+  bump(reasons, `${prefix}_layout`);
+}
+
+function pathPrimitives(vertices: readonly PathVertex[]): Primitive[] {
+  const out: Primitive[] = [];
+  let run: Point3[] = [];
+  const flush = (): void => {
+    if (run.length >= 2) out.push({ kind: 0, points: run });
+    run = [];
+  };
+  for (let index = 0; index + 1 < vertices.length; index += 1) {
+    const from = vertices[index];
+    const to = vertices[index + 1];
+    const fromPoint: Point3 = { x: from.x, y: from.y, z: from.z ?? 0 };
+    const toPoint: Point3 = { x: to.x, y: to.y, z: to.z ?? 0 };
+    if (!Number.isFinite(fromPoint.x) || !Number.isFinite(fromPoint.y) ||
+        !Number.isFinite(toPoint.x) || !Number.isFinite(toPoint.y)) {
+      continue;
+    }
+    if (from.bulge) {
+      flush();
+      const arc = bulgeArc(fromPoint, toPoint, from.bulge);
+      if (arc) out.push(arc);
+      else run = [fromPoint, toPoint];
+    } else {
+      if (run.length === 0) run.push(fromPoint);
+      run.push(toPoint);
+    }
+  }
+  flush();
+  return out;
+}
+
+function linePairs(segments: readonly (readonly [V2, V2])[]): Primitive[] {
+  const points: Point3[] = [];
+  for (const [from, to] of segments) {
+    if (![from.x, from.y, to.x, to.y].every(Number.isFinite)) continue;
+    points.push({ x: from.x, y: from.y, z: 0 }, { x: to.x, y: to.y, z: 0 });
+  }
+  return points.length >= 2 ? [{ kind: 1, points }] : [];
+}
