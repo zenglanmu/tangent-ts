@@ -8,9 +8,11 @@
 // Coverage: plain base 6…8 layouts in R2004+ records. T30 cipher bodies (base
 // 9…14) are refused with a stable `vendor.tch.hvac_cipher_unsupported` reason;
 // nothing is guessed.
+import { reader } from './bit-reader.ts';
 import type { BitReader, Point3 } from './bit-reader.ts';
 import { bump } from './diagnostics.ts';
 import { bulgeArc, decodeUnicodeEscapes, text } from './geometry.ts';
+import { isCachedRecordHandle } from './properties.ts';
 import { openT20Streams, readT20Base, readXDataMap, T20LayoutError } from './t20.ts';
 import type { T20Streams, XDataMap } from './t20.ts';
 import type { Primitive, VendorRecord } from './types.ts';
@@ -98,6 +100,147 @@ export function buildHvacDuct(duct: HvacDuct): Primitive[] {
       { x: duct.end.x, y: duct.end.y },
     ]),
   ];
+}
+
+// ---------------------------------------------------------------------------
+// Equipment symbols (`TCH_DBHEQUIPMENT`)
+// ---------------------------------------------------------------------------
+
+/**
+ * An HVAC equipment record drawn as one or more imported symbol blocks.
+ *
+ * `TCH_DBHEQUIPMENT` keeps no positional geometry: the T20 class map carries
+ * the insertion point (`Pt0`), the plan direction (`Vt5`) and the symbol block
+ * handles in its `Id3`/`Id4`/`Id5` slots. The surviving tail is three
+ * `BitShort`s (`1, 2, 1` in the real AC1018 HVAC sample).
+ *
+ * FQZHN branch joints carry only `Id0` (a layer) and are drawn by their
+ * connected `TCH_PIPE` records, so the record is valid with no display.
+ */
+export interface HvacEquipment {
+  origin: Point3;
+  /** Plan rotation of the symbol (radians, about world Z). */
+  rotation: number;
+  /** Drawing scale factor (`base.scale / 100`, 1 when unset). */
+  scale: number;
+  /** Unique symbol block handles in `Id3` → `Id4` → `Id5` order. */
+  blocks: bigint[];
+}
+
+/**
+ * Plan rotation for one equipment symbol.
+ *
+ * Plan-view symbols (outlets, diffusers, fan coils) put their local X along
+ * `Vt5` and their normal along `Vt6`. Wall-mounted grilles are vertical-plane
+ * symbols: `Vt5` is world Z and `Vt6` is the horizontal wall normal, so the
+ * block's width follows the wall and the rotation comes from the normal. A
+ * degenerate frame falls back to `Vt5` (or 0).
+ */
+export function equipmentRotation(direction: Point3, normal: Point3): number {
+  const horizontal = Math.hypot(direction.x, direction.y);
+  if (horizontal > 1e-9 && Math.abs(direction.z) <= 0.5) {
+    return Math.atan2(direction.y, direction.x);
+  }
+  const normalPlan = Math.hypot(normal.x, normal.y);
+  if (normalPlan > 1e-9 && Math.abs(normal.z) <= 0.5) {
+    return Math.atan2(normal.y, normal.x) + Math.PI / 2;
+  }
+  if (horizontal > 1e-9) return Math.atan2(direction.y, direction.x);
+  return 0;
+}
+
+const EQUIPMENT_BLOCK_KEYS: readonly string[] = ['Id3', 'Id4', 'Id5'];
+const EQUIPMENT_TAIL: readonly number[] = [1, 2, 1];
+
+export function parseHvacEquipment(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): HvacEquipment | null {
+  try {
+    const streams = openT20Streams(record);
+    const base = readT20Base(streams);
+    const map = base.map;
+    const origin = map.point('Pt0');
+    const direction = map.point('Vt5') ?? map.point('Normal');
+    const normal = map.point('Vt6') ?? map.point('Normal') ?? { x: 0, y: 0, z: 1 };
+    if (!origin || !direction || !finitePoint(origin) || !finitePoint(direction) || !finitePoint(normal)) {
+      bump(reasons, 'vendor.tch.dbhequipment_geometry');
+      return null;
+    }
+    const main = streams.main;
+    if (main.remaining > 0) {
+      const tail: number[] = [];
+      while (main.remaining > 0) tail.push(main.readBitShort());
+      if (tail.length !== EQUIPMENT_TAIL.length ||
+          tail.some((value, index) => value !== EQUIPMENT_TAIL[index])) {
+        bump(reasons, 'vendor.tch.dbhequipment_tail');
+        return null;
+      }
+    }
+    const keys = map.handleKeys();
+    if (keys.length === 0) {
+      bump(reasons, 'vendor.tch.dbhequipment_no_handles');
+      return null;
+    }
+    const bagHandles = base.handles - base.mapHandles;
+    if (bagHandles < 0) throw new T20LayoutError('vendor.tch.base_layout');
+    const handles = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    for (let index = 0; index < bagHandles; index += 1) handles.readHandle(record.handle);
+    const blocks: bigint[] = [];
+    const seen = new Set<bigint>();
+    for (const key of keys) {
+      const value = handles.readHandle(record.handle);
+      if (!EQUIPMENT_BLOCK_KEYS.includes(key) || value === 0n) continue;
+      // A map slot may point at a connected TCH entity (the FP-238 variant):
+      // handles are unique, so anything in the record set is not a block.
+      if (seen.has(value) || isCachedRecordHandle(value)) continue;
+      seen.add(value);
+      blocks.push(value);
+    }
+    // A record whose symbol slots are absent is still valid: the connected
+    // pipes own the visible geometry (the FQZHN branch-joint variant). It
+    // lands in the `no_display` bucket instead of being refused.
+    if (blocks.length === 0) bump(reasons, 'vendor.tch.dbhequipment_pipe_only');
+    const scale = base.scale > 0 ? base.scale / 100 : 1;
+    // Vertical-plane symbols have no horizontal `Vt5`; the plan rotation comes
+    // from the wall normal (documented approximation, counted for the report).
+    if (Math.abs(direction.z) > 0.5 && Math.hypot(normal.x, normal.y) > 1e-9 && Math.abs(normal.z) <= 0.5) {
+      bump(reasons, 'vendor.tch.dbhequipment_vertical_plane');
+    }
+    return { origin, rotation: equipmentRotation(direction, normal), scale, blocks };
+  } catch (error) {
+    throwOrBump(error, reasons, 'vendor.tch.dbhequipment');
+    return null;
+  }
+}
+
+export function buildHvacEquipment(equipment: HvacEquipment): Primitive[] {
+  const rotation = equipment.rotation;
+  if (!Number.isFinite(rotation) || !Number.isFinite(equipment.scale) || equipment.scale <= 0) {
+    return [];
+  }
+  return equipment.blocks.map(block => ({
+    kind: 5,
+    block,
+    origin: equipment.origin,
+    scale: { x: equipment.scale, y: equipment.scale, z: 1 },
+    rotation,
+  }));
+}
+
+export function decodeHvacEquipment(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): Primitive[] | null {
+  const equipment = parseHvacEquipment(record, reasons);
+  if (!equipment) return null;
+  if (equipment.blocks.length === 0) return [];
+  const primitives = buildHvacEquipment(equipment);
+  if (primitives.length === 0) {
+    bump(reasons, 'vendor.tch.dbhequipment_geometry');
+    return null;
+  }
+  return primitives;
 }
 
 // ---------------------------------------------------------------------------

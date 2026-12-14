@@ -25,7 +25,7 @@ import { decodeColumn } from './column.ts';
 import { bump, formatCounts } from './diagnostics.ts';
 import { decodeAxisLabel, decodeDimension2, decodeRadiusDim } from './dimension.ts';
 import { decodeCurveMesh } from './curve-mesh.ts';
-import { decodeHvacDimension, decodeHvacDuct, decodeHvacFitting } from './hvac.ts';
+import { decodeHvacDimension, decodeHvacDuct, decodeHvacEquipment, decodeHvacFitting } from './hvac.ts';
 import { decodeCornerWindow, decodeIndexPointer, decodeSection } from './index-symbol.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
 import { decodeEquipment, decodePipe, decodePipeFitting, decodePipeValve } from './pipe.ts';
@@ -353,7 +353,7 @@ function decodeRecords(
       } else if (record.className === 'TCH_PIPEVALVE') {
         primitives = decodePipeValve(record, reasons);
       } else if (record.className === 'TCH_DBHEQUIPMENT') {
-        bump(reasons, 'vendor.tch.dbhequipment_no_decoder');
+        primitives = decodeHvacEquipment(record, reasons);
       }
       // Every record lands in exactly one bucket: it produced display
       // primitives, it is valid but draws nothing (for example a revision-cloud

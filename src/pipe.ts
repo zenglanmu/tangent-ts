@@ -300,6 +300,9 @@ export function parseEquipment(record: VendorRecord, reasons: Map<string, number
       bump(reasons, 'vendor.tch.equipment_unsupported_version');
       return null;
     }
+    // The class name lives in a string slot after the version; R2004 records
+    // keep it inline in the main stream, R2007+ in the text stream.
+    streams.text.next();
     const at = main.read3BitDouble();
     main.read3BitDouble();
     const dir = main.read3BitDouble();
@@ -352,6 +355,8 @@ export function parsePipeValve(record: VendorRecord, reasons: Map<string, number
       bump(reasons, 'vendor.tch.pipevalve_unsupported_version');
       return null;
     }
+    // Same inline/threaded name slot as equipment (empty in the real sample).
+    streams.text.next();
     const scale = main.readBitDouble();
     main.readBitDouble();
     main.readBit();

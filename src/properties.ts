@@ -63,6 +63,17 @@ export function clearRecordCache(): void {
   recordByHandle.clear();
 }
 
+/**
+ * `true` when a handle names one of the records in this decode pass.
+ *
+ * DWG handles are unique across objects, so a block-definition handle can never
+ * also be an entity record's handle. Equipment decoders use this to reject a
+ * map slot that points at a connected TCH entity instead of a symbol block.
+ */
+export function isCachedRecordHandle(handle: bigint): boolean {
+  return recordByHandle.has(handle);
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------

@@ -113,6 +113,8 @@ export interface T20Base {
   scale: number;
   /** Handle-stream slots consumed by the base (count only). */
   handles: number;
+  /** Of `handles`, the slots the map block referenced. */
+  mapHandles: number;
   /** Text slots consumed by the base (count only). */
   texts: number;
   /**
@@ -153,9 +155,11 @@ export function readT20Base(streams: T20Streams): T20Base {
   // Synthetic records and some old objects omit the block entirely; the real
   // AC1018/AC1027 records always carry one (empty for non-HVAC classes).
   let map = new XDataMap();
+  let mapHandles = 0;
   if (peekIsMapStart(text)) {
     const parsed = readXDataMap(main, text);
     handles += parsed.handles;
+    mapHandles = parsed.handles;
     texts += parsed.texts;
     map = parsed.map;
   }
@@ -169,6 +173,7 @@ export function readT20Base(streams: T20Streams): T20Base {
     version,
     scale: Number.isFinite(scale) ? scale : 0,
     handles,
+    mapHandles,
     texts,
     map,
   };
@@ -312,16 +317,35 @@ export function readXDataMap(main: BitReader, text: TextCursor): XDataResult {
         layout('vendor.tch.xdata_layout');
     }
     const suffix = rawKey.indexOf('$vector3d');
-    map.set(suffix >= 0 ? rawKey.slice(0, suffix) : rawKey, value);
+    const key = suffix >= 0 ? rawKey.slice(0, suffix) : rawKey;
+    if (type === 0x13 || type === 0x15) map.recordHandleKey(key);
+    map.set(key, value);
   }
   return { map, texts, handles };
 }
 
 export class XDataMap {
   private readonly items = new Map<string, XDataValue>();
+  private readonly handles: string[] = [];
 
   set(key: string, value: XDataValue): void {
     this.items.set(key, value);
+  }
+
+  /**
+   * Record a map key whose value is a DWG handle, in text-stream order.
+   *
+   * The handle values themselves live in the record's handle stream; the map
+   * only fixes their order. Equipment decoders pair these keys with the slots
+   * the base left unconsumed (see `T20Base.mapHandles`).
+   */
+  recordHandleKey(key: string): void {
+    this.handles.push(key);
+  }
+
+  /** Handle-valued keys in map order. */
+  handleKeys(): readonly string[] {
+    return this.handles;
   }
 
   has(key: string): boolean {

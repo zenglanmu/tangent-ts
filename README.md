@@ -108,6 +108,7 @@ counts are superseded.
 | stair | `TCH_LINESTAIR`, `TCH_RECTSTAIR` |
 | symbol / line work | `TCH_SYMB_SECTION`, `TCH_INDEXPOINTER`, `TCH_CORNER_WINDOW`, `TCH_BLOCK_INSERT`, `TCH_RUPTURE`, `TCH_MODI` |
 | HVAC | `TCH_DBHVACDUCT` (rectangle + centreline), `TCH_DBHFITTING` (flange, reducer, round/segmented elbow, tee styles 1/3/5/7, cross, lateral/vertical offset), `TCH_HVACDIMENSION` (single text and leader + 2×2 table) |
+| HVAC equipment | `TCH_DBHEQUIPMENT` (map-driven symbol blocks), `TCH_EQUIPMENT` / `TCH_PIPEVALVE` (pipe node + block reference) |
 | curve | `TCH_CURVEMESH2` (plain points/bulges, closed or open) |
 
 All plain decoders now share `t20.ts` / `base6.ts`: base 6…8, the field bag and
@@ -117,26 +118,47 @@ T30 cipher bodies (base 9…14) are refused with a stable
 `vendor.tch.*_cipher_unsupported` / `*_unsupported_base` reason, never guessed.
 
 The real `test-tangent-hvac.dwg` fixture is **AC1018 (R2004)** with 5,366 vendor
-records. The plugin decodes 3,434 entities / 8,616 primitives:
+records. The plugin now decodes 4,089 entities / 9,656 primitives (the earlier
+3,434 / 8,616 counts predate equipment support):
 
 | group | decoded |
 |---|---|
 | text / annotation | `TCH_TEXT` 286, `TCH_MTEXT` 61, `TCH_ARROW` 16, `TCH_MULTILEADER` 121, `TCH_DIMENSION2` 106, `TCH_DRAWINGNAME` 25, `TCH_RUPTURE` 23 |
 | HVAC | `TCH_DBHVACDUCT` 657 (+79 vertical risers with no plan rectangle → `no_display`), `TCH_DBHFITTING` 1,126 (+32 riser flanges/other no-display), `TCH_HVACDIMENSION` 210 |
+| HVAC equipment | `TCH_DBHEQUIPMENT` 601 (986 symbol block inserts), `TCH_EQUIPMENT` 46, `TCH_PIPEVALVE` 8; 16 `TCH_DBHEQUIPMENT` FQZHN branch joints are valid with `no_display` (all 16 sit exactly on a `TCH_PIPE` endpoint) |
 | pipe | `TCH_PIPE` 803 (line/arc/riser circle + diameter label); `TCH_PIPEFITTING` 1,148 validated as `no_display` (the connected pipes own the visible geometry) |
 
 R2004 HVAC/equipment records merge the base and class maps into the single block
 after the bag; the class decoder uses that map and consumes a short
 version/edge tail. `TCH_HVACDIMENSION` style 1 in this sample is the same
 single-line label as style 0 plus a leader to `Pt7` (style 4 keeps the 2×2
-table). `TCH_PIPE` / `TCH_PIPEFITTING` now decode; equipment and valves
-(`TCH_EQUIPMENT` 46, `TCH_PIPEVALVE` 8) use a post-node field layout that the
-reference does not cover and stay explicit `unsupported`, and the 617
-`TCH_DBHEQUIPMENT` records have no MiniCAD decoder at all.
-The AC1027 fixture carries none of the HVAC/pipe classes, so their AC1027
-contract tests are synthetic; the AC1018 sample provides the real
-inline/merged-map and pipe evidence. Pipes are persisted through
-`extractSemantics` / `decode(YANS)`.
+table). `TCH_PIPE` / `TCH_PIPEFITTING` now decode.
+
+`TCH_DBHEQUIPMENT` has no upstream reference decoder (MiniCAD stops at the HVAC
+duct/fitting classes). The plugin decodes it from the AC1018 sample's T20 map:
+`Pt0` is the insertion point, `Vt5`/`Vt6` are the symbol frame, and the
+`Id3`/`Id4`/`Id5` map slots are symbol block handles (deduplicated; a slot that
+names another `TCH_*` record is skipped — a guard that does not trigger in the
+real sample, where the FP-238 record's bag handles precede the map slots).
+The surviving 30-bit tail is three `BitShort`s `1, 2, 1`. Plan-view symbols use
+`atan2(Vt5.y, Vt5.x)`; vertical-plane wall grilles (`Vt5` = world Z) use the
+horizontal `Vt6` normal so the block width follows the wall (10 wall grilles;
+counted as `vendor.tch.dbhequipment_vertical_plane`). 478 of 617 outlets
+sit within half a duct width of a duct centreline, and every emitted block handle
+resolves to an imported block record.
+
+`TCH_EQUIPMENT` / `TCH_PIPEVALVE` (R2004) share the pipe-node prefix but carry
+one **inline class-name string after the version byte** before the geometry
+fields; the earlier decoder skipped only the R2007+ text-slot count, so all 46
+equipment and 8 valve records failed `*_layout`. Reading that string inline
+restores both classes (valve field order: version → name → scale → pivot →
+boolean → quadrant → version-2 scaleY/three doubles/boolean).
+
+All three equipment classes are persisted through `extractSemantics` /
+`decode(YANS)`, so save/reopen keeps their block display. The AC1027 fixture
+carries none of the HVAC/pipe classes, so their AC1027 contract tests are
+synthetic; the AC1018 sample provides the real inline/merged-map, equipment and
+pipe evidence.
 
 `TCH_BLOCK_INSERT` and the door/window symbols emit a block reference by
 **source handle** (kind 5); the host resolves it through
@@ -148,7 +170,10 @@ Still unsupported and counted explicitly rather than drawn: `TCH_SPACE` (383;
 MiniCAD decodes it only from the cipher layout), `TCH_WALL` records that fail
 the verified header/arc layout (157), `TCH_OPENING` records with a null wall
 (31), `TCH_DIMENSION` (35, the older class;
-MiniCAD has no decoder for it either), `TCH_SHEET` (1), and `TCH_ERRORMSG` (1).
+MiniCAD has no decoder for it either), `TCH_SHEET` (1), `TCH_ERRORMSG` (1), and
+two AC1018 `TCH_DBHFITTING` records (one `I4=6` tee style, one branch that
+starts outside the main run → `vendor.tch.hvacfitting_tee_style` /
+`vendor.tch.hvacfitting_geometry`).
 Records whose class body is valid but has no drawable geometry land in
 `vendor.tch.no_display`. The result frame carries a coverage proof:
 `decoded + unsupported + no_display == record count`; a mismatch emits
@@ -202,6 +227,11 @@ Integration/contract tests live in the host repository:
 - `apps/desktop-ui/test/vendor-plugin-1018.test.ts` — R2004 inline strings
   (`TCH_TEXT`, `TCH_COLUMN`, wall+opening), merged-map HVAC duct/dimension,
   style-1 leader and riser-degenerate flange `no_display`.
+- `apps/desktop-ui/test/vendor-plugin-hvac-equipment.test.ts` — R2004
+  `TCH_DBHEQUIPMENT` map/handle-slot decoding (deduplicated symbol blocks,
+  pipe-only `no_display`, vertical-plane grille rotation), the inline class-name
+  slot of `TCH_EQUIPMENT` / `TCH_PIPEVALVE`, and the three classes' YANS
+  round-trip.
 - `apps/desktop-ui/test/stacking-regression.test.ts` — display ordering with
   vendor-derived primitives.
 

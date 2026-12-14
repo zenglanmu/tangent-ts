@@ -19,10 +19,12 @@ import { parseBlockInsert } from './block-insert.ts';
 import { buildCurveMesh, parseCurveMesh } from './curve-mesh.ts';
 import type { CurveMeshData } from './curve-mesh.ts';
 import { bump, formatCounts } from './diagnostics.ts';
-import { buildHvacDimension, buildHvacDuct, buildHvacFitting, parseHvacDimension, parseHvacDuct, parseHvacFitting } from './hvac.ts';
+import { buildHvacDimension, buildHvacDuct, buildHvacEquipment, buildHvacFitting, parseHvacDimension, parseHvacDuct, parseHvacEquipment, parseHvacFitting } from './hvac.ts';
 import { buildPipe, parsePipe } from './pipe.ts';
-import type { PipeData } from './pipe.ts';
-import type { HvacDimension, HvacFitting, HvacFittingKind } from './hvac.ts';
+import type { BlockPlacement, PipeData } from './pipe.ts';
+import type { HvacDimension, HvacEquipment, HvacFitting, HvacFittingKind } from './hvac.ts';
+import { parseEquipment, parsePipeValve } from './pipe.ts';
+import { replaceRecordCache } from './properties.ts';
 import { decodeOpening, openingPrimitives } from './opening.ts';
 import type { OpeningCut, OpeningData, OpeningSegment } from './opening.ts';
 import { parseText } from './text.ts';
@@ -134,6 +136,9 @@ export function extractSemanticsFromRecords(
   if (records.length > MAX_SEMANTICS_ROWS) {
     throw new Error('vendor.semantics.too_many_rows');
   }
+  // Equipment decoding rejects a map slot that names another TCH entity; the
+  // cache makes the same rule available to the import-time semantics pass.
+  replaceRecordCache(records);
   return records.map(record => extractRecord(record));
 }
 
@@ -241,6 +246,12 @@ function extractParams(
     case 'TCH_PIPE':
     case 'TCH_DOUBLELINEPIPE':
       return pipeSemantics(record, reasons);
+    case 'TCH_EQUIPMENT':
+      return blockPlacementSemantics(record, reasons, parseEquipment);
+    case 'TCH_PIPEVALVE':
+      return blockPlacementSemantics(record, reasons, parsePipeValve);
+    case 'TCH_DBHEQUIPMENT':
+      return hvacEquipmentSemantics(record, reasons);
     default:
       return null;
   }
@@ -441,6 +452,44 @@ function hvacDimensionSemantics(
       values: data.values.slice(),
     },
     refs: [],
+  };
+}
+
+function hvacEquipmentSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseHvacEquipment(record, reasons);
+  if (!data || data.blocks.length === 0) return null;
+  return {
+    status: 'ok',
+    units: {},
+    params: {
+      origin: pointJson(data.origin),
+      rotation: data.rotation,
+      scale: data.scale,
+      blocks: data.blocks.map(handleHex),
+    },
+    refs: data.blocks.map(handle => ({ role: 'block', handle: handleHex(handle), kind: 'block' })),
+  };
+}
+
+function blockPlacementSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+  parse: (record: VendorRecord, reasons: Map<string, number>) => BlockPlacement | null,
+): ExtractedParams | null {
+  const data = parse(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok',
+    units: {},
+    params: {
+      origin: pointJson(data.origin),
+      scale: [data.scaleX, data.scaleY, 1],
+      rotation: data.rotation,
+    },
+    refs: [{ role: 'block', handle: handleHex(data.block), kind: 'block' }],
   };
 }
 
@@ -754,6 +803,27 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
         primitivesByIndex.set(index, primitives);
         return;
       }
+      case 'TCH_EQUIPMENT':
+      case 'TCH_PIPEVALVE': {
+        const primitives = blockPrimitives(row);
+        if (!primitives) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, primitives);
+        return;
+      }
+      case 'TCH_DBHEQUIPMENT': {
+        const equipment = hvacEquipmentFromRow(row);
+        if (!equipment) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, buildHvacEquipment(equipment));
+        return;
+      }
       case 'TCH_CURVEMESH2': {
         const mesh = curveMeshFromRow(row);
         const primitives = mesh ? buildCurveMesh(mesh) : null;
@@ -966,6 +1036,16 @@ function blockPrimitives(row: SemanticsRow): Primitive[] | null {
 
 const HVAC_KINDS: readonly HvacFittingKind[] = ['flange', 'reducer', 'elbow', 'tee', 'cross', 'offset'];
 
+function hvacEquipmentFromRow(row: SemanticsRow): HvacEquipment | null {
+  const params = asParams(row.params);
+  const origin = pointFrom(params.origin);
+  const rotation = numberFrom(params.rotation);
+  const scale = numberFrom(params.scale) ?? 1;
+  const blocks = refHandles(row.refs, 'block');
+  if (!origin || rotation === null || blocks.length === 0 || !(scale > 0)) return null;
+  return { origin, rotation, scale, blocks };
+}
+
 function hvacDuctFromRow(row: SemanticsRow): { start: Point3; end: Point3; width: number } | null {
   const params = asParams(row.params);
   const start = pointFrom(params.start);
@@ -1128,6 +1208,17 @@ function asParams(value: unknown): Record<string, unknown> {
 
 function asRefs(value: unknown): SemanticsRef[] {
   return Array.isArray(value) ? value as SemanticsRef[] : [];
+}
+
+function refHandles(refs: SemanticsRef[] | undefined, role: string): bigint[] {
+  if (!Array.isArray(refs)) return [];
+  const out: bigint[] = [];
+  for (const ref of refs) {
+    if (ref?.role !== role || typeof ref.handle !== 'string') continue;
+    if (!/^[0-9a-fA-F]{1,16}$/.test(ref.handle)) continue;
+    out.push(BigInt(`0x${ref.handle}`));
+  }
+  return out;
 }
 
 function refHandle(refs: SemanticsRef[] | undefined, role: string): bigint {
