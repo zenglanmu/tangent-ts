@@ -345,16 +345,23 @@ test('base-14 TCH_TEXT decodes the generator text primitive', () => {
   assert.ok(frame, 'missing base-14 TCH_TEXT fixture');
   const result = readResult(decode(frame));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
-  assert.deepEqual(result.entities[0].primitives, [{
-    kind: 4,
-    origin: { x: 0, y: 4000, z: 0 },
-    height: 500,
-    rotation: 0,
-    wrapWidth: 0,
-    attachment: 5,
-    text: 'YACR TCH TEXT',
-  }]);
+  assert.equal(result.applied, 5);
+  const primitives = result.entities[0].primitives;
+  assert.equal(primitives.length, 5);
+  assert.equal(primitives[0].kind, 0);
+  assert.equal(primitives[1].kind, 0);
+  const lines = primitives.filter(item => item.kind === 0) as Array<{ points: Array<{ x: number; y: number; z: number }> }>;
+  assert.equal(lines.length, 2);
+  assert.ok(Math.abs(lines[0].points[1].x - 6333.333333333334) < 1e-6);
+  assert.ok(Math.abs(lines[0].points[1].y - 4500) < 1e-6);
+  assert.equal(lines[0].points[1].z, 500);
+  const words = primitives.filter(item => item.kind === 4) as Array<{ origin: { x: number; y: number; z: number }; height: number; rotation: number; wrapWidth: number; attachment: number; text: string }>;
+  assert.deepEqual(words.map(item => item.text), ['YACR', 'TCH', 'TEXT']);
+  assert.ok(words.every(item => item.height === 500 && item.rotation === 0 && item.wrapWidth === 0 && item.attachment === 5));
+  assert.ok(Math.abs(words[0].origin.x + 3166.666666666667) < 1e-6);
+  assert.ok(Math.abs(words[1].origin.x + 642.8571428571431) < 1e-6);
+  assert.ok(Math.abs(words[2].origin.x - 1380.9523809523807) < 1e-6);
+  assert.ok(words.every(item => item.origin.y === 3750));
   const rows = semanticsRows(frame);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].source.tch_base, 14);
@@ -1531,7 +1538,7 @@ test('base-14 TCH_AUTOSTAIR reads the stair/poly-path fields from the pending fi
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.autostair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
@@ -1713,7 +1720,7 @@ test('base-14 TCH_DOUBLEMULSTAIR reads the double-multi-stair fields', () => {
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.doublemulstair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');

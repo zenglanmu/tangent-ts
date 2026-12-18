@@ -260,7 +260,7 @@ test('column spatial emits box edges, rejects fortified/invalid heights, and kee
   const result = readResult(decodeView(frame, 'spatial'));
   const normalEntity = result.entities.find(entity => entity.handle === 0x911n);
   assert.ok(normalEntity);
-  assert.equal(uniqueSegments(normalEntity).size, 12);
+  assert.equal(uniqueSegments(normalEntity).size, 14);
   const normalZ = new Set((normalEntity.primitives[0].points ?? []).map(point => point.z));
   assert.deepEqual([...normalZ].sort((a, b) => a - b), [0, 3000]);
   assert.equal(result.entities.find(entity => entity.handle === 0x912n), undefined);

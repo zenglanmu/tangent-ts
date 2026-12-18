@@ -118,7 +118,7 @@ test('TCH_TEXT skips the datamap and keeps the real value', () => {
   assert.ok(primitives);
   assert.deepEqual(texts(primitives), ['AC']);
   assert.ok(!texts(primitives).some(value => value.includes('TDBXDATAMAP')));
-  assert.equal(reasons.size, 0);
+  assert.equal(reasons.get('vendor.tch.text_metrics_pending'), 1);
 });
 
 test('TCH_TEXT without a datamap still decodes unchanged', () => {
@@ -126,7 +126,7 @@ test('TCH_TEXT without a datamap still decodes unchanged', () => {
   const primitives = decodeText(textRecord('label', false), reasons);
   assert.ok(primitives);
   assert.deepEqual(texts(primitives), ['label']);
-  assert.equal(reasons.size, 0);
+  assert.equal(reasons.get('vendor.tch.text_metrics_pending'), 1);
 });
 
 test('TCH_MULTILEADER reads both labels after the datamap', () => {

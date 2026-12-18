@@ -225,3 +225,55 @@ test('double-line plan without valve context keeps explicit pending diagnostics'
   // With no valve records the full visible window is one piece: 3 offset lines + label.
   assert.equal(entity.primitives.filter(item => item.kind === 0).length, 3);
 });
+
+test('real pipe plan splits at a linked crossing pipe', () => {
+  const records = recordsForHandles('vertical-section.frames.txt', ['41471', '41470', '41489', '4146f']);
+  const pipe = parsePipe(findRecord(records, 'TCH_PIPE', 0x41471n), new Map());
+  assert.ok(pipe);
+  assert.deepEqual(pipe.linkedPipes, [0x41470n, 0x41489n]);
+  const frame = combinedFrame(records);
+  const result = readResultFrame(decode(frame));
+  assert.ok(!result.diagnostics.some(line => line.includes('pipe_intersection_break_pending')));
+  const entity = result.entities.find(item => item.handle === 0x41471n);
+  assert.ok(entity);
+  const lines = entity.primitives.filter(item => item.kind === 0);
+  assert.equal(lines.length, 2);
+  const intervals: Array<{ from: Point3; to: Point3 }> = [];
+  for (const primitive of lines) {
+    if (primitive.kind !== 0 || primitive.points.length !== 2) continue;
+    const [a, b] = primitive.points;
+    intervals.push(a.x >= b.x ? { from: a, to: b } : { from: b, to: a });
+  }
+  intervals.sort((first, second) => second.from.x - first.from.x);
+  point(intervals[0].from, 1111107.0814770227, 2406157.992030625, 0, 1e-3);
+  point(intervals[0].to, 1111076.8087764324, 2406157.9935094831, 0, 1e-3);
+  point(intervals[1].from, 1111072.9087764372, 2406157.9937000033, 0, 1e-3);
+  point(intervals[1].to, 1111048.8843512922, 2406157.9948736252, 0, 1e-3);
+});
+
+test('real meter-unit pipe 3D tube uses scaled diameter and exact edges', () => {
+  const records = recordsForHandles('vertical-section.frames.txt', ['41471', '41470', '41489', '4146f']);
+  const model = modelFromRecords(records);
+  const context = pipeViewContext(model);
+  assert.equal(context.config?.scaleMeter, true);
+  const pipe = parsePipe(findRecord(records, 'TCH_PIPE', 0x41471n), new Map());
+  assert.ok(pipe);
+  const geometry = pipe3dSegments(pipe, context);
+  assert.equal(geometry.configFallback, 0);
+  assert.equal(geometry.segments.length, 24);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const unique = new Set<string>();
+  for (const [a, b] of geometry.segments) {
+    minY = Math.min(minY, a.y, b.y);
+    maxY = Math.max(maxY, a.y, b.y);
+    const key = (value: Point3): string =>
+      `${value.x.toFixed(4)},${value.y.toFixed(4)},${value.z.toFixed(4)}`;
+    const ka = key(a);
+    const kb = key(b);
+    unique.add(ka <= kb ? `${ka}|${kb}` : `${kb}|${ka}`);
+  }
+  assert.equal(unique.size, 24);
+  approx(maxY, 2406158.394917591, 'scaled tube top', 1e-3);
+  approx(minY, 2406157.5919866599, 'scaled tube bottom', 1e-3);
+});

@@ -1,19 +1,24 @@
-// `TCH_HANDRAIL`: 3D rail polyline (points + bulges).
+// `TCH_HANDRAIL`: 3D rail polyline (points + sweep angles).
 //
 // Plain versions 1…2: version(byte) → type(byte; 100 carries a style handle)
-// → closed(byte) → count(BS) → count × (3×BD point, BD bulge)
-// → height(BD) → optional second height(BD) → spacing(BD) → two bytes.
+// → closed(byte) → count(BS) → count × (3×BD point, BD sweep angle)
+// → width(BD) → optional thickness(BD) → height(BD) → alignment(byte) → flags(byte).
 //
-// The rail is drawn as the path itself; post spacing/heights stay parameters.
+// The 2D drawing offsets the base path into two side polylines; the 3D
+// drawing sweeps the type 1/2/3 profile along the base path.
 
 import { MAX_BULGE, MAX_POINT_ABS } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
 import { bump } from '../../core/diagnostics.ts';
-import type { ArcPrimitive, Primitive, VendorRecord } from '../../abi/types.ts';
+import {
+  buildSweepMeshPrimitives, offsetPolyline2d, sampleSweepPolyline,
+} from '../general/curve-mesh-plain.ts';
+import type { SweepShape } from '../general/curve-mesh-plain.ts';
+import type { Primitive, VendorRecord } from '../../abi/types.ts';
 
 export interface RailVertex extends Point3 {
-  /** Full sweep angle in radians (T30 stores the angle, not tan(bulge)). */
+  /** Arc sweep angle in radians (0 = straight segment). */
   sweepAngle: number;
 }
 
@@ -30,6 +35,8 @@ export interface HandRailData {
   flags: number;
   scale: number;
 }
+
+interface Point2 { x: number; y: number }
 
 export function parseHandRail(
   record: VendorRecord,
@@ -107,177 +114,164 @@ export function parseHandRail(
   };
 }
 
-export function handRailPrimitives(
-  data: HandRailData,
-  reasons: Map<string, number>,
-): Primitive[] {
-  const points: Point3[] = data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y, z: vertex.z }));
-  const segments = data.vertices.length - (data.closed ? 0 : 1);
+function buildBaseline(data: HandRailData, reasons: Map<string, number>): Point2[] {
+  let points: Point2[];
   const hasArc = data.vertices.some(vertex => vertex.sweepAngle !== 0);
-  if (!hasArc) {
-    const outline = data.closed ? [...points, { ...points[0] }] : points;
-    return outline.length >= 2 ? [{ kind: 0, points: outline }] : [];
+  if (hasArc) {
+    bump(reasons, 'vendor.tch.handrail_arc_plan_pending');
+    points = sampleSweepPolyline(data.vertices, data.closed)
+      .map(point => ({ x: point.x, y: point.y }));
+  } else {
+    points = data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y }));
   }
-  const primitives: Primitive[] = [];
-  const firstArc = data.vertices.findIndex(vertex => vertex.sweepAngle !== 0);
-  const start = data.closed ? firstArc : -1;
-  let run: Point3[] = [];
-  for (let step = 0; step < segments; step += 1) {
-    const index = data.closed
-      ? (start + 1 + step) % data.vertices.length
-      : step;
-    const next = data.closed ? (index + 1) % data.vertices.length : index + 1;
-    if (data.vertices[index].sweepAngle === 0) {
-      if (run.length === 0) run.push(points[index]);
-      run.push(points[next]);
-      continue;
-    }
-    if (run.length >= 2) primitives.push({ kind: 0, points: run });
-    run = [];
-    const arc = sweepArc(points[index], points[next], data.vertices[index].sweepAngle);
-    if (arc === null) {
-      bump(reasons, 'vendor.tch.handrail_arc_invalid');
-      return primitives;
-    }
-    primitives.push({ ...arc, cz: points[index].z });
+  if (points.length > 1) {
+    const first = points[0];
+    const last = points[points.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) points.pop();
   }
-  if (run.length >= 2) primitives.push({ kind: 0, points: run });
-  return primitives;
-}
-
-function sweepArc(from: Point3, to: Point3, angle: number): ArcPrimitive | null {
-  if (!Number.isFinite(angle) || angle === 0) return null;
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const length = Math.hypot(dx, dy);
-  if (length < 1e-12) return null;
-  const radius = length / 2 / Math.sin(angle / 2);
-  const height = radius * Math.cos(angle / 2);
-  const cx = (from.x + to.x) / 2 - (dy / length) * height;
-  const cy = (from.y + to.y) / 2 + (dx / length) * height;
-  const startAngle = Math.atan2(from.y - cy, from.x - cx);
-  if (![cx, cy, radius, startAngle, angle].every(Number.isFinite)) return null;
-  return { kind: 2, cx, cy, cz: from.z, radius: Math.abs(radius), startAngle, sweep: angle };
-}
-
-function wireProfile(data: HandRailData): Array<{ x: number; y: number }> {
-  if (data.type === 1) {
-    return [
-      { x: 0, y: 0 }, { x: 0, y: data.height },
-      { x: -data.width, y: data.height }, { x: -data.width, y: 0 },
-    ];
-  }
-  if (data.type === 2) {
-    const top = data.height;
-    const bottom = data.height - data.thickness;
-    if (!(bottom >= 0) || !(data.width > 0)) return [];
-    return [
-      { x: 0, y: bottom }, { x: 0, y: top },
-      { x: -data.width, y: top }, { x: -data.width, y: bottom },
-    ];
-  }
-  if (data.type === 3) {
-    if (!(data.width > 0)) return [];
-    const radius = data.width * 0.5;
-    const centerX = -data.width * 0.5;
-    const centerY = data.height - radius;
-    const sides = 16;
-    const profile: Array<{ x: number; y: number }> = [];
-    for (let index = 0; index < sides; index += 1) {
-      const angle = index * (Math.PI * 2 / sides);
-      profile.push({
-        x: centerX + Math.cos(angle) * radius,
-        y: centerY + Math.sin(angle) * radius,
-      });
+  if (!hasArc && points.length >= 3) {
+    const compressed: Point2[] = [points[0]];
+    for (let index = 1; index < points.length - 1; index += 1) {
+      const previous = compressed[compressed.length - 1];
+      const current = points[index];
+      const next = points[index + 1];
+      const ax = current.x - previous.x;
+      const ay = current.y - previous.y;
+      const bx = next.x - current.x;
+      const by = next.y - current.y;
+      const cross = ax * by - ay * bx;
+      const dot = ax * bx + ay * by;
+      const scale = Math.hypot(ax, ay) * Math.hypot(bx, by);
+      if (scale > 1e-12 && Math.abs(cross) <= 1e-9 * scale && dot > 0) continue;
+      compressed.push(current);
     }
-    return profile;
-  }
-  return [];
-}
-
-function wirePathPoints(data: HandRailData): Point3[] {
-  const vertices = data.vertices;
-  if (vertices.length < 2) return [];
-  const segmentCount = data.closed ? vertices.length : vertices.length - 1;
-  const points: Point3[] = [];
-  const addPoint = (point: Point3): void => {
-    const previous = points[points.length - 1];
-    if (previous && Math.hypot(previous.x - point.x, previous.y - point.y,
-      previous.z - point.z) < 1e-9) return;
-    points.push(point);
-  };
-  for (let segment = 0; segment < segmentCount; segment += 1) {
-    const from = vertices[segment];
-    const to = vertices[(segment + 1) % vertices.length];
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    const chord = Math.hypot(dx, dy);
-    const angle = from.sweepAngle;
-    addPoint({ x: from.x, y: from.y, z: from.z });
-    if (angle === 0 || !(chord > 1e-9)) {
-      addPoint({ x: to.x, y: to.y, z: to.z });
-      continue;
-    }
-    const half = Math.abs(angle) / 2;
-    const radius = chord / 2 / Math.sin(half);
-    const toCentre = (chord / 2 / Math.tan(half)) * (angle > 0 ? 1 : -1);
-    const cx = (from.x + to.x) / 2 - (dy / chord) * toCentre;
-    const cy = (from.y + to.y) / 2 + (dx / chord) * toCentre;
-    const startAngle = Math.atan2(from.y - cy, from.x - cx);
-    const count = Math.max(2, Math.ceil(Math.abs(angle) / (Math.PI / 12)));
-    for (let index = 1; index <= count; index += 1) {
-      const ratio = index / count;
-      const theta = startAngle + angle * ratio;
-      addPoint({
-        x: cx + Math.cos(theta) * Math.abs(radius),
-        y: cy + Math.sin(theta) * Math.abs(radius),
-        z: from.z + (to.z - from.z) * ratio,
-      });
-    }
+    compressed.push(points[points.length - 1]);
+    points = compressed;
   }
   return points;
 }
 
-export function handrailWireSegments(data: HandRailData): Array<[Point3, Point3]> {
-  if (data.vertices.length < 2 || !(data.width > 0) || !(data.height > 0)) return [];
-  const profile = wireProfile(data);
-  const path = wirePathPoints(data);
-  if (data.closed && path.length > 1) {
-    const first = path[0];
-    const last = path[path.length - 1];
-    if (Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) < 1e-9) {
-      path.pop();
-    }
+function sideOffsets(data: HandRailData): [number, number] {
+  if (data.alignment === 1) return [0, data.width];
+  if (data.alignment === 2) return [-data.width, 0];
+  return [-data.width * 0.5, data.width * 0.5];
+}
+
+export function handRailPrimitives(
+  data: HandRailData,
+  reasons: Map<string, number>,
+): Primitive[] {
+  if ((data.flags & 1) === 0) return [];
+  const baseline = buildBaseline(data, reasons);
+  if (baseline.length < 2) return [];
+  const offsets = sideOffsets(data);
+  const sides = offsets.map(offset => offsetPolyline2d(baseline, data.closed, offset));
+  const primitives: Primitive[] = [];
+  for (const side of sides) {
+    const points: Point3[] = side.map(point => ({ x: point.x, y: point.y, z: 0 }));
+    if (data.closed && points.length > 0) points.push({ ...points[0] });
+    if (points.length >= 2) primitives.push({ kind: 0, points });
   }
-  if (profile.length < 2 || path.length < 2) return [];
+  if (!data.closed && sides[0].length >= 2 && sides[1].length >= 2) {
+    const first = sides[0];
+    const second = sides[1];
+    primitives.push({
+      kind: 1,
+      points: [
+        { x: second[second.length - 1].x, y: second[second.length - 1].y, z: 0 },
+        { x: first[first.length - 1].x, y: first[first.length - 1].y, z: 0 },
+      ],
+    });
+    primitives.push({
+      kind: 1,
+      points: [
+        { x: first[0].x, y: first[0].y, z: 0 },
+        { x: second[0].x, y: second[0].y, z: 0 },
+      ],
+    });
+  }
+  // Stair clipping of the side polylines needs the runtime hit-object list.
+  bump(reasons, 'vendor.tch.handrail_stair_clip_pending');
+  return primitives;
+}
+
+function handrailProfile(data: HandRailData): SweepShape | null {
+  if (!(data.width > 0) || !(data.height > 0)) return null;
+  const width = data.width;
+  const height = data.height;
+  if (data.type === 1) {
+    return {
+      closed: true,
+      vertices: [
+        { x: 0, y: 0, sweepAngle: 0 },
+        { x: 0, y: height, sweepAngle: 0 },
+        { x: -width, y: height, sweepAngle: 0 },
+        { x: -width, y: 0, sweepAngle: 0 },
+      ],
+    };
+  }
+  if (data.type === 2) {
+    const bottom = height - data.thickness;
+    if (!(bottom >= 0)) return null;
+    return {
+      closed: true,
+      vertices: [
+        { x: 0, y: bottom, sweepAngle: 0 },
+        { x: 0, y: height, sweepAngle: 0 },
+        { x: -width, y: height, sweepAngle: 0 },
+        { x: -width, y: bottom, sweepAngle: 0 },
+      ],
+    };
+  }
+  if (data.type === 3) {
+    return {
+      closed: true,
+      vertices: [
+        { x: 0, y: height - width * 0.5, sweepAngle: Math.PI },
+        { x: -width, y: height - width * 0.5, sweepAngle: Math.PI },
+      ],
+    };
+  }
+  return null;
+}
+
+export function handrailSpatialPrimitives(
+  data: HandRailData,
+  reasons: Map<string, number>,
+): Primitive[] {
+  if ((data.flags & 2) === 0) return [];
+  if (data.vertices.length < 2) return [];
+  const shape = handrailProfile(data);
+  if (shape === null) {
+    bump(reasons, 'vendor.tch.handrail_profile_unsupported');
+    return [];
+  }
   const shapeBaseX = data.alignment === 1
     ? -data.width
-    : data.alignment === 0 ? -data.width / 2 : 0;
-  const rings: Point3[][] = [];
-  for (let index = 0; index < path.length; index += 1) {
-    const point = path[index];
-    const previous = path[index > 0 ? index - 1 : (data.closed ? path.length - 1 : 0)];
-    const next = path[index + 1 < path.length ? index + 1 : (data.closed ? 0 : path.length - 1)];
-    const tx = next.x - previous.x;
-    const ty = next.y - previous.y;
-    const length = Math.hypot(tx, ty);
-    const nx = length > 1e-9 ? -ty / length : 0;
-    const ny = length > 1e-9 ? tx / length : 0;
-    rings.push(profile.map(vertex => ({
-      x: point.x + nx * (vertex.x - shapeBaseX),
-      y: point.y + ny * (vertex.x - shapeBaseX),
-      z: point.z + vertex.y,
-    })));
-  }
+    : data.alignment === 0 ? -data.width * 0.5 : 0;
+  const base = data.vertices.map(vertex => ({
+    x: vertex.x, y: vertex.y, z: vertex.z, sweepAngle: vertex.sweepAngle,
+  }));
+  return buildSweepMeshPrimitives(
+    base,
+    data.closed,
+    shape,
+    { x: shapeBaseX, y: 0 },
+    reasons,
+    'vendor.tch.handrail',
+  );
+}
+
+export function handrailWireSegments(
+  data: HandRailData,
+  reasons: Map<string, number> = new Map(),
+): Array<[Point3, Point3]> {
+  const primitives = handrailSpatialPrimitives(data, reasons);
   const segments: Array<[Point3, Point3]> = [];
-  for (let row = 0; row < rings.length; row += 1) {
-    const ring = rings[row];
-    for (let column = 0; column < ring.length; column += 1) {
-      segments.push([ring[column], ring[(column + 1) % ring.length]]);
-      const nextRow = rings[(row + 1) % rings.length];
-      if (row + 1 < rings.length || data.closed) {
-        segments.push([ring[column], nextRow[column]]);
-      }
+  for (const primitive of primitives) {
+    if (primitive.kind !== 1) continue;
+    for (let index = 0; index + 1 < primitive.points.length; index += 2) {
+      segments.push([primitive.points[index], primitive.points[index + 1]]);
     }
   }
   return segments;

@@ -126,7 +126,7 @@ test('spatial view adds world-space height to a straight wall', () => {
   assert.deepEqual(zs, [0, 3]);
 });
 
-test('spatial view keeps plan primitives for classes without a 3D model', () => {
+test('spatial view suppresses 2D-only text annotations', () => {
   const wall = makeRecord('TCH_WALL', 0x903n, wallWriter({
     start: [0, 0, 0], end: [10, 0, 0], left: 1, right: 2, height: 3,
   }));
@@ -137,7 +137,7 @@ test('spatial view keeps plan primitives for classes without a 3D model', () => 
   }), { text: textStream });
   const frame = buildRecordsFrame(903n, 904n, [wall, text]);
   const kinds = entityKinds(decodeView(frame, 'spatial'));
-  assert.deepEqual(kinds.get(0x904n), [4]);
+  assert.equal(kinds.get(0x904n), undefined);
   assert.deepEqual(kinds.get(0x903n), [1]);
 });
 
@@ -909,10 +909,10 @@ test('handrail spatial uses native width/height profile and alignment', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 281n);
   assert.ok(entity);
-  const line = entity.primitives.find(item => item.kind === 1);
-  assert.ok(line && line.kind === 1);
-  const ys = line.points.map(point => point.y);
-  const zs = line.points.map(point => point.z);
+  const points = entity.primitives.flatMap(item => item.kind === 1 ? item.points : []);
+  assert.ok(points.length > 0);
+  const ys = points.map(point => point.y);
+  const zs = points.map(point => point.z);
   assert.ok(Math.abs(Math.min(...ys) + 500) < 1e-6);
   assert.ok(Math.abs(Math.max(...ys) - 500) < 1e-6);
   assert.ok(Math.abs(Math.min(...zs)) < 1e-6);
@@ -961,14 +961,15 @@ test('handrail spatial builds type2 thickness band and type3 circular profile', 
   });
   const model = modelFromSemantics([row(2, 289n), row(3, 290n)] as never);
   const result = renderSpatial(model);
-  for (const [handle, minZ, maxZ] of [[289n, 80, 100], [290n, 0, 100]] as const) {
+  for (const [handle, minZ, maxZ, tolerance] of
+    [[289n, 80, 100, 1e-6], [290n, 0, 100, 0.5]] as const) {
     const entity = result.entities.find(item => item.handle === handle);
     assert.ok(entity);
-    const line = entity.primitives.find(item => item.kind === 1);
-    assert.ok(line && line.kind === 1);
-    const zs = line.points.map(point => point.z);
-    assert.ok(Math.abs(Math.min(...zs) - minZ) < 1e-6);
-    assert.ok(Math.abs(Math.max(...zs) - maxZ) < 1e-6);
+    const zs = entity.primitives.flatMap(item => item.kind === 1 ? item.points : [])
+      .map(point => point.z);
+    assert.ok(zs.length > 0);
+    assert.ok(Math.abs(Math.min(...zs) - minZ) < tolerance);
+    assert.ok(Math.abs(Math.max(...zs) - maxZ) < tolerance);
   }
 });
 
@@ -990,10 +991,10 @@ test('handrail spatial samples a sweep-angle arc path', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 291n);
   assert.ok(entity);
-  const line = entity.primitives.find(item => item.kind === 1);
-  assert.ok(line && line.kind === 1);
-  assert.ok(line.points.length >= 40);
-  const zs = line.points.map(point => point.z);
+  assert.equal(entity.primitives.length, 12);
+  const points = entity.primitives.flatMap(item => item.kind === 1 ? item.points : []);
+  assert.ok(points.length >= 40);
+  const zs = points.map(point => point.z);
   assert.ok(Math.abs(Math.min(...zs)) < 1e-6);
   assert.ok(Math.abs(Math.max(...zs) - 100) < 1e-6);
 });
@@ -1017,9 +1018,8 @@ test('closed handrail path does not duplicate the seam ring', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 292n);
   assert.ok(entity);
-  const line = entity.primitives.find(item => item.kind === 1);
-  assert.ok(line && line.kind === 1);
-  assert.equal(line.points.length, 48);
+  assert.equal(entity.primitives.length, 12);
+  assert.ok(entity.primitives.every(item => item.kind === 1 && item.points.length === 8));
 });
 
 test('handrail spatial reports a line fallback for unsupported profile type', () => {
@@ -1038,9 +1038,9 @@ test('handrail spatial reports a line fallback for unsupported profile type', ()
     },
   }] as never);
   const result = renderSpatial(model);
-  assert.ok(result.entities.some(entity => entity.handle === 297n));
+  assert.ok(!result.entities.some(entity => entity.handle === 297n));
   assert.ok(result.diagnostics.some(item =>
-    item.includes('handrail_spatial: fallback_approximations=1')));
+    item.includes('handrail_spatial: handrail_profile_unsupported=1')));
 });
 
 test('handrail spatial respects left and right alignment offsets', () => {
@@ -1063,13 +1063,12 @@ test('handrail spatial respects left and right alignment offsets', () => {
   for (const handle of [298n, 299n]) {
     const entity = result.entities.find(item => item.handle === handle);
     assert.ok(entity);
-    const line = entity.primitives.find(item => item.kind === 1);
-    assert.ok(line && line.kind === 1);
-    const ys = line.points.map(point => point.y);
+    const ys = entity.primitives.flatMap(item => item.kind === 1 ? item.points : [])
+      .map(point => point.y);
     ranges.set(handle, [Math.min(...ys), Math.max(...ys)]);
   }
-  assert.deepEqual(ranges.get(298n), [0, 100]);
-  assert.deepEqual(ranges.get(299n), [-100, 0]);
+  assert.deepEqual(ranges.get(298n), [-100, 0]);
+  assert.deepEqual(ranges.get(299n), [0, 100]);
 });
 
 test('rail spatial expands native unit block array along a straight run', () => {
@@ -1181,7 +1180,7 @@ test('rail spatial emits affine blocks with slope shear', () => {
 test('rail plan and projected views emit affine blocks for sloping runs', () => {
   const reasons = new Map<string, number>();
   const primitives = railPrimitives({
-    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 0,
+    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 4,
     unitId: 0x270n, scale: 1,
     vertices: [
       { x: 0, y: 0, z: 0, sweepAngle: 0 },
@@ -1199,7 +1198,7 @@ test('rail plan and projected views emit affine blocks for sloping runs', () => 
       status: 'ok', class: 'TCH_RAIL', units: { scale: 1 },
       refs: [{ role: 'unit-id', handle: '270', kind: 'block' }],
       params: {
-        closed: false, unitWidth: 100, initDist: 0, flags: 0,
+        closed: false, unitWidth: 100, initDist: 0, flags: 4,
         vertices: [
           { x: 0, y: 0, z: 0, sweepAngle: 0 },
           { x: 300, y: 0, z: 100, sweepAngle: 0 },
@@ -1250,7 +1249,7 @@ test('generated native-view fixture inputs remain available for iteration', () =
 
 test('rail plan primitives expand the native unit block array', () => {
   const primitives = railPrimitives({
-    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 1,
+    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 5,
     unitId: 0x270n, scale: 1,
     vertices: [
       { x: 0, y: 0, z: 0, sweepAngle: 0 },
@@ -1268,7 +1267,7 @@ test('rail plan primitives expand the native unit block array', () => {
 test('rail plan fallback reports unresolved unit-id in diagnostics', () => {
   const reasons = new Map<string, number>();
   const primitives = railPrimitives({
-    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 0,
+    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 4,
     unitId: 0n, scale: 1,
     vertices: [
       { x: 0, y: 0, z: 0, sweepAngle: 0 },
@@ -1282,7 +1281,7 @@ test('rail plan fallback reports unresolved unit-id in diagnostics', () => {
 test('rail plan blocks include the closing segment of a closed path', () => {
   const reasons = new Map<string, number>();
   const primitives = railPrimitives({
-    version: 1, closed: true, unitWidth: 100, initDist: 0, flags: 0,
+    version: 1, closed: true, unitWidth: 100, initDist: 0, flags: 4,
     unitId: 0x270n, scale: 1,
     vertices: [
       { x: 0, y: 0, z: 0, sweepAngle: 0 },
@@ -1296,7 +1295,7 @@ test('rail plan blocks include the closing segment of a closed path', () => {
 
 test('rail block array honors AutoExpand and LeftAlign together', () => {
   const primitives = railPrimitives({
-    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 3,
+    version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 7,
     unitId: 0x270n, scale: 1,
     vertices: [
       { x: 0, y: 0, z: 0, sweepAngle: 0 },
@@ -1654,7 +1653,7 @@ test('landform boundaries and wall patches contribute non-plan linework', () => 
           start: { x: 0, y: 0, z: 0 }, end: { x: 100, y: 0, z: 100 }, bulge: 0,
         }],
         outline: { vertices: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }] },
-        version: 1, type: 1, value: 0, second: 0, tail: 0, scale: 1,
+        version: 1, type: 1, value: 0, second: 3300, tail: 0, scale: 1,
       },
     }],
   } as unknown as Model;

@@ -664,6 +664,7 @@ export function spaceSemantics(
     status: 'ok',
     units: scaleUnits(data.scale),
     params: {
+      version: data.version,
       number: data.number,
       name: data.name,
       subtype: data.subtype,
@@ -1331,7 +1332,7 @@ export function spaceFromRow(row: SemanticsRow): SpaceData | null {
   if (vertices.length < 3) return null;
   const metrics = numbersFrom(params.metrics, 10) ?? [];
   return {
-    version: 0,
+    version: integerFrom(params.version) ?? integerFrom(row.source?.class_version) ?? 0,
     subtype: integerFrom(params.subtype) ?? 0,
     position,
     number,

@@ -2,10 +2,10 @@
 
 Last run: 2026-12-18 (native real-sample comparison, kind-7 fitted blocks, wall/column/slab/pipe/opening pass).
 
-Current vendor test count: **675 passed / 0 failed**.
+Current vendor test count: **701 passed / 0 failed**.
 
 - `cd plugins/tch && npm run check`: PASS (tsc --noEmit + rolldown bundle, 3.79 MB)
-- `cd plugins/tch && node --test test/*.test.ts`: **675 passed / 0 failed**
+- `cd plugins/tch && node --test test/*.test.ts`: **701 passed / 0 failed**
   (includes `vendor-plugin-builtin-blocks.test.ts`: 259 embedded T30 2D block
   definitions from `TchSys`/`WinLib2D`/`DorLib2D`/`lvtry`; `TCH_OPENING` uses the
   embedded `TCHSYS.DOOR2D`/`WIN2D` symbol when `block2d` is empty)
@@ -420,6 +420,36 @@ generated fixtures are not checked-in real samples.
   macOS/Android/Web runtime, GUI/GPU/pixel acceptance. The generated fixtures
   are not real-sample evidence.
 
+## Native real-sample pass 6: pipes, space/sheet, annotations, rail, text, stairs
+
+- TCH_PIPE/TCH_DOUBLELINEPIPE add linked-pipe intersection breaks and
+  vertical-section meter-unit 3D inference; all real TCH_PIPE 3D edge sets now
+  match (municipal 4416/4416, vertical 120/120). Remaining 2D segment differences
+  are the native debug-global (0,0,0) start-ray artifact; plugin keeps true
+  starts and the finding is documented.
+- TCH_SPACE/TCH_SHEET implement native room labels/3D faces and version-4 sheet
+  borders/dividers/merged-column clipping/title and cell texts; mep TCH_SPACE,
+  circletext/municipal TCH_SHEET reach segment match.
+- TCH_ARROW/TCH_ELEVATION/TCH_SYMB_SECTION implement native 2D/text geometry and
+  suppress plan-only spatial output; these classes reach segment match on real
+  samples.
+- TCH_SLAB/TCH_WALL_PATCH align real 2D/3D edge sets (mep TCH_SLAB 3D 198/198
+  shared; TCH_WALL_PATCH segment match); TCH_RAIL/TCH_HANDRAIL/TCH_CURVEMESH
+  align handles, 2D offsets and 3D sweeps (mep TCH_CURVEMESH segment match).
+- TCH_MTEXT/TCH_TEXT/TCH_AXIS_LABEL implement native word/run splitting, extent
+  crosses and bubble text; circletext TCH_MTEXT 92/92 texts, generated base14
+  text segment match.
+- TCH_AUTOSTAIR/TCH_DOUBLEMULSTAIR match generated fixtures (137/137 and 38/38
+  plan segments, 102/102 spatial edges); TCH_COLUMN cap diagonals and
+  TCH_RADIATOR quadrant-aware diagonals remove residual edge differences.
+- Latest external batch comparison (161 rows, zero batch decode errors):
+  **59 segment_match, 55 mismatch, 20 no_geometry, 10 no_plugin_frames, 9
+  plugin_zero_geometry, 8 plugin_extra_geometry** (round 5: 36 / 78).
+- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
+  source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
+  `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code
+  unchanged (Rust tests NOT RUN).
+
 ## Native real-sample pass 5: title block, wall, step, well, fittings, HVAC (2026-12-18)
 
 - TCH_IDENTITY now emits the native fixed title-block chart: 694 primitives
@@ -451,7 +481,7 @@ generated fixtures are not checked-in real samples.
   New segment matches include TCH_IDENTITY, TCH_EFITTING, TCH_RECTSTAIR
   mep/circletext, TCH_RADIATOR, TCH_WELL/TCH_WELLDIM, TCH_PIPEFITTING,
   TCH_DBHFITTING/TCH_DBHVACDUCT, TCH_VENTPIPE and TCH_AIRLETS.
-- Verification: plugin suite **675 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
   source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
   `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code was
   unchanged this round (Rust tests NOT RUN).
@@ -487,7 +517,7 @@ generated fixtures are not checked-in real samples.
 - New tests: result-frame-cap, radiator-views, watertank-real-views,
   doublelinepipe-views, cabletray-views, verticalsection-views,
   fitting-3d-views, opening-real-frames. Verification: plugin suite
-  **675 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
+  **701 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
   architecture/manifest/file-size/`git diff --check` gates PASS.
 
 
@@ -544,7 +574,7 @@ TCH_PUMP/TCH_EEQUIPMENT/TCH_DUCTNODE/TCH_FLANGE).
   `vendor-plugin-stair-views.test.ts`,
   `vendor-plugin-elevation-symbol.test.ts`,
   `vendor-plugin-radiator-views.test.ts`.
-- Verification: plugin suite **675 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
   `git diff --check` PASS; reference-trace/source-hygiene/architecture/
   fixture-manifest/file-size gates PASS.
 

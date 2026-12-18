@@ -132,6 +132,19 @@ DBHFITTING/DBHVACDUCT 2D origin-ray branches, VENTPIPE 2D/3D and AIRLETS block
 references are aligned. Remaining pending includes TCH_OPENING native debug
 rand() line, TCH_LINESTAIR 43f1 side split, one TCH_CABLETRY helper endpoint, TCH
 SLAB/WALL_PATCH, turn/curved branches, etc.
+Round 6: TCH_PIPE/TCH_DOUBLELINEPIPE add linked-pipe intersection breaks and
+vertical-section meter-unit 3D; TCH_SPACE/TCH_SHEET implement native room
+labels/3D faces and version-4 table geometry/text; TCH_ARROW/TCH_ELEVATION/
+TCH_SYMB_SECTION align native 2D/text and suppress plan-only spatial output;
+TCH_SLAB/TCH_WALL_PATCH align real 2D/3D edge sets; TCH_RAIL/TCH_HANDRAIL/
+TCH_CURVEMESH align unit handles, sweeps and mesh edges; TCH_MTEXT/TCH_TEXT/
+TCH_AXIS_LABEL implement native word/run splitting, extent crosses and bubble
+text; TCH_AUTOSTAIR/TCH_DOUBLEMULSTAIR match generated fixtures; TCH_COLUMN
+adds cap diagonals; TCH_RADIATOR diagonal orientation follows rotation quadrant.
+Remaining includes wall 2D linked wall/column clipping, dimension native
+geometry dump, other generated stairs, TCH_STEP cap triangulation, TCH_RAIL
+slope anonymous block expansion, TCH_SHEET non-v4 branches and text metric
+assumptions.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -144,7 +157,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **675 passed**; the
+Current verification (2026-12-18): the vendor test suite **701 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

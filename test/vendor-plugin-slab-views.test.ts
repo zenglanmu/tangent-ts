@@ -214,9 +214,11 @@ test('slab +Z spatial extruds the stored boundary and elevation', () => {
   assert.equal(base.length, 5);
   assert.equal(top.length, 5);
   const connectors = entity.primitives[2].points;
-  assert.equal(connectors.length, 8);
+  assert.equal(connectors.length, 12);
   assert.ok(hasSegment(connectors, { x: 0, y: 0, z: 100 }, { x: 0, y: 0, z: 300 }));
   assert.ok(hasSegment(connectors, { x: 1000, y: 500, z: 100 }, { x: 1000, y: 500, z: 300 }));
+  assert.ok(hasSegment(connectors, { x: 0, y: 500, z: 100 }, { x: 1000, y: 0, z: 100 }));
+  assert.ok(hasSegment(connectors, { x: 0, y: 500, z: 300 }, { x: 1000, y: 0, z: 300 }));
   const elevation = parseFrame(decodeView(frame, 'elevation'));
   const projected = segmentPoints(elevation.entities[0]);
   const ys = projected.map(point => point.y);
@@ -246,9 +248,11 @@ test('slab zero thickness draws only the shell outline', () => {
   const frame = buildRecordsFrame(5n, 6n, [makeRecord('TCH_SLAB', 0x1003n, main)]);
   const spatial = parseFrame(decodeView(frame, 'spatial'));
   const entity = spatial.entities[0];
-  assert.equal(entity.primitives.length, 1);
+  assert.equal(entity.primitives.length, 2);
   assert.equal(entity.primitives[0].kind, 0);
   assert.ok(entity.primitives[0].points.every(point => point.z === 50));
+  assert.equal(entity.primitives[1].kind, 1);
+  assert.ok(entity.primitives[1].points.every(point => point.z === 50));
 });
 
 test('slab tilted normal transforms the boundary and thickness vector', () => {
@@ -307,9 +311,10 @@ test('slab 2D plan flattens the boundary and keeps holes at the stored elevation
   });
   const frame = buildRecordsFrame(13n, 14n, [makeRecord('TCH_SLAB', 0x1007n, main)]);
   const plan = parseFrame(decode(frame));
-  assert.equal(plan.entities[0].primitives.length, 2);
-  assert.ok(plan.entities[0].primitives[0].points.every(point => point.z === 0));
-  assert.ok(plan.entities[0].primitives[1].points.every(point => point.z === 500));
+  const planPrimitives = plan.entities[0].primitives;
+  assert.equal(planPrimitives.length, 8);
+  assert.ok(planPrimitives.slice(0, 4).every(primitive => primitive.points.every(point => point.z === 0)));
+  assert.ok(planPrimitives.slice(4).every(primitive => primitive.points.every(point => point.z === 500)));
 });
 
 test('vertical slab 2D footprint follows the flag and offsets across the axis', () => {

@@ -25,9 +25,12 @@ import {
 } from '../entities/architecture/opening.ts';
 import { slabWireframe } from '../entities/architecture/slab.ts';
 import { vertSlabWireframe } from '../entities/architecture/vertslab.ts';
-import { handrailWireSegments } from '../entities/architecture/handrail.ts';
+import { handrailSpatialPrimitives } from '../entities/architecture/handrail.ts';
+import { curveMeshPlain3dPrimitives } from '../entities/general/curve-mesh-plain.ts';
 import { stepViewGeometry } from '../entities/architecture/step.ts';
 import { lineStairViewSegments, rectStairHandrailPending, rectStairViewSegments } from '../entities/architecture/stair.ts';
+import { autoStairSpatialSegments } from '../entities/architecture/autostair.ts';
+import { doubleMulStairSpatialSegments } from '../entities/architecture/doublemulstair.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
 import { railBlockPlacements, railPlacementPrimitive } from '../entities/architecture/rail.ts';
 import { waterTankShape2CoverBlocks } from './block-affine.ts';
@@ -49,6 +52,7 @@ import {
   struSectStairViewSegments, struSlabViewSegments, trenchViewSegments, wallPrism,
   wellViewSegments,
 } from './view.ts';
+import { spaceSpatialPrimitives } from '../entities/architecture/space.ts';
 import { pipe3dSegments, pipeFittingSpatialSegments } from '../entities/water/pipe.ts';
 import { flangeViewSegments } from '../entities/water/flange.ts';
 import { eEquipment3dPrimitives } from '../entities/electric/eequipment.ts';
@@ -261,19 +265,25 @@ function emitRail(
   push(handle, { kind: 1, points });
 }
 
-function emitRailArray(handle: bigint, data: RailData, push: Push): number {
+function emitRailArray(
+  handle: bigint,
+  data: RailData,
+  push: Push,
+): { slopePending: number; slopeFacePending: number } {
   const blockArray = railBlockPlacements(data);
   if (blockArray === null) {
     emitRail(handle, {
       points: data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y, z: vertex.z })),
       height: data.unitWidth,
     }, push);
-    return 0;
+    return { slopePending: 0, slopeFacePending: 0 };
   }
+  let slopeFacePending = 0;
   for (const placement of blockArray.placements) {
+    if (Math.abs(placement.slope) > 0.001) slopeFacePending += 1;
     push(handle, railPlacementPrimitive(data.unitId ?? 0n, placement));
   }
-  return blockArray.slopePending;
+  return { slopePending: blockArray.slopePending, slopeFacePending };
 }
 
 /** Ceiling screen: extruded Poly2D outline (base/top edges plus vertex posts). */
@@ -473,7 +483,7 @@ export function renderSpatial(model: Model): SpatialResult {
     const vertices = column.data.vertices;
     const bulged = vertices?.some(vertex => vertex.bulge !== 0) ?? false;
     if (!vertices || !bulged) {
-      emitPrism(column.handle, column.data.outline, column.data.height, push);
+      emitPrismWithCapDiagonals(column.handle, column.data.outline, column.data.height, push);
       continue;
     }
     const reasons = new Map<string, number>();
@@ -882,10 +892,17 @@ export function renderSpatial(model: Model): SpatialResult {
     }
   }
   let railSlopePending = 0;
+  let railSlopeFacePending = 0;
   let railUnitUnresolved = 0;
   for (const rail of model.rails) {
+    if ((rail.data.flags & 8) !== 0) {
+      suppressed.add(rail.handle);
+      continue;
+    }
     if ((rail.data.unitId ?? 0n) === 0n) railUnitUnresolved += 1;
-    railSlopePending += emitRailArray(rail.handle, rail.data, push);
+    const railResult = emitRailArray(rail.handle, rail.data, push);
+    railSlopePending += railResult.slopePending;
+    railSlopeFacePending += railResult.slopeFacePending;
   }
   const stepPending = new Map<string, number>();
   for (const step of model.steps) {
@@ -898,19 +915,30 @@ export function renderSpatial(model: Model): SpatialResult {
       stepPending.set(code, (stepPending.get(code) ?? 0) + 1);
     }
   }
-  let handrailSpatialFallback = 0;
+  const handrailSpatialPending = new Map<string, number>();
   for (const handrail of model.handrails) {
-    const segments = handrailWireSegments(handrail.data);
-    if (segments.length > 0) {
-      const points: Point3[] = [];
-      for (const [from, to] of segments) points.push(from, to);
-      push(handrail.handle, { kind: 1, points });
+    const reasons = new Map<string, number>();
+    const primitives = handrailSpatialPrimitives(handrail.data, reasons);
+    for (const [code, count] of reasons) {
+      handrailSpatialPending.set(code, (handrailSpatialPending.get(code) ?? 0) + count);
+    }
+    if (primitives.length > 0) {
+      for (const primitive of primitives) push(handrail.handle, primitive);
     } else {
-      handrailSpatialFallback += 1;
-      emitRail(handrail.handle, {
-        points: handrail.data.vertices,
-        height: handrail.data.height,
-      }, push);
+      suppressed.add(handrail.handle);
+    }
+  }
+  const curveMeshPending = new Map<string, number>();
+  for (const mesh of model.curveMeshes ?? []) {
+    const reasons = new Map<string, number>();
+    const primitives = curveMeshPlain3dPrimitives(mesh.data, reasons);
+    for (const [code, count] of reasons) {
+      curveMeshPending.set(code, (curveMeshPending.get(code) ?? 0) + count);
+    }
+    if (primitives.length > 0) {
+      for (const primitive of primitives) push(mesh.handle, primitive);
+    } else {
+      suppressed.add(mesh.handle);
     }
   }
   for (const balcony of model.balconies) {
@@ -1042,6 +1070,26 @@ export function renderSpatial(model: Model): SpatialResult {
   for (const stair of model.lineStairs ?? []) {
     const segments = lineStairViewSegments(stair.data);
     if (segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.autoStairs ?? []) {
+    const segments = autoStairSpatialSegments(stair.data);
+    if (segments.length === 0) {
+      suppressed.add(stair.handle);
+      continue;
+    }
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.doubleMulStairs ?? []) {
+    const segments = doubleMulStairSpatialSegments(stair.data);
+    if (segments.length === 0) {
+      suppressed.add(stair.handle);
+      continue;
+    }
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(stair.handle, { kind: 1, points });
@@ -1278,11 +1326,27 @@ export function renderSpatial(model: Model): SpatialResult {
     push(item.handle, { kind: 1, points });
   }
   for (const item of model.spaces ?? []) {
+    if (item.data.version === 5) {
+      suppressed.add(item.handle);
+      continue;
+    }
+    if (item.data.version === 4) {
+      const primitives = spaceSpatialPrimitives(item.data);
+      if (primitives.length === 0) {
+        suppressed.add(item.handle);
+        continue;
+      }
+      for (const primitive of primitives) push(item.handle, primitive);
+      continue;
+    }
     const segments = spaceViewSegments(item.data);
     if (segments.length === 0) continue;
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(item.handle, { kind: 1, points });
+  }
+  for (const item of model.sheets ?? []) {
+    suppressed.add(item.handle);
   }
   for (const item of model.areaRedLines ?? []) {
     const segments = areaRedLineViewSegments(item.data);
@@ -1300,6 +1364,16 @@ export function renderSpatial(model: Model): SpatialResult {
   for (const item of model.wellDims ?? []) {
     suppressed.add(item.handle);
     wellDimPlanOnly += 1;
+  }
+  let annotationPlanOnly = 0;
+  for (const item of model.planOnlyAnnotations ?? []) {
+    suppressed.add(item.handle);
+    annotationPlanOnly += 1;
+  }
+  let dimensionPlanOnly = 0;
+  for (const item of model.planOnly ?? []) {
+    suppressed.add(item.handle);
+    dimensionPlanOnly += 1;
   }
   for (const item of model.verticalSectionFeeds ?? []) {
     const segments = verticalSectionFeedViewSegments(item.data);
@@ -1329,14 +1403,26 @@ export function renderSpatial(model: Model): SpatialResult {
   if (wellDimPlanOnly > 0) {
     diagnostics.push(`vendor.tch.welldim_spatial: plan_only=${wellDimPlanOnly}`);
   }
+  if (annotationPlanOnly > 0) {
+    diagnostics.push(`vendor.tch.annotation_spatial: plan_only=${annotationPlanOnly}`);
+  }
+  if (dimensionPlanOnly > 0) {
+    diagnostics.push(`vendor.tch.dimension_spatial: plan_only=${dimensionPlanOnly}`);
+  }
   if (rectStairChildrenPending > 0) {
     diagnostics.push(`vendor.tch.rectstair_spatial: handrail_curvemesh_pending=${rectStairChildrenPending}`);
   }
   if (railSlopePending > 0) {
     diagnostics.push(`vendor.tch.rail_spatial: slope_shear_pending=${railSlopePending}`);
   }
-  if (handrailSpatialFallback > 0) {
-    diagnostics.push(`vendor.tch.handrail_spatial: fallback_approximations=${handrailSpatialFallback}`);
+  if (railSlopeFacePending > 0) {
+    diagnostics.push(`vendor.tch.rail_spatial: slope_unit_faces_pending=${railSlopeFacePending}`);
+  }
+  for (const [code, count] of [...handrailSpatialPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.handrail_spatial: ${code.replace('vendor.tch.', '')}=${count}`);
+  }
+  for (const [code, count] of [...curveMeshPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.curvemesh_spatial: ${code.replace('vendor.tch.', '')}=${count}`);
   }
   for (const [code, count] of [...stepPending.entries()].sort()) {
     diagnostics.push(`vendor.tch.step_spatial: ${code}=${count}`);

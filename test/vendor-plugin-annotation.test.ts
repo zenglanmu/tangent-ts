@@ -280,7 +280,7 @@ test('arrow decodes a bulged segment to an arc, arrowhead outline and mode-2 tex
   assert.deepEqual(texts[0], {
     kind: 4,
     origin: { x: 500, y: 105, z: 0 }, // midpoint + gap above the first segment
-    height: 297.5,
+    height: 350,
     rotation: 0,
     wrapWidth: 0,
     attachment: 8, // AddRuns align 1 -> baseline center
@@ -288,8 +288,8 @@ test('arrow decodes a bulged segment to an arc, arrowhead outline and mode-2 tex
   });
   assert.deepEqual(texts[1], {
     kind: 4,
-    origin: { x: 500, y: -402.5, z: 0 }, // midpoint - gap - run height
-    height: 297.5,
+    origin: { x: 500, y: -455, z: 0 }, // midpoint - gap - text height
+    height: 350,
     rotation: 0,
     wrapWidth: 0,
     attachment: 8,

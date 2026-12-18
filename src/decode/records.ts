@@ -12,7 +12,7 @@ import type { WallData } from '../entities/architecture/wall.ts';
 import { flangePlanPrimitives, parseFlange } from '../entities/water/flange.ts';
 import type { FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
 import { buildPipe, parsePipe, parsePipeFitting, parsePipeValve } from '../entities/water/pipe.ts';
-import type { PipeFittingData, PipePlanContext, PipePlanValve } from '../entities/water/pipe.ts';
+import type { PipeData, PipeFittingData, PipePlanContext, PipePlanValve } from '../entities/water/pipe.ts';
 import { parseWell } from '../entities/water/well.ts';
 import type { WellData } from '../entities/water/well.ts';
 import { parseWellDim, wellDimPrimitives } from '../entities/water/welldim.ts';
@@ -134,11 +134,18 @@ export function decodeRecords(
   // Pipe plan geometry needs adjacent valve hide widths and fitting nodes.
   const planValves = new Map<bigint, PipePlanValve>();
   const planFittings = new Map<bigint, PipeFittingData>();
+  const planPipes = new Map<bigint, PipeData>();
   const pipePlanRecords = working.filter(record =>
     record.className === 'TCH_PIPE' || record.className === 'TCH_DOUBLELINEPIPE');
   if (pipePlanRecords.length > 0) {
-    // Cross-pipe plan break gaps are not reconstructed yet; keep the branch explicit.
-    if (pipePlanRecords.length > 1) bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+    for (const record of pipePlanRecords) {
+      try {
+        const pipe = parsePipe(record, new Map());
+        if (pipe) planPipes.set(record.handle, pipe);
+      } catch {
+        // Invalid pipes are reported by their own decoder in phase 2.
+      }
+    }
     for (const record of working) {
       if (record.className === 'TCH_PIPEVALVE') {
         try {
@@ -193,6 +200,7 @@ export function decodeRecords(
           const context: PipePlanContext = {
             valves: planValves.size > 0 ? planValves : undefined,
             fittings: planFittings.size > 0 ? planFittings : undefined,
+            pipes: planPipes.size > 0 ? planPipes : undefined,
             pipeHandle: record.handle,
           };
           primitives = buildPipe(pipe, reasons, context);

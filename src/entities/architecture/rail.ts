@@ -201,9 +201,19 @@ export function parseRail(record: VendorRecord, reasons: Map<string, number>): R
   let unitId = 0n;
   try {
     const handles = reader(record.handleStream, record.handleBits, record.handleSkipBits);
-    for (let index = 0; index < baseHandles; index += 1) handles.readHandle(record.handle);
-    handles.readHandle(record.handle); // shared base handle
-    unitId = handles.readHandle(record.handle);
+    const slots: bigint[] = [];
+    while (handles.remaining >= 8) {
+      const start = handles.position;
+      try {
+        slots.push(handles.readHandle(record.handle));
+      } catch {
+        handles.position = start;
+        break;
+      }
+    }
+    const classStart = Math.min(baseHandles, slots.length);
+    if (slots.length > classStart) unitId = slots[slots.length - 1];
+    else bump(reasons, 'vendor.tch.rail_handle_stream');
   } catch {
     bump(reasons, 'vendor.tch.rail_handle_stream');
   }
@@ -211,6 +221,8 @@ export function parseRail(record: VendorRecord, reasons: Map<string, number>): R
 }
 
 export function railPrimitives(data: RailData, reasons: Map<string, number>): Primitive[] {
+  // Bit 2 selects the plan drawing; when clear only the 3D array is drawn.
+  if ((data.flags & 4) === 0) return [];
   const blockArray = railBlockPlacements(data);
   if (blockArray !== null) {
     return blockArray.placements.map(placement =>

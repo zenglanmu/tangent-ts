@@ -966,11 +966,19 @@ export function sheetSemantics(
     status: 'ok',
     units: scaleUnits(data.scale),
     params: {
+      version: data.version,
       origin: pointJson(data.origin),
-      columns: data.columns.map(column => ({ width: column.width })),
-      rows: data.rows.map(row => ({ height: row.height })),
-      cells: data.cells.map(cell => ({ text: cell.text })),
+      columns: data.columns.map(column => ({ width: column.width, style: column.style, divider: column.divider })),
+      rows: data.rows.map(row => ({ height: row.height, divider: row.divider })),
+      cells: data.cells.map(cell => ({ text: cell.text, style: cell.style, rangeIndex: cell.rangeIndex ?? 0 })),
       cellSize: data.cellSize,
+      grid: data.grid,
+      borderDivider: data.borderDivider,
+      rowDivider: data.rowDivider,
+      colDivider: data.colDivider,
+      title: { height: data.title.height, divider: data.title.divider, cell: { text: data.title.cell.text, style: data.title.cell.style, rangeIndex: data.title.cell.rangeIndex ?? 0 } },
+      rangeCount: data.rangeCount,
+      ranges: data.ranges,
     },
     refs: [], base: 6, classVersion: data.version,
   };
@@ -1200,8 +1208,8 @@ export function sheetFromRow(row: SemanticsRow): SheetData | null {
     if (width === null) return null;
     columns.push({
       width,
-      style: { flags: 0, valueA: 0, valueB: 0, shortA: 0, byteA: 0, doubleA: 0, doubleB: 0, tail: 0 },
-      divider: { type: 0, shortA: 0, doubleA: 0 },
+      style: gridStyleFrom(value.style),
+      divider: dividerStyleFrom(value.divider),
     });
   }
   const rows: SheetData['rows'] = [];
@@ -1210,14 +1218,88 @@ export function sheetFromRow(row: SemanticsRow): SheetData | null {
     const value = item as Record<string, unknown>;
     const height = numberFrom(value.height);
     if (height === null) return null;
-    rows.push({ height, divider: { type: 0, shortA: 0, doubleA: 0 } });
+    rows.push({ height, divider: dividerStyleFrom(value.divider) });
   }
   const cells: SheetData['cells'] = [];
   for (const item of rawCells) {
     const value = item && typeof item === 'object' ? item as Record<string, unknown> : {};
-    cells.push({ text: typeof value.text === 'string' ? value.text : '', style: null });
+    cells.push({
+      text: typeof value.text === 'string' ? value.text : '',
+      style: value.style === null || value.style === undefined ? null : gridStyleFrom(value.style),
+      rangeIndex: integerFrom(value.rangeIndex) ?? 0,
+    });
   }
-  return { version: 0, columns, rows, cells, origin, cellSize, scale: unitScale(row.units) };
+  const rawTitle = params.title && typeof params.title === 'object'
+    ? params.title as Record<string, unknown> : {};
+  const rawTitleCell = rawTitle.cell && typeof rawTitle.cell === 'object'
+    ? rawTitle.cell as Record<string, unknown> : {};
+  const defaultDivider = { type: 0, shortA: 0, doubleA: 0 };
+  const grid = gridStyleFrom(params.grid);
+  const ranges: SheetData['ranges'] = [];
+  if (Array.isArray(params.ranges)) {
+    for (const item of params.ranges) {
+      if (!item || typeof item !== 'object') continue;
+      const value = item as Record<string, unknown>;
+      ranges.push({
+        row1: integerFrom(value.row1) ?? 0,
+        col1: integerFrom(value.col1) ?? 0,
+        row2: integerFrom(value.row2) ?? 0,
+        col2: integerFrom(value.col2) ?? 0,
+        text: typeof value.text === 'string' ? value.text : '',
+        style: value.style === null || value.style === undefined ? null : gridStyleFrom(value.style),
+      });
+    }
+  }
+  return {
+    version: integerFrom(params.version) ?? integerFrom(row.source?.class_version) ?? 0,
+    columns,
+    rows,
+    cells,
+    origin,
+    cellSize,
+    scale: unitScale(row.units),
+    grid,
+    borderDivider: params.borderDivider === undefined ? defaultDivider : dividerStyleFrom(params.borderDivider),
+    rowDivider: params.rowDivider === undefined ? defaultDivider : dividerStyleFrom(params.rowDivider),
+    colDivider: params.colDivider === undefined ? defaultDivider : dividerStyleFrom(params.colDivider),
+    title: {
+      height: numberFrom(rawTitle.height) ?? 0,
+      divider: rawTitle.divider === undefined ? defaultDivider : dividerStyleFrom(rawTitle.divider),
+      cell: {
+        text: typeof rawTitleCell.text === 'string' ? rawTitleCell.text : '',
+        style: rawTitleCell.style === null || rawTitleCell.style === undefined
+          ? null : gridStyleFrom(rawTitleCell.style),
+        rangeIndex: integerFrom(rawTitleCell.rangeIndex) ?? 0,
+      },
+    },
+    rangeCount: integerFrom(params.rangeCount) ?? 0,
+    ranges,
+  };
+}
+
+function gridStyleFrom(value: unknown): {
+  flags: number; valueA: number; valueB: number; shortA: number; byteA: number; doubleA: number; doubleB: number; tail: number;
+} {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    flags: integerFrom(source.flags) ?? 0,
+    valueA: integerFrom(source.valueA) ?? 0,
+    valueB: integerFrom(source.valueB) ?? 0,
+    shortA: integerFrom(source.shortA) ?? 0,
+    byteA: integerFrom(source.byteA) ?? 0,
+    doubleA: numberFrom(source.doubleA) ?? 0,
+    doubleB: numberFrom(source.doubleB) ?? 0,
+    tail: integerFrom(source.tail) ?? 0,
+  };
+}
+
+function dividerStyleFrom(value: unknown): { type: number; shortA: number; doubleA: number } {
+  const source = value && typeof value === 'object' ? value as Record<string, unknown> : {};
+  return {
+    type: integerFrom(source.type) ?? 0,
+    shortA: integerFrom(source.shortA) ?? 0,
+    doubleA: numberFrom(source.doubleA) ?? 0,
+  };
 }
 
 

@@ -394,9 +394,12 @@ test('a base-6 TCH_TEXT decodes to a kind-4 text primitive', () => {
   const record = makeRecord('TCH_TEXT', 0x100n, main, { text });
   const result = readResult(decode(buildRecordsFrame(51n, 51n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 3);
   assert.equal(result.entities[0].handle, 0x100n);
-  const primitive = result.entities[0].primitives[0];
+  const primitives = result.entities[0].primitives;
+  assert.equal(primitives[0].kind, 0);
+  assert.equal(primitives[1].kind, 0);
+  const primitive = primitives[2];
   assert.equal(primitive.kind, 4);
   closePoint(primitive.origin as ParsedPoint, { x: 10, y: 20, z: 30 });
   close(primitive.height ?? 0, 6);
@@ -423,13 +426,13 @@ test('a base-6 TCH_MTEXT scales height and wrap width', () => {
   const record = makeRecord('TCH_MTEXT', 0x101n, main, { text });
   const result = readResult(decode(buildRecordsFrame(52n, 52n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 2);
   const primitive = result.entities[0].primitives[0];
   assert.equal(primitive.kind, 4);
-  assert.equal(primitive.text, 'Line1\\PLine2');
-  close(primitive.height ?? 0, 5);
+  close(primitive.height ?? 0, 4.25);
   close(primitive.wrapWidth ?? 0, 20);
   assert.equal(primitive.attachment, 1);
+  assert.equal(result.entities[0].primitives.map(item => item.kind === 4 ? item.text : '').join(''), 'Line1\\PLine2');
 });
 
 test('TCH_MTEXTNEW is counted unsupported', () => {

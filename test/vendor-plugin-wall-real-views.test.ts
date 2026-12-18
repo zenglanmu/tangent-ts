@@ -232,6 +232,8 @@ test('real wall plan keeps trimmed face outlines and reports unverified triangul
   assert.ok(hasSegment(planSegments,
     { x: 96042.7526, y: -110988.2803, z: 0 },
     { x: 95440.9501, y: -110988.2803, z: 0 }));
+  assert.ok(circlePlan.diagnostics.includes(
+    'vendor.tch.wall_plan_native_side_pending: 163'));
 
   const circle = parseResult(decodeView(loadBatch('circletext'), 'spatial'));
   assert.ok(circle.diagnostics.includes(

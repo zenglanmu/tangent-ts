@@ -251,6 +251,27 @@ function elevationBaseLengthUnit(value: string, textHeight: number): number {
   return Math.max(width * ELEVATION_BASE_LEN_FACTOR, ELEVATION_TRIANGLE_SIZE);
 }
 
+/** Vector-font advance widths (in 1/21 em units) used by the standard text style. */
+function elevationWidthUnits(value: string): number {
+  let units = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index];
+    if (char === '%' && value[index + 1] === '%' && (value[index + 2] === 'P' || value[index + 2] === 'p')) {
+      units += 9;
+      index += 2;
+    } else if (char >= '0' && char <= '9') {
+      units += 10;
+    } else if (char === '-' || char === '+') {
+      units += 9;
+    } else if (char === '.' || char === ' ') {
+      units += 6;
+    } else {
+      units += 10;
+    }
+  }
+  return units;
+}
+
 /**
  * Native elevation-symbol draw geometry (triangle, baseline/leader lines and
  * main text) in world coordinates. Text width is approximated from a fixed
@@ -335,6 +356,15 @@ export function buildElevationSymbolPrimitives(
   const textWorldHeight = textHeight * scale;
   const widthWorld = Array.from(clean).length * ELEVATION_TEXT_WIDTH_FACTOR * textWorldHeight;
   const baseWorld = widthWorld * ELEVATION_BASE_LEN_FACTOR;
+  if (atLineSide && rightText) {
+    // Standard text at the line end: native measures the base from the vector
+    // font advance widths and anchors at the horizontal-line endpoint.
+    const measuredBase = (elevationWidthUnits(clean) / 21) * textWorldHeight * ELEVATION_BASE_LEN_FACTOR;
+    const anchorX = p3.x - ux * (measuredBase + 0.3 * scale) + nx * 1.5 * ratio * textWorldHeight;
+    const anchorY = p3.y - uy * (measuredBase + 0.3 * scale) + ny * 1.5 * ratio * textWorldHeight;
+    primitives.push(text(anchorX, anchorY, 0, textWorldHeight, rotation, clean, 9));
+    return primitives;
+  }
   let anchorX = p1.x + nx * ratio * textWorldHeight;
   let anchorY = p1.y + ny * ratio * textWorldHeight;
   const shift = (uxValue: number): void => {
@@ -395,7 +425,14 @@ export function elevationSymbolUnitHeight(options: {
 }
 
 export function buildElevation(data: ElevationData, reasons: Map<string, number>): Primitive[] {
-  const value = formatValue(data.value, (data.flags & 16) !== 0 ? 2 : 3);
+  const decimals = (data.flags & 16) !== 0 ? 2 : 3;
+  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(data.value);
+  const standard = (data.flags & 0x80) !== 0 && numeric;
+  const value = standard
+    ? (Math.abs(Number(data.value)) < 0.001
+      ? (decimals === 2 ? '%%P0.00' : '%%P0.000')
+      : formatNumber(Number(data.value), decimals))
+    : formatValue(data.value, decimals);
   return buildElevationSymbolPrimitives({
     x: data.x,
     y: data.y,
@@ -434,6 +471,8 @@ export interface ArrowData {
   hasText2: boolean;
   text1: string;
   text2: string;
+  /** v3 records store the text location directly; v4/v5 derive it. */
+  textLocation?: Point3;
 }
 
 export function parseArrow(record: VendorRecord, reasons: Map<string, number>): ArrowData | null {
@@ -450,7 +489,9 @@ export function parseArrow(record: VendorRecord, reasons: Map<string, number>): 
     const classText = new ClassText(streams.text);
     const mode = main.readByte();
     const text1 = classText.next();
-    main.readBitDouble(); main.readBitDouble(); main.readBitDouble();
+    const tx = main.readBitDouble();
+    const ty = main.readBitDouble();
+    main.readBitDouble();
     const { closed, vertices } = readPolyline2d(main);
     const arrowLength = main.readBitDouble();
     const head = main.readByte();
@@ -479,6 +520,7 @@ export function parseArrow(record: VendorRecord, reasons: Map<string, number>): 
     return {
       scale: base.scale, textHeight: base.textHeight, mode, vertices,
       arrowLength, head, closed, hasText2: false, text1, text2: '',
+      textLocation: point(tx, ty),
     };
   }
   const classText = new ClassText(streams.text);
@@ -554,62 +596,108 @@ export function buildArrow(data: ArrowData, reasons: Map<string, number>): Primi
   const tip = point(vertices[count - 1].x, vertices[count - 1].y);
   const before = point(vertices[count - 2].x, vertices[count - 2].y);
   const last = Math.hypot(tip.x - before.x, tip.y - before.y);
-  const head = data.head >= 4 ? 0 : Math.min(data.arrowLength * data.scale, last);
-  const base = last > 0 && validPoint(tip) && validPoint(before)
-    ? point(tip.x + (before.x - tip.x) / last * head, tip.y + (before.y - tip.y) / last * head)
-    : tip;
+  if (data.head === 0) {
+    // Native head-less arrows emit the full stored path plus one appended
+    // vertex backtracking from the tip along the last segment by arrowLength*scale.
+    const headLen = data.arrowLength * data.scale;
+    const base = last > 0 && validPoint(tip) && validPoint(before)
+      ? point(tip.x + (before.x - tip.x) / last * headLen, tip.y + (before.y - tip.y) / last * headLen)
+      : tip;
+    const path = vertices.map(vertex => ({ x: vertex.x, y: vertex.y, bulge: vertex.bulge }));
+    path.push({ x: base.x, y: base.y, bulge: 0 });
+    primitives.push(...pathPrimitives(path));
+  } else {
+    const head = data.head >= 4 ? 0 : Math.min(data.arrowLength * data.scale, last);
+    const base = last > 0 && validPoint(tip) && validPoint(before)
+      ? point(tip.x + (before.x - tip.x) / last * head, tip.y + (before.y - tip.y) / last * head)
+      : tip;
 
-  const path = vertices.slice(0, count - 1).map((vertex, index) => ({
-    x: vertex.x,
-    y: vertex.y,
-    // MiniCAD drops the last original vertex's bulge and appends `base` flat.
-    bulge: index + 2 < count ? vertex.bulge : 0,
-  }));
-  path.push({ x: base.x, y: base.y, bulge: 0 });
-  if (head < last) primitives.push(...pathPrimitives(path));
-  if (head > 0) {
-    const px = -(tip.y - base.y) / 7.5;
-    const py = (tip.x - base.x) / 7.5;
-    primitives.push(triangleOutline(
-      point(base.x + px, base.y + py),
-      point(base.x - px, base.y - py),
-      tip,
-      reasons,
-    ));
+    const path = vertices.slice(0, count - 1).map((vertex, index) => ({
+      x: vertex.x,
+      y: vertex.y,
+      // MiniCAD drops the last original vertex's bulge and appends `base` flat.
+      bulge: index + 2 < count ? vertex.bulge : 0,
+    }));
+    path.push({ x: base.x, y: base.y, bulge: 0 });
+    if (head < last) primitives.push(...pathPrimitives(path));
+    if (head > 0) {
+      const px = -(tip.y - base.y) / 7.5;
+      const py = (tip.x - base.x) / 7.5;
+      primitives.push(triangleOutline(
+        point(base.x + px, base.y + py),
+        point(base.x - px, base.y - py),
+        tip,
+        reasons,
+      ));
+    }
   }
 
   const nominal = data.textHeight * data.scale;
+  const direction = Math.atan2(vertices[1].y - vertices[0].y, vertices[1].x - vertices[0].x);
+  const angle = ((direction % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const arrowAlign = angle < Math.PI / 4 || angle >= 7 * Math.PI / 4
+    ? 6
+    : angle < 3 * Math.PI / 4
+      ? 2
+      : angle < 5 * Math.PI / 4
+        ? 4
+        : 8;
   if (data.mode === 1 && hasVisibleText(data.text1)) {
-    const right = vertices[0].x >= vertices[1].x;
-    const gap = 0.3 * nominal;
-    const x = vertices[0].x + (right ? gap : -gap);
     const clean = stripToggles(data.text1);
-    const height = WIDE_HEIGHT * nominal;
-    if (height > 0 && finite(x) && finite(vertices[0].y)) {
-      primitives.push(text(x, vertices[0].y, 0, height, 0, clean, right ? 4 : 6));
+    let x: number;
+    let y: number;
+    if (data.textLocation) {
+      x = data.textLocation.x;
+      y = data.textLocation.y;
+    } else if (last > 0) {
+      // v4/v5 layout: offset from the first vertex opposite the first segment.
+      const back = data.arrowLength * data.scale / 2;
+      x = vertices[0].x + (vertices[0].x - vertices[1].x) / last * back;
+      y = vertices[0].y + (vertices[0].y - vertices[1].y) / last * back;
+    } else {
+      x = vertices[0].x;
+      y = vertices[0].y;
+    }
+    if (nominal > 0 && finite(x) && finite(y)) {
+      primitives.push(text(x, y, 0, nominal, 0, clean, arrowAlign));
     }
   } else if (data.mode === 2) {
-    const midX = (vertices[0].x + vertices[1].x) / 2;
-    const midY = (vertices[0].y + vertices[1].y) / 2;
-    const rotation = upright(Math.atan2(vertices[1].y - vertices[0].y, vertices[1].x - vertices[0].x)).rotation;
+    const { rotation } = upright(direction);
     const c = Math.cos(rotation);
     const s = Math.sin(rotation);
     const gap = 0.3 * nominal;
-    const first = runText(nominal, midX - s * gap, midY + c * gap, rotation, data.text1, 1);
-    if (first) primitives.push(first);
+    const clean = stripToggles(data.text1);
+    let x = (vertices[0].x + vertices[1].x) / 2 - s * gap;
+    let y = (vertices[0].y + vertices[1].y) / 2 + c * gap;
+    if (data.textLocation) {
+      x = data.textLocation.x;
+      y = data.textLocation.y;
+    }
+    if (hasVisibleText(clean) && nominal > 0 && finite(x) && finite(y) && finite(rotation)) {
+      primitives.push(text(x, y, 0, nominal, rotation, clean, 8));
+    }
     const clean2 = stripToggles(data.text2);
     if (hasVisibleText(data.text2) && data.hasText2) {
-      const drop = gap + runHeight(nominal, clean2);
-      const second = runText(nominal, midX + s * drop, midY - c * drop, rotation, data.text2, 1);
-      if (second) primitives.push(second);
+      const drop = gap + nominal;
+      const midX = (vertices[0].x + vertices[1].x) / 2;
+      const midY = (vertices[0].y + vertices[1].y) / 2;
+      const sx = midX + s * drop;
+      const sy = midY - c * drop;
+      if (nominal > 0 && finite(sx) && finite(sy) && finite(rotation)) {
+        primitives.push(text(sx, sy, 0, nominal, rotation, clean2, 8));
+      }
     }
   } else if (data.mode === 3 && hasVisibleText(data.text1)) {
-    const { rotation, flipped } = upright(Math.atan2(vertices[1].y - vertices[0].y, vertices[1].x - vertices[0].x));
+    const { rotation, flipped } = upright(direction);
     const c = Math.cos(rotation);
     const s = Math.sin(rotation);
     const gap = 0.3 * nominal;
-    const item = runText(nominal, vertices[0].x - s * gap, vertices[0].y + c * gap, rotation, data.text1, flipped ? 2 : 0);
-    if (item) primitives.push(item);
+    const clean = stripToggles(data.text1);
+    const x = data.textLocation ? data.textLocation.x : vertices[0].x - s * gap;
+    const y = data.textLocation ? data.textLocation.y : vertices[0].y + c * gap;
+    if (nominal > 0 && finite(x) && finite(y) && finite(rotation)) {
+      primitives.push(text(x, y, 0, nominal, rotation, clean, flipped ? 9 : 7));
+    }
   }
   return primitives;
 }

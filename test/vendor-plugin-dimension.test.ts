@@ -8,8 +8,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  decodeAxisLabel, decodeDimension2, decodeRadiusDim,
+  decodeDimension2, decodeRadiusDim,
 } from '../../../plugins/tch/src/entities/annotation/dimension.ts';
+import { decodeAxisLabelNative as decodeAxisLabel } from '../../../plugins/tch/src/entities/annotation/axis.ts';
 import type { Primitive } from '../../../plugins/tch/src/abi/types.ts';
 import { BitWriter, buildRecordsFrame, makeRecord } from './vendor-plugin-fixtures.ts';
 import { decode, extractSemantics } from '../../../plugins/tch/src/index.ts';
@@ -230,14 +231,14 @@ test('arc dimension emits a kind-2 radius arc and degree text', () => {
   assert.ok((reasons.get('vendor.tch.arrow_outline_only') ?? 0) >= 2);
 });
 
-test('axis label emits two circles and two labels, mode can hide one end', () => {
+test('axis label emits per-axis lines, two circles and two labels, mode can hide one end', () => {
   const full = decodeAxisLabel(axisRecord({
     axes: [{ label: '1', spacing: 0 }],
   }), new Map());
   assert.ok(full);
-  // Two sides × (one leader line) plus the label text pair.
-  assert.equal(ofKind(full, 1).length, 1);
-  assert.equal((ofKind(full, 1)[0] as { points: unknown[] }).points.length, 4);
+  // Two sides × one axis line plus the label text pair.
+  assert.equal(ofKind(full, 0).length, 2);
+  assert.equal(ofKind(full, 1).length, 0);
   assert.equal(ofKind(full, 3).length, 2);
   assert.deepEqual(
     (ofKind(full, 4) as Extract<Primitive, { kind: 4 }>[]).map(item => item.text),
@@ -249,8 +250,8 @@ test('axis label emits two circles and two labels, mode can hide one end', () =>
     axes: [{ label: '2', spacing: 0 }],
   }), new Map());
   assert.ok(hidden);
-  assert.equal(ofKind(hidden, 1).length, 1);
-  assert.equal((ofKind(hidden, 1)[0] as { points: unknown[] }).points.length, 2);
+  assert.equal(ofKind(hidden, 0).length, 1);
+  assert.equal(ofKind(hidden, 1).length, 0);
   assert.equal(ofKind(hidden, 3).length, 1);
   assert.equal(ofKind(hidden, 4).length, 1);
 });

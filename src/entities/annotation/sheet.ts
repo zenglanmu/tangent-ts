@@ -22,7 +22,7 @@ const MAX_COLUMNS = 512;
 const MAX_ROWS = 4096;
 const MAX_CELLS = 20000;
 
-interface GridStyle {
+export interface GridStyle {
   flags: number;
   valueA: number;
   valueB: number;
@@ -33,7 +33,7 @@ interface GridStyle {
   tail: number;
 }
 
-interface DividerStyle {
+export interface DividerStyle {
   type: number;
   shortA: number;
   doubleA: number;
@@ -53,6 +53,16 @@ interface SheetRow {
 interface SheetCell {
   text: string;
   style: GridStyle | null;
+  rangeIndex?: number;
+}
+
+interface SheetRange {
+  row1: number;
+  col1: number;
+  row2: number;
+  col2: number;
+  text: string;
+  style: GridStyle | null;
 }
 
 export interface SheetData {
@@ -63,6 +73,13 @@ export interface SheetData {
   origin: Point3;
   cellSize: number;
   scale: number;
+  grid: GridStyle;
+  borderDivider: DividerStyle;
+  rowDivider: DividerStyle;
+  colDivider: DividerStyle;
+  title: { height: number; divider: DividerStyle; cell: SheetCell };
+  rangeCount: number;
+  ranges: SheetRange[];
 }
 
 /** Read `TGridStyle` for plain versions 1…2. */
@@ -172,7 +189,7 @@ function readCell(main: import('../../core/bit-reader.ts').BitReader, reasons: M
   if (version > 1) {
     // cell handle
   }
-  return { text: value, style };
+  return { text: value, style, rangeIndex };
 }
 
 export function parseSheet(record: VendorRecord, reasons: Map<string, number>): SheetData | null {
@@ -196,14 +213,22 @@ export function parseSheet(record: VendorRecord, reasons: Map<string, number>): 
   }
   const grid = readGridStyle(main, reasons);
   if (!grid) return null;
-  for (let index = 0; index < 2; index += 1) {
-    if (!readDividerStyle(main, reasons)) return null;
+  const borderDivider = readDividerStyle(main, reasons);
+  if (!borderDivider) return null;
+  const rowDivider = readDividerStyle(main, reasons);
+  if (!rowDivider) return null;
+  let colDivider: DividerStyle = rowDivider;
+  if (version > 1) {
+    const parsedColDivider = readDividerStyle(main, reasons);
+    if (!parsedColDivider) return null;
+    colDivider = parsedColDivider;
   }
-  if (version > 1 && !readDividerStyle(main, reasons)) return null;
 
   // Title: row + cell + version + byte.
-  if (!readRow(main, reasons)) return null;
-  if (!readCell(main, reasons, streams.text)) return null;
+  const titleRow = readRow(main, reasons);
+  if (!titleRow) return null;
+  const titleCell = readCell(main, reasons, streams.text);
+  if (!titleCell) return null;
   main.readByte();
   main.readByte();
 
@@ -234,14 +259,16 @@ export function parseSheet(record: VendorRecord, reasons: Map<string, number>): 
     bump(reasons, 'vendor.tch.sheet_range_count');
     return null;
   }
-  // Ranges are TGridCell + four indices; they only override styles here.
+  const ranges: SheetRange[] = [];
   for (let index = 0; index < rangeCount; index += 1) {
-    if (!readCell(main, reasons, streams.text)) return null;
+    const rangeCell = readCell(main, reasons, streams.text);
+    if (!rangeCell) return null;
     main.readByte();
-    main.readBitShort();
-    main.readBitShort();
-    main.readBitShort();
-    main.readBitShort();
+    const row1 = main.readBitShort();
+    const col1 = main.readBitShort();
+    const row2 = main.readBitShort();
+    const col2 = main.readBitShort();
+    ranges.push({ row1, col1, row2, col2, text: rangeCell.text, style: rangeCell.style });
   }
 
   const cellCount = columnCount * rowCount;
@@ -256,7 +283,7 @@ export function parseSheet(record: VendorRecord, reasons: Map<string, number>): 
     cells.push(cell);
   }
 
-  main.readBitDouble(); // cell size
+  const cellSize = main.readBitDouble();
   main.readByte();
   const origin = main.read3BitDouble();
   if (![origin.x, origin.y, origin.z].every(
@@ -272,8 +299,15 @@ export function parseSheet(record: VendorRecord, reasons: Map<string, number>): 
     rows,
     cells,
     origin,
-    cellSize: 0,
+    cellSize,
     scale,
+    grid,
+    borderDivider,
+    rowDivider,
+    colDivider,
+    title: { height: titleRow.height, divider: titleRow.divider, cell: titleCell },
+    rangeCount,
+    ranges,
   };
 }
 
@@ -282,6 +316,208 @@ export function sheetPrimitives(data: SheetData, reasons: Map<string, number>): 
     bump(reasons, 'vendor.tch.sheet_empty');
     return [];
   }
+  if (data.version !== 4) {
+    bump(reasons, 'vendor.tch.sheet_version_pending');
+    return legacySheetPrimitives(data);
+  }
+  return sheetGridPrimitives(data, reasons);
+}
+
+function emptyGridStyle(): GridStyle {
+  return { flags: 0, valueA: 0, valueB: 0, shortA: 0, byteA: 0, doubleA: 0, doubleB: 0, tail: 0 };
+}
+
+function mergeGridStyle(base: GridStyle, override: GridStyle | null | undefined): GridStyle {
+  if (!override) return base;
+  const flags = override.flags;
+  return {
+    flags: base.flags | flags,
+    valueA: (flags & 1) !== 0 ? override.valueA : base.valueA,
+    valueB: (flags & 2) !== 0 ? override.valueB : base.valueB,
+    shortA: (flags & 8) !== 0 ? override.shortA : base.shortA,
+    byteA: (flags & 0x10) !== 0 ? override.byteA : base.byteA,
+    doubleA: (flags & 0x20) !== 0 ? override.doubleA : base.doubleA,
+    doubleB: (flags & 0x40) !== 0 ? override.doubleB : base.doubleB,
+    tail: base.tail,
+  };
+}
+
+function cellTextStyle(data: SheetData, row: number, column: number): GridStyle {
+  let style = mergeGridStyle(data.grid, data.columns[column]?.style);
+  const cell = data.cells[row * data.columns.length + column];
+  style = mergeGridStyle(style, cell?.style);
+  return style;
+}
+
+function placeTextInBox(
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+  lineSpace: number,
+  horz: number,
+  vert: number,
+): { x: number; y: number; attachment: number } {
+  const x = horz === 2
+    ? left + width - lineSpace
+    : (horz === 1 || horz === 4) ? left + width * 0.5 : left + lineSpace;
+  const y = vert === 3
+    ? top - lineSpace
+    : vert === 2 ? top - height * 0.5 : top - height + lineSpace;
+  const horizontal = horz === 2 ? 2 : (horz === 1 || horz === 4) ? 1 : 0;
+  const vertical = vert === 3 ? 1 : vert === 2 ? 4 : 7;
+  return { x, y, attachment: vertical + horizontal };
+}
+
+function sheetGridPrimitives(data: SheetData, reasons: Map<string, number>): Primitive[] {
+  const scale = Number.isFinite(data.scale) && data.scale > 0 ? data.scale : 100;
+  const widths = data.columns.map(column => Math.max(column.width, 0) * scale);
+  const heights = data.rows.map(row => Math.max(row.height, 0) * scale);
+  const width = widths.reduce((sum, value) => sum + value, 0);
+  const bodyHeight = heights.reduce((sum, value) => sum + value, 0);
+  const z = data.origin.z;
+  const x0 = data.origin.x;
+  const grid = data.grid ?? emptyGridStyle();
+  const titleCell = data.title?.cell;
+  const titleText = titleCell?.text ?? '';
+  const titleVisible = titleText.length > 0;
+  const titleRowHeight = Math.max(data.title?.height ?? 0, 0) * scale;
+  const titleDividerType = data.title?.divider?.type ?? 0;
+  if (titleVisible && titleDividerType !== 0) {
+    bump(reasons, 'vendor.tch.sheet_title_divider_pending');
+  }
+  const bodyTop = data.origin.y - (titleVisible ? titleRowHeight : 0);
+  const primitives: Primitive[] = [];
+  const borderType = data.borderDivider?.type ?? 1;
+  if (borderType === 1 || borderType === 2) {
+    primitives.push({
+      kind: 0,
+      points: [
+        { x: x0, y: bodyTop - bodyHeight, z },
+        { x: x0 + width, y: bodyTop - bodyHeight, z },
+        { x: x0 + width, y: bodyTop, z },
+        { x: x0, y: bodyTop, z },
+        { x: x0, y: bodyTop - bodyHeight, z },
+      ],
+    });
+  } else if (borderType !== 0) {
+    bump(reasons, 'vendor.tch.sheet_divider_pending');
+  }
+  if (titleVisible) {
+    if (titleText.includes('\n')) bump(reasons, 'vendor.tch.sheet_title_wrap_pending');
+    const style = mergeGridStyle(mergeGridStyle(grid, data.title?.cell?.style), null);
+    const textHeight = (style.doubleB > 0 ? style.doubleB : 3) * scale;
+    const lineSpace = style.doubleA * textHeight;
+    const placed = placeTextInBox(
+      x0, data.origin.y, width, titleRowHeight, lineSpace, style.valueA, style.valueB,
+    );
+    primitives.push({
+      kind: 4,
+      origin: { x: placed.x, y: placed.y, z },
+      height: textHeight,
+      rotation: 0,
+      wrapWidth: 0,
+      attachment: placed.attachment,
+      text: titleText,
+    });
+  }
+  const defaultRowDivider = data.rowDivider ?? { type: 1, shortA: 0, doubleA: 0 };
+  const defaultColDivider = data.colDivider ?? defaultRowDivider;
+  let y = bodyTop;
+  for (let row = 0; row < data.rows.length - 1; row += 1) {
+    y -= heights[row];
+    const divider = data.rows[row].divider;
+    if (!divider || divider.type === 0) continue;
+    const effective = divider.type === 1 ? divider : defaultRowDivider;
+    if (effective.type !== 1 && effective.type !== 2) {
+      bump(reasons, 'vendor.tch.sheet_divider_pending');
+    }
+    primitives.push({
+      kind: 1,
+      points: [{ x: x0, y, z }, { x: x0 + width, y, z }],
+    });
+  }
+  let x = x0;
+  for (let column = 0; column < data.columns.length - 1; column += 1) {
+    x += widths[column];
+    const divider = data.columns[column].divider;
+    if (!divider || divider.type === 0) continue;
+    const effective = divider.type === 1 ? divider : defaultColDivider;
+    if (effective.type !== 1 && effective.type !== 2) {
+      bump(reasons, 'vendor.tch.sheet_divider_pending');
+    }
+    const hiddenRows = new Set<number>();
+    for (const range of data.ranges ?? []) {
+      if (range.col1 <= column && column < range.col2) {
+        for (let row = Math.max(0, range.row1); row <= Math.min(data.rows.length - 1, range.row2); row += 1) {
+          hiddenRows.add(row);
+        }
+      }
+    }
+    if (hiddenRows.size === 0) {
+      primitives.push({
+        kind: 1,
+        points: [{ x, y: bodyTop, z }, { x, y: bodyTop - bodyHeight, z }],
+      });
+    } else {
+      let segmentTop: number | null = null;
+      let cursor = bodyTop;
+      for (let row = 0; row < data.rows.length; row += 1) {
+        const next = cursor - heights[row];
+        if (hiddenRows.has(row)) {
+          if (segmentTop !== null) {
+            primitives.push({ kind: 1, points: [{ x, y: segmentTop, z }, { x, y: cursor, z }] });
+            segmentTop = null;
+          }
+        } else if (segmentTop === null) {
+          segmentTop = cursor;
+        }
+        if (row === data.rows.length - 1 && segmentTop !== null) {
+          primitives.push({ kind: 1, points: [{ x, y: segmentTop, z }, { x, y: next, z }] });
+        }
+        cursor = next;
+      }
+    }
+  }
+  if ((data.rangeCount ?? 0) > 0) {
+    bump(reasons, 'vendor.tch.sheet_range_pending');
+    for (const range of data.ranges ?? []) {
+      if (range.text.length > 0) bump(reasons, 'vendor.tch.sheet_range_text_pending');
+      if (range.row1 !== range.row2) bump(reasons, 'vendor.tch.sheet_range_row_pending');
+    }
+  }
+  let top = bodyTop;
+  for (let row = 0; row < data.rows.length; row += 1) {
+    let left = x0;
+    for (let column = 0; column < data.columns.length; column += 1) {
+      const cell = data.cells[row * data.columns.length + column];
+      const label = cell?.text ?? '';
+      if (label.length > 0) {
+        if (label.includes('\n')) bump(reasons, 'vendor.tch.sheet_cell_wrap_pending');
+        const style = cellTextStyle(data, row, column);
+        const textHeight = (style.doubleB > 0 ? style.doubleB : 3) * scale;
+        const lineSpace = style.doubleA * textHeight;
+        const placed = placeTextInBox(
+          left, top, widths[column], heights[row], lineSpace, style.valueA, style.valueB,
+        );
+        primitives.push({
+          kind: 4,
+          origin: { x: placed.x, y: placed.y, z },
+          height: textHeight,
+          rotation: 0,
+          wrapWidth: 0,
+          attachment: placed.attachment,
+          text: label,
+        });
+      }
+      left += widths[column];
+    }
+    top -= heights[row];
+  }
+  return primitives;
+}
+
+function legacySheetPrimitives(data: SheetData): Primitive[] {
   const xs: number[] = [data.origin.x];
   for (const column of data.columns) xs.push(xs[xs.length - 1] + Math.max(column.width, 0));
   const ys: number[] = [data.origin.y];

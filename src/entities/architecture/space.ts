@@ -137,6 +137,155 @@ export function parseSpace(
 
 /** Build the room outline and its label. */
 export function spacePrimitives(data: SpaceData, reasons: Map<string, number>): Primitive[] {
+  if (data.version === 4) return roomLabelPrimitives(data);
+  if (data.version === 5) return roomAreaLabelPrimitives(data);
+  bump(reasons, 'vendor.tch.space_version_pending');
+  return legacySpacePrimitives(data, reasons);
+}
+
+/** Room number/name/area labels carried by the version-4 room body. */
+function roomLabelPrimitives(data: SpaceData): Primitive[] {
+  const scale = effectiveScale(data.scale);
+  const height = 3 * scale;
+  const step = height * 1.2;
+  const primitives: Primitive[] = [];
+  const number = data.number.trim();
+  const name = data.name.trim();
+  const area = formatArea(data.metrics[0]);
+  if (number.length > 0) {
+    primitives.push(labelText(data.position.x, data.position.y + step, data.position.z, height, `房间号:${data.number}`));
+  }
+  if (name.length > 0) {
+    primitives.push(labelText(data.position.x, data.position.y, data.position.z, height, `房间名称:${data.name}`));
+  }
+  if (area.length > 0) {
+    primitives.push(labelText(data.position.x, data.position.y - step, data.position.z, height, `面积:${area}`));
+  }
+  return primitives;
+}
+
+/** Room name/area labels carried by the version-5 room body. */
+function roomAreaLabelPrimitives(data: SpaceData): Primitive[] {
+  const scale = effectiveScale(data.scale);
+  const primitives: Primitive[] = [];
+  const nameHeight = 5 * scale;
+  const areaHeight = 3.5 * scale;
+  if (data.name.trim().length > 0) {
+    primitives.push(labelText(data.position.x, data.position.y + 0.7 * nameHeight, data.position.z, nameHeight, data.name));
+  }
+  const area = formatArea(data.metrics[0]);
+  if (area.length > 0) {
+    primitives.push(labelText(data.position.x, data.position.y - 0.5 * nameHeight, data.position.z, areaHeight, area));
+  }
+  return primitives;
+}
+
+function labelText(x: number, y: number, z: number, height: number, text: string): Primitive {
+  return { kind: 4, origin: { x, y, z }, height, rotation: 0, wrapWidth: 0, attachment: 5, text };
+}
+
+function formatArea(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(2) : '';
+}
+
+function effectiveScale(scale: number): number {
+  return Number.isFinite(scale) && scale > 0 ? scale : 100;
+}
+
+/** 3D room faces as world-space wireframe primitives, one per face. */
+export function spaceSpatialPrimitives(
+  data: SpaceData,
+  reasons?: Map<string, number>,
+): Primitive[] {
+  if (data.version !== 4) return [];
+  if (data.vertices.length < 3) return [];
+  if (data.vertices.some(vertex => vertex.bulge !== 0)) {
+    if (reasons) bump(reasons, 'vendor.tch.space_bulge_pending');
+  }
+  const depth = 1.2 * effectiveScale(data.scale);
+  const primitives: Primitive[] = [];
+  const quad = (a: Point3, b: Point3, c: Point3, d: Point3): void => {
+    const points: Point3[] = [];
+    const edge = (from: Point3, to: Point3): void => {
+      if (from.x === to.x && from.y === to.y && from.z === to.z) return;
+      points.push(from, to);
+    };
+    edge(a, b); edge(b, c); edge(c, d); edge(d, a);
+    if (points.length >= 2) primitives.push({ kind: 1, points });
+  };
+  const triangle = (a: Point3, b: Point3, c: Point3): void => {
+    quad(a, b, c, a);
+  };
+  const top: Point3[] = data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y, z: 0 }));
+  const bottom: Point3[] = top.map(point => ({ x: point.x, y: point.y, z: -depth }));
+  const count = data.closed ? top.length : Math.max(0, top.length - 1);
+  for (let index = 0; index < count; index += 1) {
+    const next = (index + 1) % top.length;
+    quad(top[index], top[next], bottom[next], bottom[index]);
+  }
+  for (const face of triangulatePolygon(data.vertices)) {
+    triangle(top[face[0]], top[face[1]], top[face[2]]);
+  }
+  for (const face of triangulatePolygon(data.vertices)) {
+    triangle(bottom[face[0]], bottom[face[1]], bottom[face[2]]);
+  }
+  return primitives;
+}
+
+function triangulatePolygon(vertices: readonly SpaceVertex[]): Array<[number, number, number]> {
+  const points = vertices.map(vertex => ({ x: vertex.x, y: vertex.y }));
+  const indices = points.map((_, index) => index);
+  let area2 = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % points.length];
+    area2 += a.x * b.y - b.x * a.y;
+  }
+  const sign = area2 > 0 ? 1 : -1;
+  const cross = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }): number =>
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const inTriangle = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }): boolean => {
+    const d1 = cross(a, b, p);
+    const d2 = cross(b, c, p);
+    const d3 = cross(c, a, p);
+    const negative = d1 < 0 || d2 < 0 || d3 < 0;
+    const positive = d1 > 0 || d2 > 0 || d3 > 0;
+    return !(negative && positive);
+  };
+  const faces: Array<[number, number, number]> = [];
+  const EPS = 1e-9;
+  while (indices.length > 3) {
+    let clipped = false;
+    for (let cursor = 0; cursor < indices.length; cursor += 1) {
+      const prev = indices[(cursor + indices.length - 1) % indices.length];
+      const current = indices[cursor];
+      const next = indices[(cursor + 1) % indices.length];
+      const turn = cross(points[prev], points[current], points[next]);
+      if (sign * turn <= EPS) continue;
+      let inside = false;
+      for (const other of indices) {
+        if (other === prev || other === current || other === next) continue;
+        if (inTriangle(points[other], points[prev], points[current], points[next])) {
+          inside = true;
+          break;
+        }
+      }
+      if (inside) continue;
+      faces.push([prev, current, next]);
+      indices.splice(cursor, 1);
+      clipped = true;
+      break;
+    }
+    if (!clipped) break;
+  }
+  if (indices.length === 3) {
+    const [a, b, c] = indices;
+    if (Math.abs(cross(points[a], points[b], points[c])) > EPS) faces.push([a, b, c]);
+  }
+  return faces;
+}
+
+function legacySpacePrimitives(data: SpaceData, reasons: Map<string, number>): Primitive[] {
   const primitives: Primitive[] = [];
   const points: Point3[] = data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y, z: 0 }));
   const segments = data.vertices.length - (data.closed ? 0 : 1);

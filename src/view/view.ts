@@ -46,6 +46,8 @@ import { parseBalcony } from '../entities/architecture/balcony.ts';
 import { parseHandRail } from '../entities/architecture/handrail.ts';
 import { handrailWireSegments } from '../entities/architecture/handrail.ts';
 import type { HandRailData } from '../entities/architecture/handrail.ts';
+import { parseCurveMeshPlain } from '../entities/general/curve-mesh-plain.ts';
+import type { CurveMeshPlainData } from '../entities/general/curve-mesh-plain.ts';
 import { parseCurtainWall } from '../entities/architecture/curtainwall.ts';
 import { mvInsertViewPrimitive, parseMvInsert } from '../entities/architecture/mvinsert.ts';
 import type { MvInsertData } from '../entities/architecture/mvinsert.ts';
@@ -80,7 +82,7 @@ import { parseApron } from '../entities/architecture/apron.ts';
 import { parseAscent } from '../entities/architecture/ascent.ts';
 import { parseCuspRoof, parseMountRoof } from '../entities/architecture/roof-extra.ts';
 import { parseFloorRect } from '../entities/architecture/floorrect.ts';
-import { parseSpace } from '../entities/architecture/space.ts';
+import { parseSpace, spaceSpatialPrimitives } from '../entities/architecture/space.ts';
 import { parseAreaRedLine } from '../entities/annotation/arearedline.ts';
 import { parseVerticalSection } from '../entities/annotation/verticalsection.ts';
 import { parseVerticalSectionFeed } from '../entities/water/verticalsection-feed.ts';
@@ -99,7 +101,7 @@ import { parseWell } from '../entities/water/well.ts';
 import { parseFireExtinguisher } from '../entities/water/fire-extinguisher.ts';
 import { lineStairViewSegments, parseLineStair, parseRectStair, rectStairViewSegments } from '../entities/architecture/stair.ts';
 import { parseLandform } from '../entities/architecture/landform.ts';
-import { parseWallPatch } from '../entities/architecture/wallpatch.ts';
+import { parseWallPatch, wallPatchSpatialSegments } from '../entities/architecture/wallpatch.ts';
 import { parseRadiator } from '../entities/hvac/radiator.ts';
 import { parseSlope } from '../entities/hvac/slope.ts';
 import { parsePump, pumpSpatialPrimitive } from '../entities/water/pump.ts';
@@ -146,6 +148,10 @@ import type { PoolData } from '../entities/water/pool.ts';
 import type { WellData } from '../entities/water/well.ts';
 import type { FireExtinguisherData } from '../entities/water/fire-extinguisher.ts';
 import type { LineStairData, RectStairData } from '../entities/architecture/stair.ts';
+import { parseAutoStair } from '../entities/architecture/autostair.ts';
+import type { AutoStairData } from '../entities/architecture/autostair.ts';
+import { parseDoubleMulStair } from '../entities/architecture/doublemulstair.ts';
+import type { DoubleMulStairData } from '../entities/architecture/doublemulstair.ts';
 import type { LandformData } from '../entities/architecture/landform.ts';
 import type { WallPatchData } from '../entities/architecture/wallpatch.ts';
 import type { RadiatorData } from '../entities/hvac/radiator.ts';
@@ -167,6 +173,7 @@ import {
 import { cableTrayFromRow, eEquipmentFromRow, eFittingFromRow } from '../semantics/domains/electric.ts';
 import {
   landformFromRow, lineStairFromRow, mvInsertFromRow, rectStairFromRow, roofFromRow, wallPatchFromRow,
+  autoStairFromRow, doubleMulStairFromRow,
   evacPathFromRow, openingSlotFromRow,
   apronFromRow, ascentFromRow,
   roofExtraFromRow,
@@ -177,6 +184,7 @@ import {
 } from '../semantics/domains/architecture.ts';
 import { areaRedLineFromRow } from '../semantics/domains/annotation.ts';
 import { verticalSectionFromRow } from '../semantics/domains/annotation.ts';
+import { curveMeshPlainFromRow } from '../semantics/domains/general.ts';
 import {
   struBeamFromRow, struFloorSlabFromRow, struHoleFromRow, struSectStairFromRow,
   struHangerFromRow, struReinBarFromRow, struStirrupFromRow, struBarFromRow,
@@ -266,6 +274,8 @@ export interface Model {
   balconies: Array<{ handle: bigint; data: { base: Point3[]; thickness: number; railHeight: number } }>;
   /** Handrails contribute their top polyline outside the plan view. */
   handrails: Array<{ handle: bigint; data: HandRailData }>;
+  /** Curve meshes contribute their swept 3D mesh outside the plan view. */
+  curveMeshes?: Array<{ handle: bigint; data: CurveMeshPlainData }>;
   /** Water tanks contribute world-space 3D boxes/cylinders (shapeType 1 box, 0 vertical cylinder, 2 horizontal cylinder) in `spatial`. */
   watertanks: Array<{ handle: bigint; data: WaterTankData }>;
   /** SumpPit plan records contribute an approximate world-space pit box in `spatial`. */
@@ -298,9 +308,15 @@ export interface Model {
   wells: Array<{ handle: bigint; data: WellData }>;
   /** Well dimensions are plan-only; spatial views suppress their plan primitives. */
   wellDims?: Array<{ handle: bigint }>;
+  /** Annotation symbols/dimensions are plan-only; spatial views suppress their plan primitives. */
+  planOnly?: Array<{ handle: bigint }>;
+  /** Text and axis-label annotations are 2D-only; spatial views suppress them. */
+  planOnlyAnnotations?: Array<{ handle: bigint }>;
   extinguishers: Array<{ handle: bigint; data: FireExtinguisherData }>;
   rectStairs: Array<{ handle: bigint; data: RectStairData }>;
   lineStairs: Array<{ handle: bigint; data: LineStairData }>;
+  autoStairs: Array<{ handle: bigint; data: AutoStairData }>;
+  doubleMulStairs: Array<{ handle: bigint; data: DoubleMulStairData }>;
   landforms: Array<{ handle: bigint; data: LandformData }>;
   wallPatches: Array<{ handle: bigint; data: WallPatchData }>;
   radiators: Array<{ handle: bigint; data: RadiatorData }>;
@@ -335,6 +351,7 @@ export interface Model {
   areaRedLines: Array<{ handle: bigint; data: AreaRedLineData }>;
   verticalSections: Array<{ handle: bigint; data: VerticalSectionData }>;
   verticalSectionFeeds: Array<{ handle: bigint; data: VerticalSectionFeedData }>;
+  sheets: Array<{ handle: bigint }>;
   diagnostics: string[];
 }
 
@@ -342,11 +359,13 @@ const DEG = Math.PI / 180;
 
 /** Build the parameter model from decoded records (one parse per record). */
 export function modelFromRecords(records: readonly VendorRecord[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.pipeFittings = [];
   model.pipeFittingData = [];
   model.knownHandles = new Set<bigint>();
   model.wellDims = [];
+  model.planOnlyAnnotations = [];
+  model.planOnly = [];
   for (const record of records) {
     try {
       model.knownHandles?.add(record.handle);
@@ -540,6 +559,23 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           model.wellDims?.push({ handle: record.handle });
           break;
         }
+        case 'TCH_TEXT':
+        case 'TCH_MTEXT':
+        case 'TCH_MTEXTNEW':
+        case 'TCH_AXIS_LABEL': {
+          model.planOnlyAnnotations?.push({ handle: record.handle });
+          break;
+        }
+        case 'TCH_DIMENSION2':
+        case 'TCH_DIMENSION':
+        case 'TCH_DIM':
+        case 'TCH_RADIUSDIM':
+        case 'TCH_ARROW':
+        case 'TCH_ELEVATION':
+        case 'TCH_SYMB_SECTION': {
+          model.planOnly?.push({ handle: record.handle });
+          break;
+        }
         case 'TCH_FIRE_EXTINGUISHER': {
           const reasons = new Map<string, number>();
           const item = parseFireExtinguisher(record, reasons);
@@ -556,6 +592,18 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const reasons = new Map<string, number>();
           const stair = parseLineStair(record, reasons);
           if (stair) model.lineStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_AUTOSTAIR': {
+          const reasons = new Map<string, number>();
+          const stair = parseAutoStair(record, reasons);
+          if (stair) model.autoStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_DOUBLEMULSTAIR': {
+          const reasons = new Map<string, number>();
+          const stair = parseDoubleMulStair(record, reasons);
+          if (stair) model.doubleMulStairs.push({ handle: record.handle, data: stair });
           break;
         }
         case 'TCH_LANDFORM': {
@@ -751,6 +799,10 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           if (item) model.spaces.push({ handle: record.handle, data: item });
           break;
         }
+        case 'TCH_SHEET': {
+          model.sheets.push({ handle: record.handle });
+          break;
+        }
         case 'TCH_AREAREDLINE': {
           const reasons = new Map<string, number>();
           const item = parseAreaRedLine(record, reasons);
@@ -782,6 +834,15 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const handrail = parseHandRail(record, reasons);
           if (handrail && handrail.vertices.length >= 2 && handrail.height > 0) {
             model.handrails.push({ handle: record.handle, data: handrail });
+          }
+          break;
+        }
+        case 'TCH_CURVEMESH': {
+          const reasons = new Map<string, number>();
+          const mesh = parseCurveMeshPlain(record, reasons);
+          if (mesh) {
+            if (!model.curveMeshes) model.curveMeshes = [];
+            model.curveMeshes.push({ handle: record.handle, data: mesh });
           }
           break;
         }
@@ -850,9 +911,11 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
  * body is skipped, exactly like a refused record on the import path.
  */
 export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: SemanticsRow }[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.knownHandles = new Set<bigint>();
   model.wellDims = [];
+  model.planOnlyAnnotations = [];
+  model.planOnly = [];
   for (const entry of rows) {
     model.knownHandles?.add(entry.sourceHandle);
     const row = entry.row;
@@ -951,6 +1014,14 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
         if (well) model.wells.push({ handle: entry.sourceHandle, data: well });
       } else if (row.class === 'TCH_WELLDIM') {
         model.wellDims?.push({ handle: entry.sourceHandle });
+      } else if (row.class === 'TCH_TEXT' || row.class === 'TCH_MTEXT' ||
+                 row.class === 'TCH_MTEXTNEW' || row.class === 'TCH_AXIS_LABEL') {
+        model.planOnlyAnnotations?.push({ handle: entry.sourceHandle });
+      } else if (row.class === 'TCH_DIMENSION2' || row.class === 'TCH_DIMENSION' ||
+                 row.class === 'TCH_DIM' || row.class === 'TCH_RADIUSDIM' ||
+                 row.class === 'TCH_ARROW' || row.class === 'TCH_ELEVATION' ||
+                 row.class === 'TCH_SYMB_SECTION') {
+        model.planOnly?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_FIRE_EXTINGUISHER') {
         const item = fireExtinguisherFromRow(row);
         if (item) model.extinguishers.push({ handle: entry.sourceHandle, data: item });
@@ -960,6 +1031,12 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_LINESTAIR') {
         const stair = lineStairFromRow(row);
         if (stair) model.lineStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_AUTOSTAIR') {
+        const stair = autoStairFromRow(row);
+        if (stair) model.autoStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_DOUBLEMULSTAIR') {
+        const stair = doubleMulStairFromRow(row);
+        if (stair) model.doubleMulStairs.push({ handle: entry.sourceHandle, data: stair });
       } else if (row.class === 'TCH_LANDFORM') {
         const landform = landformFromRow(row);
         if (landform) model.landforms.push({ handle: entry.sourceHandle, data: landform });
@@ -1053,6 +1130,8 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_SPACE') {
         const item = spaceFromRow(row);
         if (item) model.spaces.push({ handle: entry.sourceHandle, data: item });
+      } else if (row.class === 'TCH_SHEET') {
+        model.sheets.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_AREAREDLINE') {
         const item = areaRedLineFromRow(row);
         if (item) model.areaRedLines.push({ handle: entry.sourceHandle, data: item });
@@ -1080,6 +1159,12 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_HANDRAIL') {
         const handrail = handRailFromRow(row);
         if (handrail) model.handrails.push({ handle: entry.sourceHandle, data: handrail });
+      } else if (row.class === 'TCH_CURVEMESH') {
+        const mesh = curveMeshPlainFromRow(row);
+        if (mesh) {
+          if (!model.curveMeshes) model.curveMeshes = [];
+          model.curveMeshes.push({ handle: entry.sourceHandle, data: mesh });
+        }
       }
     } catch {
       model.diagnostics.push(`vendor.tch.view_semantics: ${row.class}`);
@@ -1845,10 +1930,17 @@ export function pipeViewContext(model: Model): PipeViewContext {
     const armLength = interfaces.length === 2 ? maxWidth : maxWidth * 1.2;
     flangeNodes.set(flange.handle, { anchor: flange.data.point, armLength });
   }
+  const explicitScaleMeter = model.pipeConfig?.scaleMeter;
+  const inferredScaleMeter = (model.pipes ?? []).length > 0 &&
+    (model.pipes ?? []).every(pipe => pipe.data.scale > 0 && pipe.data.scale < 10);
+  let config = model.pipeConfig;
+  if (explicitScaleMeter === undefined && inferredScaleMeter) {
+    config = { ...(model.pipeConfig ?? {}), scaleMeter: true };
+  }
   return {
     fittings: new Map((model.pipeFittings ?? []).map(item => [item.handle, item.point])),
     knownHandles: model.knownHandles,
-    config: model.pipeConfig,
+    config,
     flangeNodes,
   };
 }
@@ -2074,10 +2166,7 @@ export function landformViewSegments(data: LandformData): Array<[Point3, Point3]
 }
 
 export function wallPatchViewSegments(data: WallPatchData): Array<[Point3, Point3]> {
-  const segments: Array<[Point3, Point3]> = [];
-  for (const curve of data.curves) segments.push([curve.start, curve.end]);
-  segments.push(...polygonSegments(data.outline, 0));
-  return segments;
+  return wallPatchSpatialSegments(data);
 }
 
 export function radiatorViewSegments(data: RadiatorData): Array<[Point3, Point3]> {
@@ -2110,8 +2199,11 @@ export function radiatorViewSegments(data: RadiatorData): Array<[Point3, Point3]
       const next = (index + 1) % 4;
       segments.push([top[index], top[next]], [bottom[index], top[index]]);
     }
-    // Native cap faces split each rectangle with the same diagonal.
-    segments.push([bottom[1], bottom[3]], [top[1], top[3]]);
+    // Native cap faces split each rectangle with the same diagonal; the
+    // stored rotation quadrant selects which opposite pair is used.
+    const negativeX = Math.cos(data.rotation ?? 0) < -0.5;
+    const diagonal = negativeX ? [0, 2] as const : [1, 3] as const;
+    segments.push([bottom[diagonal[0]], bottom[diagonal[1]]], [top[diagonal[0]], top[diagonal[1]]]);
   }
   return segments;
 }
@@ -2325,6 +2417,17 @@ export function floorRectViewSegments(data: FloorRectData): Array<[Point3, Point
 }
 
 export function spaceViewSegments(data: SpaceData): Array<[Point3, Point3]> {
+  if (data.version === 5) return [];
+  if (data.version === 4) {
+    const segments: Array<[Point3, Point3]> = [];
+    for (const primitive of spaceSpatialPrimitives(data)) {
+      if (primitive.kind !== 1) continue;
+      for (let index = 0; index + 1 < primitive.points.length; index += 2) {
+        segments.push([primitive.points[index], primitive.points[index + 1]]);
+      }
+    }
+    return segments;
+  }
   return polygonSegments(
     { vertices: data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y })) },
     data.position.z,

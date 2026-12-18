@@ -5,14 +5,14 @@ import { bump, formatCounts } from '../core/diagnostics.ts';
 import { buildDrawingIndex, buildDrawingName, buildNorthThumb } from '../entities/annotation/annotation-symbol.ts';
 import { buildArrow, buildElevation, buildMultiLeader } from '../entities/annotation/annotation.ts';
 import { areaRedLinePrimitives } from '../entities/annotation/arearedline.ts';
-import { axisPrimitives } from '../entities/annotation/axis.ts';
+import { axisPrimitives, buildAxisLabelNative } from '../entities/annotation/axis.ts';
 import { buildModi, buildRupture } from '../entities/annotation/break-line.ts';
 import { circleTextPrimitives } from '../entities/annotation/circletext.ts';
 import { composingPrimitives } from '../entities/annotation/composing.ts';
 import { coordPrimitives } from '../entities/annotation/coord.ts';
 import { cutPrimitives } from '../entities/annotation/cut.ts';
 import { legacyDimensionPrimitives } from '../entities/annotation/dimension-old.ts';
-import { buildAxisLabel, buildDimension, buildRadiusDim } from '../entities/annotation/dimension.ts';
+import { buildDimension, buildRadiusDim } from '../entities/annotation/dimension.ts';
 import { equipDimPrimitives } from '../entities/annotation/equipdim.ts';
 import { equipmentDimPrimitives } from '../entities/annotation/equipment-dim.ts';
 import { equipDim2Primitives } from '../entities/annotation/equipment-dim2.ts';
@@ -21,6 +21,7 @@ import { insightPrimitives } from '../entities/annotation/insight.ts';
 import { promptMarkPrimitives } from '../entities/annotation/promptmark.ts';
 import { sheetPrimitives } from '../entities/annotation/sheet.ts';
 import { symmetryPrimitives } from '../entities/annotation/symmetry.ts';
+import { textRowPrimitives } from '../entities/annotation/text.ts';
 import { verticalSectionPrimitives } from '../entities/annotation/verticalsection.ts';
 import { apronPrimitives } from '../entities/architecture/apron.ts';
 import { arcStairPrimitives } from '../entities/architecture/arcstair.ts';
@@ -1149,7 +1150,7 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
           bump(unsupported, row.class);
           return;
         }
-        primitivesByIndex.set(index, buildAxisLabel(axis));
+        primitivesByIndex.set(index, buildAxisLabelNative(axis, reasons));
         return;
       }
       case 'TCH_RADIUSDIM': {
@@ -1517,7 +1518,14 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
       case 'TCH_TEXT':
       case 'TCH_MTEXT':
       case 'TCH_MTEXTNEW': {
-        const primitives = textPrimitives(row);
+        const params = row.params !== null && typeof row.params === 'object' && !Array.isArray(row.params)
+          ? row.params as Record<string, unknown>
+          : {};
+        const primitives = textRowPrimitives(
+          params,
+          row.class === 'TCH_MTEXT' || row.class === 'TCH_MTEXTNEW',
+          reasons,
+        );
         if (!primitives) {
           bump(reasons, 'vendor.semantics.invalid_params');
           bump(unsupported, row.class);

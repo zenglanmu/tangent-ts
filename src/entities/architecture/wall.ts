@@ -258,6 +258,10 @@ export function wallPrimitives(
   if (((data.flags ?? 0) & 0x60) !== 0) {
     bump(reasons, 'vendor.tch.wall_insulation_side_pending');
   }
+  // Real drawings draw wall plan side lines from the origin through joined
+  // side endpoints (with attached wall/column clipping); until that branch is
+  // reproduced, the plan keeps the closed side/cut outline and reports it.
+  bump(reasons, 'vendor.tch.wall_plan_native_side_pending');
   if (data.angle !== 0) return wallArcPrimitives(data, openings, reasons);
   const { start, end, left, right, joins, length } = data;
   const dx = end.x - start.x;

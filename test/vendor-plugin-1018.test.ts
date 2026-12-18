@@ -168,10 +168,10 @@ test('AC1018 TCH_TEXT reads the value inline before its fields', () => {
   const record = makeRecord('TCH_TEXT', 0x500n, main, { dwgVersion: 1018 });
   const { primitives, diagnostics } = decodeTextPrimitives(buildRecordsFrame(41n, 42n, [record]));
   assert.ok(!diagnostics.some(line => line.includes('unsupported')));
-  assert.equal(primitives.length, 1);
-  assert.equal(primitives[0].text, 'R2004 text');
-  assert.deepEqual(primitives[0].origin, { x: 10, y: 20, z: 0 });
-  assert.equal(primitives[0].height, 250);
+  assert.equal(primitives.length, 4);
+  const words = primitives.filter(primitive => primitive.kind === 4);
+  assert.deepEqual(words.map(primitive => primitive.text), ['R2004', 'text']);
+  assert.ok(words.every(primitive => primitive.height === 250));
 });
 
 test('AC1018 TCH_COLUMN decodes when no text stream exists', () => {

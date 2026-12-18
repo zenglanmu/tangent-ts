@@ -14,10 +14,15 @@ import { MAX_BULGE, MAX_POINT_ABS } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
 import { bump } from '../../core/diagnostics.ts';
-import { bulgeArc } from '../../core/geometry.ts';
-import { poly2dPrimitives, readPoly2D } from '../../core/poly2d.ts';
+import { readPoly2D } from '../../core/poly2d.ts';
 import type { Poly2D } from '../../core/poly2d.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
+import {
+  compactConsecutive,
+  polygonCapDiagonals,
+  sweepAngleArc,
+  tessellateOutlineOpen,
+} from './slab.ts';
 
 export interface PatchCurve {
   start: Point3;
@@ -103,24 +108,79 @@ export function wallPatchPrimitives(
   reasons: Map<string, number>,
 ): Primitive[] {
   const primitives: Primitive[] = [];
-  const points: Point3[] = [];
   for (const curve of data.curves) {
-    if (curve.bulge === 0) {
-      points.push(curve.start, curve.end);
+    if (Math.abs(curve.bulge) < 1e-6) {
+      if (Math.hypot(curve.end.x - curve.start.x, curve.end.y - curve.start.y) > 1e-12) {
+        primitives.push({ kind: 0, points: [curve.start, curve.end] });
+      }
       continue;
     }
-    if (points.length >= 2) {
-      primitives.push({ kind: 0, points: [...points] });
-      points.length = 0;
-    }
-    const arc = bulgeArc(curve.start, curve.end, curve.bulge);
+    const arc = sweepAngleArc(curve.start, curve.end, curve.bulge);
     if (arc === null) {
       bump(reasons, 'vendor.tch.wallpatch_arc_invalid');
       continue;
     }
     primitives.push(arc);
   }
-  if (points.length >= 2) primitives.push({ kind: 0, points });
-  primitives.push(...poly2dPrimitives(data.outline, 0, reasons, 'vendor.tch.wallpatch'));
+  const vertices = data.outline.vertices;
+  const segments = Math.max(0, vertices.length - 1);
+  for (let index = 0; index < segments; index += 1) {
+    const from = vertices[index];
+    const to = vertices[index + 1];
+    const start = { x: from.x, y: from.y, z: 0 };
+    const end = { x: to.x, y: to.y, z: 0 };
+    if (Math.abs(from.bulge) >= 1e-6) {
+      const arc = sweepAngleArc(start, end, from.bulge);
+      if (arc) {
+        primitives.push(arc);
+        continue;
+      }
+      bump(reasons, 'vendor.tch.wallpatch_arc_invalid');
+    }
+    if (Math.hypot(end.x - start.x, end.y - start.y) <= 1e-12) continue;
+    primitives.push({ kind: 0, points: [start, end] });
+  }
   return primitives;
+}
+
+function samePoint(a: Point3, b: Point3): boolean {
+  return Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.z - b.z) < 1e-9;
+}
+
+/**
+ * 3D edge drawing for the patch prism.
+ *
+ * The stored first scalar is the base elevation and the second is the wall
+ * height; the outline is extruded from the elevation along +Z. A zero height
+ * and a usage type of three draw nothing.
+ */
+export function wallPatchSpatialSegments(data: WallPatchData): Array<[Point3, Point3]> {
+  const height = data.second;
+  if (!Number.isFinite(height) || height <= 0.001 || data.type === 3) return [];
+  const elevation = Number.isFinite(data.value) ? data.value : 0;
+  const points = compactConsecutive(tessellateOutlineOpen(data.outline, elevation));
+  if (points.length < 2) return [];
+  const top = points.map(point => ({ x: point.x, y: point.y, z: point.z + height }));
+  const segments: Array<[Point3, Point3]> = [];
+  for (let index = 0; index + 1 < points.length; index += 1) {
+    segments.push([points[index], points[index + 1]]);
+    segments.push([top[index], top[index + 1]]);
+  }
+  let uniqueCount = points.length;
+  if (uniqueCount > 1 && samePoint(points[0], points[uniqueCount - 1])) uniqueCount -= 1;
+  for (let index = 0; index < uniqueCount; index += 1) {
+    segments.push([points[index], top[index]]);
+  }
+  const curved = data.outline.vertices.some(vertex => Math.abs(vertex.bulge) >= 1e-6);
+  if (data.outline.closed && !curved) {
+    const diagonals = polygonCapDiagonals(data.outline.vertices);
+    for (const [a, b] of diagonals) {
+      segments.push([{ x: a.x, y: a.y, z: elevation }, { x: b.x, y: b.y, z: elevation }]);
+      segments.push([
+        { x: a.x, y: a.y, z: elevation + height },
+        { x: b.x, y: b.y, z: elevation + height },
+      ]);
+    }
+  }
+  return segments;
 }

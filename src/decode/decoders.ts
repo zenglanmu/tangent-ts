@@ -4,7 +4,7 @@ import type { Primitive, VendorRecord } from '../abi/types.ts';
 import { decodeDrawingIndex, decodeDrawingName, decodeNorthThumb } from '../entities/annotation/annotation-symbol.ts';
 import { decodeArrow, decodeElevation, decodeMultiLeader } from '../entities/annotation/annotation.ts';
 import { areaRedLinePrimitives, parseAreaRedLine } from '../entities/annotation/arearedline.ts';
-import { axisPrimitives, parseAxis } from '../entities/annotation/axis.ts';
+import { axisPrimitives, decodeAxisLabelNative, parseAxis } from '../entities/annotation/axis.ts';
 import { decodeBlockInsert } from '../entities/annotation/block-insert.ts';
 import { decodeModi, decodeRupture } from '../entities/annotation/break-line.ts';
 import { circleTextPrimitives, parseCircleText } from '../entities/annotation/circletext.ts';
@@ -12,7 +12,7 @@ import { composingPrimitives, parseComposing } from '../entities/annotation/comp
 import { coordPrimitives, parseCoord } from '../entities/annotation/coord.ts';
 import { cutPrimitives, parseCut } from '../entities/annotation/cut.ts';
 import { legacyDimensionPrimitives, parseLegacyDimension } from '../entities/annotation/dimension-old.ts';
-import { decodeAxisLabel, decodeDimension2, decodeRadiusDim } from '../entities/annotation/dimension.ts';
+import { decodeDimension2, decodeRadiusDim } from '../entities/annotation/dimension.ts';
 import { equipDimPrimitives, parseEquipDim } from '../entities/annotation/equipdim.ts';
 import { equipmentDimPrimitives, parseEquipmentDim } from '../entities/annotation/equipment-dim.ts';
 import { equipDim2Primitives, parseEquipDim2 } from '../entities/annotation/equipment-dim2.ts';
@@ -344,7 +344,7 @@ export const DECODERS: Readonly<Record<string, (record: VendorRecord, reasons: M
     const dimension = parseLegacyDimension(record, reasons);
     return dimension ? legacyDimensionPrimitives(dimension, reasons) : null;
   },
-  TCH_AXIS_LABEL: decodeAxisLabel,
+  TCH_AXIS_LABEL: decodeAxisLabelNative,
   TCH_RADIUSDIM: decodeRadiusDim,
   TCH_LINESTAIR: decodeLineStair,
   TCH_RECTSTAIR: decodeRectStair,

@@ -50,6 +50,8 @@ export interface PipeData {
   endNode?: bigint;
   /** Attached symbols reported by the record, when serialized. */
   attachments?: bigint[];
+  /** Linked crossing-pipe handles reported by the record, when serialized. */
+  linkedPipes?: bigint[];
   /** Outer diameter override carried by entity fields, when present. */
   outerDiameter?: number;
   /** Global unit-scale flag: divide the 3D diameter by 1000. */
@@ -89,6 +91,7 @@ export interface PipePlanValve {
 export interface PipePlanContext {
   valves?: ReadonlyMap<bigint, PipePlanValve>;
   fittings?: ReadonlyMap<bigint, PipeFittingData>;
+  pipes?: ReadonlyMap<bigint, PipeData>;
   pipeHandle?: bigint;
 }
 
@@ -209,6 +212,7 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
       startNode: nodes.startNode,
       endNode: nodes.endNode,
       attachments: nodes.attachments,
+      ...(nodes.linkedPipes.length > 0 ? { linkedPipes: nodes.linkedPipes } : {}),
       ...(doubleLine && Number.isFinite(flangeOuter) && flangeOuter > 0
         ? { flangeOuter } : {}),
       ...(doubleLine && Number.isFinite(flangeThickness) && flangeThickness > 0
@@ -342,7 +346,7 @@ function buildHorizontalPlan(
       bump(reasons, 'vendor.tch.pipe_psconfig_leader_pending');
     }
   }
-  emitPlanCurvePieces(out, pipe, context, false);
+  emitPlanCurvePieces(out, pipe, context, false, reasons);
 }
 
 function visibleCurveWindow(pipe: PipeData, totalLength: number): [number, number] | null {
@@ -387,6 +391,7 @@ interface PipeNodeReferences {
   startNode: bigint;
   endNode: bigint;
   attachments: bigint[];
+  linkedPipes: bigint[];
 }
 
 function readPipeNodeReferences(
@@ -407,15 +412,16 @@ function readPipeNodeReferences(
       if (stream.position <= before) break;
     }
   } catch {
-    return { startNode: 0n, endNode: 0n, attachments: [] };
+    return { startNode: 0n, endNode: 0n, attachments: [], linkedPipes: [] };
   }
   const needed = 4 + attachmentCount + extraCount;
-  if (handles.length < needed) return { startNode: 0n, endNode: 0n, attachments: [] };
+  if (handles.length < needed) return { startNode: 0n, endNode: 0n, attachments: [], linkedPipes: [] };
   const offset = handles.length - needed;
   return {
     startNode: handles[offset],
     endNode: handles[offset + 1],
     attachments: handles.slice(offset + 2, offset + 2 + attachmentCount),
+    linkedPipes: handles.slice(offset + 2 + attachmentCount, offset + 2 + attachmentCount + extraCount),
   };
 }
 
@@ -433,7 +439,7 @@ function buildDoubleLinePlan(
       bump(reasons, 'vendor.tch.pipe_psconfig_leader_pending');
     }
   }
-  emitPlanCurvePieces(out, pipe, context, true);
+  emitPlanCurvePieces(out, pipe, context, true, reasons);
 }
 
 interface PlanPieceProjection {
@@ -491,13 +497,83 @@ function visiblePlanPieces(
   return pieces.filter(([start, end]) => end - start > 1e-9);
 }
 
+function planIntersectionGaps(
+  pipe: PipeData,
+  context: PipePlanContext | undefined,
+  window: [number, number],
+  projection: PlanPieceProjection,
+  reasons?: Map<string, number>,
+): Array<[number, number]> {
+  const gaps: Array<[number, number]> = [];
+  const linked = pipe.linkedPipes ?? [];
+  if (linked.length === 0) return gaps;
+  if (!context?.pipes) {
+    if (reasons) bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+    return gaps;
+  }
+  if (pipe.doubleLine && reasons) bump(reasons, 'vendor.tch.pipe_intersection_offset_pending');
+  const curDir = pipeNormalize(pipeVector(pipe.start, pipe.end));
+  const r = { x: pipe.end.x - pipe.start.x, y: pipe.end.y - pipe.start.y };
+  for (const handle of linked) {
+    if (handle === 0n || handle === context?.pipeHandle) continue;
+    const other = context?.pipes?.get(handle);
+    if (!other) {
+      if (reasons) bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+      continue;
+    }
+    if (Math.abs(other.sweep) > 1e-9) {
+      if (reasons) bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+      continue;
+    }
+    const s2 = { x: other.end.x - other.start.x, y: other.end.y - other.start.y };
+    const denom = r.x * s2.y - r.y * s2.x;
+    if (!(Math.abs(denom) > 1e-12)) continue;
+    const qp = { x: other.start.x - pipe.start.x, y: other.start.y - pipe.start.y };
+    const t = (qp.x * s2.y - qp.y * s2.x) / denom;
+    const u = (qp.x * r.y - qp.y * r.x) / denom;
+    if (u < -1e-9 || u > 1 + 1e-9) continue;
+    const point = {
+      x: pipe.start.x + t * r.x,
+      y: pipe.start.y + t * r.y,
+      z: 0,
+    };
+    const position = projection.project(point);
+    if (!(position >= window[0] - 1e-6 && position <= window[1] + 1e-6)) continue;
+    let hide: number;
+    if (other.doubleLine) {
+      const otherDir = pipeNormalize(pipeVector(other.start, other.end));
+      if (!otherDir || !curDir) continue;
+      const dot = Math.max(-1, Math.min(1,
+        curDir.x * otherDir.x + curDir.y * otherDir.y + curDir.z * otherDir.z));
+      const sinA = Math.sqrt(Math.max(0, 1 - dot * dot));
+      if (!(sinA > 1e-9)) continue;
+      const diameter = Number.isFinite(other.diameter) ? other.diameter : 0;
+      if (!(diameter > 0)) continue;
+      hide = (diameter / sinA) * 0.5;
+    } else {
+      const wall = Number.isFinite(other.wallWidth) ? (other.wallWidth ?? 0) : 0;
+      const scale = other.scale > 0 && Number.isFinite(other.scale) ? other.scale : 1;
+      hide = scale * (2 + wall) * 0.5;
+    }
+    if (!(hide > 1e-9) || !Number.isFinite(hide)) continue;
+    const low = Math.max(0, Math.min(projection.totalLength, position - hide));
+    const high = Math.max(0, Math.min(projection.totalLength, position + hide));
+    if (high - low > 1e-9) gaps.push([low, high]);
+  }
+  return gaps;
+}
+
 function emitPlanCurvePieces(
   out: Primitive[],
   pipe: PipeData,
   context: PipePlanContext | undefined,
   doubleLine: boolean,
+  reasons?: Map<string, number>,
 ): void {
   if (Math.abs(pipe.sweep) > 1e-9) {
+    if ((pipe.linkedPipes?.length ?? 0) > 0 && reasons) {
+      bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+    }
     const geometry = pipeArcGeometry(pipe.start, pipe.end, pipe.sweep);
     if (!geometry) return;
     const arcLength = geometry.radius * Math.abs(pipe.sweep);
@@ -540,7 +616,9 @@ function emitPlanCurvePieces(
     totalLength: length,
     project: (point) => (point.x - pipe.start.x) * ux + (point.y - pipe.start.y) * uy,
   };
-  const pieces = visiblePlanPieces(window, planAttachmentGaps(pipe, context, projection));
+  const gaps = planAttachmentGaps(pipe, context, projection)
+    .concat(planIntersectionGaps(pipe, context, window, projection, reasons));
+  const pieces = visiblePlanPieces(window, gaps);
   const half = pipe.width / 2;
   for (const [start, end] of pieces) {
     const offsets = doubleLine ? [0, half, -half] : [0];

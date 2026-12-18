@@ -66,7 +66,7 @@ test('TCH_SLAB draws the 2D boundary at zero and the hole at the stored elevatio
   base(main);
   main.byte(1);
   main.bitDouble(200); // thickness
-  main.bitLong(60); // material
+  main.bitLong(0); // visibility mask (all boundary edges visible)
   main.bitDouble(500); // elevation
   polygon(main, [[0, 0], [5000, 0], [5000, 4000], [0, 4000]]);
   main.bitShort(1); // one hole
@@ -75,9 +75,9 @@ test('TCH_SLAB draws the 2D boundary at zero and the hole at the stored elevatio
   const record = makeRecord('TCH_SLAB', 0x902n, main);
   const result = parseResult(decode(buildRecordsFrame(5n, 6n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
-  assert.equal(result.entities[0].primitives[0].points[0].z, 0);
-  assert.equal(result.entities[0].primitives[1].points[0].z, 500);
+  assert.equal(result.applied, 8);
+  assert.ok(result.entities[0].primitives.slice(0, 4).every(primitive => primitive.points[0].z === 0));
+  assert.ok(result.entities[0].primitives.slice(4).every(primitive => primitive.points[0].z === 500));
 });
 
 test('TCH_STEP draws its stepped edges in plan at z=0', () => {
@@ -108,11 +108,15 @@ test('TCH_HANDRAIL draws the 3D path', () => {
   main.bitDouble(3000); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
   main.bitDouble(1000); // width
   main.bitDouble(100); // height
-  main.byte(0); main.byte(0);
+  main.byte(0); main.byte(1); // alignment 0, Has2D
   const record = makeRecord('TCH_HANDRAIL', 0x904n, main);
   const result = parseResult(decode(buildRecordsFrame(11n, 12n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 4);
+  assert.deepEqual(
+    result.entities[0].primitives.map(primitive => primitive.kind),
+    [0, 0, 1, 1],
+  );
   assert.equal(result.entities[0].primitives[0].points.length, 2);
 });
 function handleWriter(values: readonly bigint[]): BitWriter {
@@ -150,7 +154,7 @@ test('TCH_RAIL draws the rail polyline', () => {
   for (const [x, y, z] of [[0, 0, 0], [2000, 0, 0]] as const) {
     main.bitDouble(x); main.bitDouble(y); main.bitDouble(z); main.bitDouble(0);
   }
-  main.bitDouble(1000); main.bitDouble(50); main.byte(0);
+  main.bitDouble(1000); main.bitDouble(50); main.byte(4); // Has2D
   const record = makeRecord('TCH_RAIL', 0x906n, main);
   const result = parseResult(decode(buildRecordsFrame(23n, 24n, [record])));
   assert.equal(result.status, 0);
@@ -290,7 +294,7 @@ test('TCH_WALLPATCH draws its curve list and outline', () => {
   const record = makeRecord('TCH_WALLPATCH', 0x90dn, main);
   const result = parseResult(decode(buildRecordsFrame(37n, 38n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
+  assert.equal(result.applied, 4);
 });
 test('TCH_WALL_PATCH version 4 allows an empty curve list', () => {
   const main = new BitWriter();
@@ -306,7 +310,7 @@ test('TCH_WALL_PATCH version 4 allows an empty curve list', () => {
   const record = makeRecord('TCH_WALL_PATCH', 0x90fn, main);
   const result = parseResult(decode(buildRecordsFrame(41n, 42n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 3);
 });
 test('TCH_LANDFORM draws boundary and holes at their elevations', () => {
   const main = new BitWriter();
@@ -642,7 +646,11 @@ test('TCH_CURVEMESH draws its path and outline', () => {
   const record = makeRecord('TCH_CURVEMESH', 0x91fn, main);
   const result = parseResult(decode(buildRecordsFrame(75n, 76n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
+  assert.equal(result.applied, 4);
+  assert.deepEqual(
+    result.entities[0].primitives.map(primitive => primitive.kind),
+    [0, 0, 1, 1],
+  );
 });
 test('TCH_REGION draws its boundary and label', () => {
   const main = new BitWriter();
@@ -879,7 +887,7 @@ test('TCH_TEXT decodes a base-5 R2000 record', () => {
   const record = makeRecord('TCH_TEXT', 0x93bn, main, { dwgVersion: 1015 });
   const result = parseResult(decode(buildRecordsFrame(153n, 154n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.entities[0].primitives[0].text, 'OLD');
+  assert.ok(result.entities[0].primitives.some(primitive => primitive.text === 'OLD'));
 });
 test('TCH_RAIL v2 with a small key stays plain', () => {
   const main = new BitWriter();
@@ -889,7 +897,7 @@ test('TCH_RAIL v2 with a small key stays plain', () => {
   for (const [x, y, z] of [[0, 0, 0], [2000, 0, 0]] as const) {
     main.bitDouble(x); main.bitDouble(y); main.bitDouble(z); main.bitDouble(0);
   }
-  main.bitDouble(1000); main.bitDouble(50); main.byte(0);
+  main.bitDouble(1000); main.bitDouble(50); main.byte(4); // Has2D
   const record = makeRecord('TCH_RAIL', 0x93cn, main);
   const result = parseResult(decode(buildRecordsFrame(155n, 156n, [record])));
   assert.equal(result.status, 0);
@@ -921,7 +929,7 @@ test('TCH_TEXT decodes a base-4 legacy record', () => {
   const record = makeRecord('TCH_TEXT', 0x93en, main, { dwgVersion: 1015 });
   const result = parseResult(decode(buildRecordsFrame(43n, 44n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.entities[0].primitives[0].text, 'OLD');
+  assert.ok(result.entities[0].primitives.some(primitive => primitive.text === 'OLD'));
 });
 test('TCH_FIREZONE uses the space boundary as its fire-zone outline', () => {
   const { main, text } = spaceWriter({
