@@ -19,6 +19,11 @@ const DEFAULT_TEXT_HEIGHT = 3.5;
 const DEFAULT_SCALE_X = 1000;
 const DEFAULT_SCALE_Y = 200;
 const ELEVATION_SPLIT_FACTOR = 0.8 / 1.5;
+// The document pipe-length precision and label prefix are not stored in this
+// entity record; these defaults reproduce the fixed-drawing table layout used
+// by the checked sample and are reported through an assumption diagnostic.
+const PIPE_LENGTH_PRECISION_ASSUMED = 99;
+const PIPE_LABEL_PREFIX_ASSUMED = 'DN';
 
 export interface VerticalSectionWell {
   name: string;
@@ -192,7 +197,9 @@ function textWidthUnits(value: string): number {
     const ch = value[index];
     if (ch === '1') units += 32;
     else if (ch === '.') units += 0;
+    else if (ch === ':') units += 10;
     else if (ch === 'Y') units += 20;
+    else if (ch === 'D' || ch === 'N') units += 33;
     else units += 40;
   }
   const last = value[value.length - 1];
@@ -260,6 +267,63 @@ function finitePositive(value: number | undefined, fallback: number): number {
 
 function formatFixed(value: number, decimals = 2): string {
   return Number.isFinite(value) ? value.toFixed(decimals) : '0.00';
+}
+
+function formatPipeLengthValue(value: number): string {
+  if (!Number.isFinite(value)) return '0.00';
+  // Fixed-drawing formatting rounds to 17 significant digits, then zero-pads
+  // to the configured decimal count.
+  const decimals = PIPE_LENGTH_PRECISION_ASSUMED;
+  let raw = value.toPrecision(17);
+  let sign = '';
+  if (raw.startsWith('-')) {
+    sign = '-';
+    raw = raw.slice(1);
+  }
+  const [mantissa, exponentText] = raw.toLowerCase().split('e');
+  const exponent = exponentText ? Number.parseInt(exponentText, 10) : 0;
+  const [intPart, fracPart = ''] = mantissa.split('.');
+  let digits = intPart + fracPart;
+  let point = intPart.length + exponent;
+  if (point <= 0) {
+    digits = '0'.repeat(-point) + digits;
+    point = 0;
+  }
+  const outInt = digits.slice(0, point) || '0';
+  let outFrac = digits.slice(point);
+  outFrac = outFrac.length < decimals
+    ? outFrac.padEnd(decimals, '0')
+    : outFrac.slice(0, decimals);
+  return `${sign}${outInt}.${outFrac}`;
+}
+
+function formatPipeDiameterValue(ushort: number): string {
+  return `${PIPE_LABEL_PREFIX_ASSUMED}${Number.isFinite(ushort) ? ushort : 0}`;
+}
+
+function formatPipeSlopeValue(slope: number): string {
+  if (!Number.isFinite(slope)) return '0.00';
+  if (Math.trunc(slope * 1000) * 10 === Math.trunc(slope * 10000)) {
+    if (Math.trunc(slope * 100) * 10 === Math.trunc(slope * 1000)) {
+      return slope.toFixed(2);
+    }
+    return slope.toFixed(3);
+  }
+  return slope.toFixed(4);
+}
+
+function pipeRowStrings(ctx: SectionGeometryContext, token: string): string[] | null {
+  const value = token.trim();
+  if (value.startsWith('管道长度')) {
+    return ctx.pipes.map(pipe => formatPipeLengthValue(pipe.doubles[0]));
+  }
+  if (value.startsWith('管径')) {
+    return ctx.pipes.map(pipe => formatPipeDiameterValue(pipe.ushort));
+  }
+  if (value.startsWith('管道坡度')) {
+    return ctx.pipes.map(pipe => formatPipeSlopeValue(pipe.doubles[6]));
+  }
+  return null;
 }
 
 function rowKind(token: string): string | null {
@@ -394,6 +458,15 @@ function sectionTableRowHeights(
   const minimumRow = baseRow * 1.2;
   const heights: number[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
+    const pipeStrings = pipeRowStrings(ctx, tokens[index]);
+    if (pipeStrings !== null) {
+      let maxWidth = 0;
+      for (const value of pipeStrings) {
+        maxWidth = Math.max(maxWidth, sectionTextWidth(value, ctx.textHeight));
+      }
+      heights.push(Math.max(minimumRow, maxWidth * 1.2));
+      continue;
+    }
     const kind = rowKind(tokens[index]);
     if (index === 0 || kind === 'stake') {
       heights.push(baseRow);
@@ -431,21 +504,47 @@ function emitSectionTable(
   const outerRight = ctx.xs.length > 0
     ? ctx.xs[ctx.xs.length - 1] + 5 * ctx.pscale
     : outerLeft;
+  const bottomY = sheetTopY - heights.reduce((sum, height) => sum + height, 0);
+  out.push({
+    kind: 0,
+    points: [
+      { x: outerLeft, y: bottomY, z: 0 },
+      { x: outerRight, y: bottomY, z: 0 },
+      { x: outerRight, y: sheetTopY, z: 0 },
+      { x: outerLeft, y: sheetTopY, z: 0 },
+      { x: outerLeft, y: bottomY, z: 0 },
+    ],
+  });
   let topY = sheetTopY;
-  segmentPrimitive(out, outerLeft, topY, outerRight, topY);
-  const renderedRows = Math.min(tokens.length, 6);
-  for (let row = 0; row < renderedRows; row += 1) {
+  for (let row = 0; row < heights.length; row += 1) {
     const height = heights[row];
     const centerY = topY - height / 2;
     emitSectionCells(out, ctx, tokens[row], centerY);
     topY -= height;
-    if (row < renderedRows - 1 || tokens.length <= 6) {
-      segmentPrimitive(out, outerLeft, topY, outerRight, topY);
-    } else {
+    if (row < heights.length - 1) {
       segmentPrimitive(out, outerLeft, topY, outerRight, topY);
     }
   }
-  if (tokens.length > renderedRows) bump(reasons, 'vendor.tch.verticalsection_table_pending');
+  if (ctx.xs.length > 0) {
+    const innerLeft = ctx.xs[0] - 20 * ctx.pscale;
+    segmentPrimitive(out, innerLeft, bottomY, innerLeft, sheetTopY);
+    const mergedStarts = [
+      '桩号', '井编号', '设计地面标高', '埋设深度', '覆土厚度', '管标高',
+      '管道基础', '自然地面标高', '管材', '管线平面', '井径（mm）',
+    ];
+    let stationTopRow = 0;
+    while (stationTopRow < tokens.length &&
+           mergedStarts.some(prefix => tokens[stationTopRow].trim().startsWith(prefix))) {
+      stationTopRow += 1;
+    }
+    let stationTopY = sheetTopY;
+    for (let row = 0; row < stationTopRow && row < heights.length; row += 1) {
+      stationTopY -= heights[row];
+    }
+    for (const x of ctx.xs) {
+      segmentPrimitive(out, x, bottomY, x, stationTopY);
+    }
+  }
 }
 
 export function verticalSectionPrimitives(data: VerticalSectionData, reasons: Map<string, number>): Primitive[] {
@@ -517,7 +616,42 @@ export function verticalSectionPrimitives(data: VerticalSectionData, reasons: Ma
       segmentPrimitive(out, axisX - 2 * pscale, y, axisX - 2 * pscale, yOf(elevation - 1));
     }
   }
-  bump(reasons, 'vendor.tch.verticalsection_scale_arrow_pending');
+  const maxScale = Math.max(scaleX, scaleY);
+  const scaleMeasureWidth = sectionTextWidth(`1:${maxScale}`, textHeight);
+  const minimumLabelWidth = sectionTextWidth(formatFixed(minTick), textHeight);
+  const arrowUnit = scaleMeasureWidth / pscale + 2.0;
+  const arrowLength = pscale * arrowUnit;
+  const arrowStartShift = pscale * (arrowUnit + minimumLabelWidth / pscale + 3.0 + 2.0);
+  const arrowStart = { x: axisX - arrowStartShift, y: yOf(minTick), z: 0 };
+  const arrowSize = 2.0 * pscale;
+  const scaleTextHeight = styleHeight * pscale;
+  const scaleTextOffset = 0.3 * scaleTextHeight;
+  out.push({
+    kind: 0,
+    points: [
+      { ...arrowStart },
+      { x: arrowStart.x + arrowLength, y: arrowStart.y, z: 0 },
+      { x: arrowStart.x + arrowLength - arrowSize, y: arrowStart.y, z: 0 },
+    ],
+  });
+  pushText(
+    out, `1:${scaleX}`,
+    arrowStart.x + arrowLength / 2, arrowStart.y + scaleTextOffset,
+    scaleTextHeight, 0,
+  );
+  out.push({
+    kind: 0,
+    points: [
+      { ...arrowStart },
+      { x: arrowStart.x, y: arrowStart.y + arrowLength, z: 0 },
+      { x: arrowStart.x, y: arrowStart.y + arrowLength - arrowSize, z: 0 },
+    ],
+  });
+  pushText(
+    out, `1:${scaleY}`,
+    arrowStart.x - scaleTextOffset, arrowStart.y + arrowLength / 2,
+    scaleTextHeight, HALF_PI,
+  );
 
   for (let index = 0; index < wells.length; index += 1) {
     const well = wells[index];
@@ -580,5 +714,6 @@ export function verticalSectionPrimitives(data: VerticalSectionData, reasons: Ma
 
   emitSectionTable(out, ctx, data.header ?? data.label, sheetTopY, reasons);
   bump(reasons, 'vendor.tch.verticalsection_text_metrics_assumed');
+  if (pipes.length > 0) bump(reasons, 'vendor.tch.verticalsection_pipe_precision_assumed');
   return out;
 }

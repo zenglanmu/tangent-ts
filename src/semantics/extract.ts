@@ -7,7 +7,7 @@ import { bump } from '../core/diagnostics.ts';
 import type { TchAttributeEntry } from '../core/t20.ts';
 import { parseEquipment, parsePipeValve } from '../entities/water/pipe.ts';
 import { replaceRecordCache } from '../plugin/properties.ts';
-import { areaRedLineSemantics, arrowSemantics, axisLabelSemantics, axisSemantics, blockInsertSemantics, circleTextSemantics, composingSemantics, coordSemantics, cornerWindowSemantics, cutSemantics, dimension2Semantics, drawingIndexSemantics, drawingNameSemantics, elevationSemantics, equipDim2Semantics, equipDimSemantics, equipmentDimSemantics, indexPointerSemantics, insightSemantics, legacyDimensionSemantics, modiSemantics, multiLeaderSemantics, northThumbSemantics, promptMarkSemantics, radiusDimSemantics, ruptureSemantics, sectionSemantics, sheetSemantics, symmetrySemantics, textSemantics, verticalSectionSemantics } from './domains/annotation.ts';
+import { areaRedLineSemantics, arrowSemantics, axisLabelSemantics, axisSemantics, blockInsertSemantics, circleTextSemantics, composingSemantics, coordSemantics, cornerWindowSemantics, cutSemantics, dimension2Semantics, drawingIndexSemantics, drawingNameSemantics, elevationSemantics, equipDim2Semantics, equipDimSemantics, equipmentDimSemantics, errorMsgSemantics, indexPointerSemantics, insightSemantics, legacyDimensionSemantics, modiSemantics, multiLeaderSemantics, northThumbSemantics, promptMarkSemantics, radiusDimSemantics, ruptureSemantics, sectionSemantics, sheetSemantics, symmetrySemantics, textSemantics, verticalSectionSemantics } from './domains/annotation.ts';
 import { apronSemantics, arcRoadSemantics, arcStairSemantics, archSectionSemantics, ascentSemantics, autoStairSemantics, balconySemantics, columnSemantics, cornerStairSemantics, crossStairSemantics, curtainWallSemantics, curveStairSemantics, dormerSemantics, doubleMulStairSemantics, emptyBodySemantics, evacPathSemantics, floorRectSemantics, handRailSemantics, landformSemantics, lineRoadSemantics, lineStairSemantics, multiStairSemantics, mvInsertSemantics, openingSemantics, openingSlotSemantics, parallelStairSemantics, parkingSemantics, railSemantics, rectCornerStairSemantics, rectStairSemantics, roadSemantics, roofExtraSemantics, roofSemantics, scissorsStairSemantics, slabSemantics, spaceSemantics, stepSemantics, triangleStairSemantics, vertSlabSemantics, wallPatchSemantics, wallSemantics } from './domains/architecture.ts';
 import { cableDimSemantics, cableTraySemantics, eEquipmentSemantics, eFittingSemantics, equRelativeDimSemantics, netShelfSemantics, wireDim2Semantics, wireDimSemantics } from './domains/electric.ts';
 import { cameraSemantics, curveMeshPlainSemantics, curveMeshSemantics, edgeCompSemantics, indexInsightSemantics, interfacesBaseSemantics, katanaSemantics, polyCurveSemantics, polyMesh2Semantics, polyMeshSemantics, rectSemantics, regionSemantics, stakeSemantics } from './domains/general.ts';
@@ -284,6 +284,8 @@ export function extractParams(
       return netShelfSemantics(record, reasons);
     case 'TCH_PROMPTMARK':
       return promptMarkSemantics(record, reasons);
+    case 'TCH_ERRORMSG':
+      return errorMsgSemantics(record, reasons);
     case 'TCH_POLYMESH':
       return polyMeshSemantics(record, reasons);
     case 'TCH_TDBINSIGHT':

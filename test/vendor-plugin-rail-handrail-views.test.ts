@@ -35,6 +35,33 @@ function frameBytes(className: string, handle: string): ArrayBuffer {
   throw new Error(`missing frame ${className} ${handle}`);
 }
 
+function batchFrame(entries: ReadonlyArray<readonly [string, string]>): ArrayBuffer {
+  const frames = entries.map(([className, handle]) =>
+    new Uint8Array(frameBytes(className, handle)));
+  const first = new DataView(frames[0].buffer, frames[0].byteOffset, frames[0].byteLength);
+  const token = first.getBigUint64(8, true);
+  const generation = first.getBigUint64(16, true);
+  let totalRecords = 0;
+  let totalBytes = 28;
+  for (const frame of frames) {
+    const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+    totalRecords += view.getUint32(24, true);
+    totalBytes += frame.byteLength - 28;
+  }
+  const output = Buffer.alloc(totalBytes);
+  output.writeUInt32LE(0x59414e44, 0);
+  output.writeUInt32LE(1, 4);
+  output.writeBigUInt64LE(token, 8);
+  output.writeBigUInt64LE(generation, 16);
+  output.writeUInt32LE(totalRecords, 24);
+  let offset = 28;
+  for (const frame of frames) {
+    Buffer.from(frame.buffer, frame.byteOffset + 28, frame.byteLength - 28).copy(output, offset);
+    offset += frame.byteLength - 28;
+  }
+  return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength);
+}
+
 function parseFrame(frame: ArrayBuffer): Frame {
   const view = new DataView(frame);
   const diagCount = view.getUint32(32, true);
@@ -194,6 +221,42 @@ test('mep TCH_HANDRAIL plan sides and swept profile match native counts', () => 
   assert.equal(entityOf(parseFrame(decodeView(frameBytes('TCH_HANDRAIL', '44ce'), 'spatial')), 0x44cen)?.primitives.length, 12);
 });
 
+test('mep TCH_HANDRAIL plan sides clip to the overlapping stair break chord', () => {
+  const batch = batchFrame([
+    ['TCH_LINESTAIR', '43f1'], ['TCH_HANDRAIL', '446f'],
+    ['TCH_LINESTAIR', '28a8'], ['TCH_HANDRAIL', '44cd'], ['TCH_HANDRAIL', '44ce'],
+  ]);
+  const result = parseFrame(decode(batch));
+  assert.equal(result.entities.length, 5);
+  assert.ok(!result.diagnostics.some(line => line.includes('handrail_stair_clip_pending')));
+  const handrail = entityOf(result, 0x446fn);
+  assert.ok(handrail);
+  assert.deepEqual(handrail.primitives.map(item => item.kind), [0, 0, 1]);
+  const sides = handrail.primitives.slice(0, 2).map(item => item.points!);
+  near(sides[0][0].x, 59251.13096536862);
+  near(sides[0][0].y, -60420.266398444539);
+  near(sides[0][1].x, 59251.130965368713, 1e-5);
+  near(sides[0][1].y, -59258.107161578992, 1e-5);
+  near(sides[1][0].x, 59311.130965368618);
+  near(sides[1][1].x, 59311.130965368611, 1e-5);
+  near(sides[1][1].y, -59225.707161579056, 1e-5);
+  const cap = handrail.primitives[2].points!;
+  near(cap[0].y, -60420.266398444539);
+  near(cap[1].y, -60420.266398444539);
+  near(Math.abs(cap[0].x - cap[1].x), 60, 1e-5);
+
+  const handrail44cd = entityOf(result, 0x44cdn);
+  assert.ok(handrail44cd);
+  assert.equal(handrail44cd.primitives.length, 3);
+  near(handrail44cd.primitives[0].points![1].x, 85392.73096536823, 1e-5);
+  near(handrail44cd.primitives[1].points![1].x, 85425.13096536823, 1e-5);
+  const handrail44ce = entityOf(result, 0x44cen);
+  assert.ok(handrail44ce);
+  assert.equal(handrail44ce.primitives.length, 3);
+  near(handrail44ce.primitives[0].points![1].x, 84777.1309653687, 1e-5);
+  near(handrail44ce.primitives[1].points![1].x, 84809.53096536862, 1e-5);
+});
+
 test('mep TCH_RAIL hides plan geometry and decodes block handles on both 3D branches', () => {
   for (const handle of ['448f', '44d4', '44d9']) {
     const frame = frameBytes('TCH_RAIL', handle);
@@ -206,6 +269,15 @@ test('mep TCH_RAIL hides plan geometry and decodes block handles on both 3D bran
     const view = new DataView(data);
     const record = parseRecords(view, 28, view.getUint32(24, true))[0];
     assert.equal(parseRail(record, new Map())?.unitId, expected);
+  }
+  // The unit block definition itself is a block-table record outside the TCH
+  // entity frames; only the handle is carried, so the affine block reference
+  // stays the documented pending branch for slope units.
+  const frameHandles = new Set(FRAMES.split('\n')
+    .filter(line => line.startsWith('SYMFRAME '))
+    .map(line => line.split(' ')[2]));
+  for (const handle of ['448b', '44d0', '44d5', '44ef', '4557', '455c', '45b1', '45ba']) {
+    assert.ok(!frameHandles.has(handle), `block handle ${handle} should not be a TCH frame`);
   }
   const spatial = parseFrame(decodeView(frameBytes('TCH_RAIL', '448f'), 'spatial'));
   const rail = entityOf(spatial, 0x448fn);

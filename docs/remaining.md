@@ -145,6 +145,17 @@ Remaining includes wall 2D linked wall/column clipping, dimension native
 geometry dump, other generated stairs, TCH_STEP cap triangulation, TCH_RAIL
 slope anonymous block expansion, TCH_SHEET non-v4 branches and text metric
 assumptions.
+Round 7: TCH_HANDRAIL 2D stair clipping and TCH_CURVEMESH 2D/3D edge sets are
+exact; TCH_RAIL slope units depend on DWG anonymous block definitions absent in
+TCH frames (pending). Generated stair family now matches for SCISSORS/PARALLEL/
+RECTCORNER/CORNER/CROSS/TRIANGLE/MULTI/SECT_STAIR/SECT_MSTAIR (2D/3D). TCH_STEP
+cap/hole subtraction triangulation reaches exact 3D edge sets. TCH_SPACE native
+polygon splitting cap triangulation is exact (3148 included). TCH_TEXT real
+samples and empty texts, TCH_AXIS_LABEL bubble profiles match native positions;
+TCH_STAKE/NORTHTHUMB/ERRORMSG/RUPTURE/VPIPEDIM/TRENCHFITTING/MULTILEADER spatial
+handling are aligned. TCH_VERTICALSECTION adds scale arrows/labels and table tail
+(284 prims/52 texts; 230/230 segments; hatch pending). Misc pending: COMPOSING/
+COORD/DRAWINGNAME raw-double/text layout, TRENCH and DBHEQUIPMENT 3D.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -157,7 +168,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **701 passed**; the
+Current verification (2026-12-18): the vendor test suite **716 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

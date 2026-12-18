@@ -450,8 +450,9 @@ test('AC1015 TCH_VPIPEDIM reads its dimension line and label', () => {
   writeHandle(handles, 0xbc40n); writeHandle(handles, 0); writeHandle(handles, 0);
   const record = makeRecord('TCH_VPIPEDIM', 0xbc41n, main, { dwgVersion: 1015, handle: handles });
   const parsed = parseResult(buildRecordsFrame(167n, 168n, [record]));
-  assert.equal(parsed.applied, 2);
+  assert.equal(parsed.applied, 3);
   assert.ok(parsed.diagnostics.some(line => line.includes('TCH_VPIPEDIM=1')));
+  assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.vpipedim_pipe_serial_pending')));
 });
 test('AC1015 TCH_RADIATOR draws its radiator rectangle', () => {
   const main = new BitWriter();
@@ -758,14 +759,14 @@ test('base-4 TCH_VENTPIPE reads the prototype and duct fields', () => {
   const parsed = parseResult(buildRecordsFrame(207n, 208n, [record]));
   assert.equal(parsed.applied, 3);
 });
-test('base-4 TCH_TRENCHFITTING draws its point cross', () => {
+test('base-4 TCH_TRENCHFITTING is a valid no-display record', () => {
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
   main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
   main.byte(1); main.bitDouble(10); main.bitDouble(20); main.bitDouble(0);
   const record = makeRecord('TCH_TRENCHFITTING', 0xbe00n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(209n, 210n, [record]));
-  assert.equal(parsed.applied, 2);
+  assert.equal(parsed.applied, 0);
 });
 test('base-4 TCH_TRENCH reads prototype/pipe/canal fields', () => {
   const main = new BitWriter();

@@ -31,6 +31,9 @@ export interface RailPlacement {
 
 /** Convert one native placement to a kind-5 block or a kind-6 affine block. */
 export function railPlacementPrimitive(block: bigint, placement: RailPlacement): Primitive {
+  // Slope units keep an affine block reference: the record carries only the
+  // unit block handle, not the block definition geometry, so the host block
+  // table resolves the unit faces.
   if (Math.abs(placement.slope) > 0.001) {
     const cosine = Math.cos(placement.rotation);
     const sine = Math.sin(placement.rotation);

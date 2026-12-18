@@ -530,7 +530,7 @@ Coverage summary (`coverageSummary()`, decoded/pending/none):
 | water | 30 | 0 | 2 |
 | electric | 8 | 0 | 0 |
 | structure | 15 | 0 | 2 |
-| general | 21 | 0 | 14 |
+| general | 22 | 0 | 13 |
 
 All checked-in real-sample fixture classes draw at least one primitive except
 `TCH_ERRORMSG` (a no-geometry data class). The pending set is now explicit: 54

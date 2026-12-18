@@ -126,7 +126,7 @@ test('all fixture classes except the known context/data classes draw', () => {
   // TCH_PIPEFITTING has no native 2D plan geometry (3D-only tube) and the
   // fixture TCH_RAIL records clear the plan flag; keep both with the valid
   // no-display classes in the plan pass.
-  assert.deepEqual(zero, ['TCH_ERRORMSG', 'TCH_PIPEFITTING', 'TCH_RAIL']);
+  assert.deepEqual(zero, ['TCH_PIPEFITTING', 'TCH_RAIL', 'TCH_TRENCHFITTING']);
 });
 test('extractSemantics accepts every fixture frame', () => {
   let count = 0;

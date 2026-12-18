@@ -1751,7 +1751,7 @@ test('pumps and flanges contribute non-plan geometry', () => {
   assert.equal(reopened.flanges.length, 1);
 });
 
-test('trench fittings and structural holes contribute non-plan geometry', () => {
+test('trench fittings are no-display while structural holes contribute non-plan geometry', () => {
   const model = modelFromSemantics([
     {
       sourceHandle: 110n,
@@ -1771,13 +1771,15 @@ test('trench fittings and structural holes contribute non-plan geometry', () => 
       },
     },
   ] as never);
-  assert.equal(model.trenchFittings.length, 1);
+  assert.equal(model.trenchFittings.length, 0);
   assert.equal(model.struHoles.length, 1);
-  for (const handle of [110n, 111n]) {
-    assert.ok(renderSpatial(model).entities.some(entity => entity.handle === handle));
-    for (const kind of ['elevation', 'axon'] as const) {
-      assert.ok(renderView(model, { kind }).entities.some(entity => entity.handle === handle), kind);
-    }
+  assert.equal(renderSpatial(model).entities.some(entity => entity.handle === 110n), false);
+  for (const kind of ['elevation', 'axon'] as const) {
+    assert.equal(renderView(model, { kind }).entities.some(entity => entity.handle === 110n), false, kind);
+  }
+  assert.ok(renderSpatial(model).entities.some(entity => entity.handle === 111n));
+  for (const kind of ['elevation', 'axon'] as const) {
+    assert.ok(renderView(model, { kind }).entities.some(entity => entity.handle === 111n), kind);
   }
 });
 

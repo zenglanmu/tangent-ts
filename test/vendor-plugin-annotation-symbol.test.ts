@@ -321,14 +321,14 @@ test('drawing name rejects an unsupported class-body version', () => {
   assert.deepEqual([...reasons], [['vendor.tch.drawingname_unsupported_version', 1]]);
 });
 
-test('north thumb decodes the circle, outlined arrow and pointer text', () => {
+test('north thumb decodes the circle, arrow line and pointer text', () => {
   const reasons = new Map<string, number>();
   const primitives = decodeNorthThumb(
     northThumbRecord({ text: 'N', textHeight: 1.5 }),
     reasons,
   );
   assert.ok(primitives);
-  assert.equal(reasons.get('vendor.tch.arrow_outline_only'), 1);
+  assert.equal(reasons.size, 0);
 
   assert.deepEqual(ofKind(primitives, 3), [{
     kind: 3,
@@ -337,14 +337,11 @@ test('north thumb decodes the circle, outlined arrow and pointer text', () => {
     cz: 0,
     radius: 200, // 2 * 100
   }]);
-  // Filled triangles have no ABI primitive, so the arrow is its closed outline.
   assert.deepEqual(ofKind(primitives, 0), [{
     kind: 0,
     points: [
-      { x: -200, y: 150, z: 0 },
-      { x: -200, y: -150, z: 0 },
+      { x: -200, y: 0, z: 0 },
       { x: 200, y: 0, z: 0 },
-      { x: -200, y: 150, z: 0 },
     ],
   }]);
   assert.deepEqual(ofKind(primitives, 4), [{

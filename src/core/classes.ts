@@ -83,6 +83,7 @@ const DECODED: Readonly<Record<string, TchDomain>> = {
   TCH_CURVESTAIR: 'arch',
   TCH_NETSHELF: 'electric',
   TCH_PROMPTMARK: 'general',
+  TCH_ERRORMSG: 'general',
   TCH_POLYMESH: 'general',
   TCH_TDBINSIGHT: 'general',
   TCH_COORD: 'hvac',
@@ -221,10 +222,9 @@ const DECODED: Readonly<Record<string, TchDomain>> = {
  *
  * `TCH_PIPEFITTING` is decoded (its geometry is drawn by the connected
  * `TCH_PIPE` records); the data containers below only carry parameters for
- * other objects, and `TCH_ERRORMSG` is an audit record.
+ * other objects.
  */
 const NO_DISPLAY: Readonly<Record<string, TchDomain>> = {
-  TCH_ERRORMSG: 'general',
   TCH_WALL_DATA: 'arch',
   TCH_COLU_DATA: 'arch',
   TCH_SLAB_DATA: 'arch',

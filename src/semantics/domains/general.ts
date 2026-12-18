@@ -67,7 +67,12 @@ export function stakeSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { point: pointJson(data.point), direction: pointJson(data.direction), label: data.label },
+    params: {
+      point: pointJson(data.point), direction: pointJson(data.direction), label: data.label,
+      stakeType: data.stakeType ?? 0, labelPlace: data.labelPlace ?? 1,
+      textHeight: data.textHeight ?? 3, lineLength: data.lineLength ?? 7.5,
+      lineWidth: data.lineWidth ?? 1, angle: data.angle ?? 0,
+    },
     refs: [], base: 4, classVersion: data.version,
   };
 }
@@ -82,6 +87,12 @@ export function stakeFromRow(row: SemanticsRow): StakeData | null {
     point, direction,
     label: typeof params.label === 'string' ? params.label : '',
     version: 1, scale: unitScale(row.units),
+    stakeType: numberFrom(params.stakeType) ?? 0,
+    labelPlace: numberFrom(params.labelPlace) ?? 1,
+    textHeight: numberFrom(params.textHeight) ?? 3,
+    lineLength: numberFrom(params.lineLength) ?? 7.5,
+    lineWidth: numberFrom(params.lineWidth) ?? 1,
+    angle: numberFrom(params.angle) ?? 0,
   };
 }
 

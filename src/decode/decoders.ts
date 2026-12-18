@@ -18,7 +18,7 @@ import { equipmentDimPrimitives, parseEquipmentDim } from '../entities/annotatio
 import { equipDim2Primitives, parseEquipDim2 } from '../entities/annotation/equipment-dim2.ts';
 import { decodeCornerWindow, decodeIndexPointer, decodeSection } from '../entities/annotation/index-symbol.ts';
 import { insightPrimitives, parseInsight } from '../entities/annotation/insight.ts';
-import { parsePromptMark, promptMarkPrimitives } from '../entities/annotation/promptmark.ts';
+import { errorMsgPrimitives, parseErrorMsg, parsePromptMark, promptMarkPrimitives } from '../entities/annotation/promptmark.ts';
 import { parseSheet, sheetPrimitives } from '../entities/annotation/sheet.ts';
 import { parseSymmetry, symmetryPrimitives } from '../entities/annotation/symmetry.ts';
 import { decodeText } from '../entities/annotation/text.ts';
@@ -83,6 +83,7 @@ import { parseStruHole, struHolePrimitives } from '../entities/structure/struhol
 import { parseStruPlainNumber, struPlainNumberPrimitives } from '../entities/structure/struplainnumber.ts';
 import { parseStruReinBar, struReinBarPrimitives } from '../entities/structure/strureinbar.ts';
 import { parseStruSectStair, struSectStairPrimitives } from '../entities/structure/strusectstair.ts';
+import { sectStairPrimitives } from '../entities/architecture/sectstair.ts';
 import { parseStruSelfBase, struSelfBasePrimitives } from '../entities/structure/struselfbase.ts';
 import { parseStruFloorSlab, struFloorSlabPrimitives } from '../entities/structure/struslab.ts';
 import { parseStruStirrup, struStirrupPrimitives } from '../entities/structure/strustirrup.ts';
@@ -180,6 +181,10 @@ export const DECODERS: Readonly<Record<string, (record: VendorRecord, reasons: M
   TCH_PROMPTMARK: (record, reasons) => {
     const mark = parsePromptMark(record, reasons);
     return mark ? promptMarkPrimitives(mark) : null;
+  },
+  TCH_ERRORMSG: (record, reasons) => {
+    const mark = parseErrorMsg(record, reasons);
+    return mark ? errorMsgPrimitives(mark, reasons) : null;
   },
   TCH_NETSHELF: (record, reasons) => {
     const shelf = parseNetShelf(record, reasons);
@@ -586,11 +591,11 @@ export const DECODERS: Readonly<Record<string, (record: VendorRecord, reasons: M
   },
   TCH_SECT_MSTAIR: (record, reasons) => {
     const body = parseEmptyBody(record, reasons, 'vendor.tch.sectmstair');
-    return body ? emptyBodyPrimitives(body, reasons) : null;
+    return body ? sectStairPrimitives() : null;
   },
   TCH_SECT_STAIR: (record, reasons) => {
     const body = parseEmptyBody(record, reasons, 'vendor.tch.sectstair');
-    return body ? emptyBodyPrimitives(body, reasons) : null;
+    return body ? sectStairPrimitives() : null;
   },
   TCH_EDGECOMP: (record, reasons) => {
     const edge = parseEdgeComp(record, reasons);

@@ -138,3 +138,92 @@ test('TCH_DIMENSION2 plan geometry stays and spatial output is suppressed', () =
   const spatial = readResultFrame(decodeView(input, 'spatial'));
   assert.ok(spatial.diagnostics.some(line => line.startsWith('vendor.tch.dimension_spatial: plan_only=')));
 });
+
+test('TCH_STAKE real frame emits the marker, leader line and label with no 3D', () => {
+  const input = frame('vertical-section', 'TCH_STAKE', '51598');
+  const prims = planPrimitives(input, 0x51598n);
+  const paths = prims.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  assert.equal(paths.length, 2);
+  approx(paths[0].points[0].x, 1110544.2473382617, 'stake tick a x');
+  approx(paths[0].points[0].y, 2406137.9880595612, 'stake tick a y');
+  approx(paths[0].points[1].x, 1110544.2473834183, 'stake tick b x');
+  approx(paths[0].points[1].y, 2406131.9880595612, 'stake tick b y');
+  approx(paths[1].points[1].x, 1110544.2474172856, 'stake line end x');
+  approx(paths[1].points[1].y, 2406127.4880595612, 'stake line end y');
+  const label = onlyText(prims);
+  assert.equal(label.text, 'K0+000');
+  assert.equal(label.height, 4.5);
+  assert.equal(label.attachment, 4);
+  approx(label.origin.x, 1110544.24742293, 'stake text x');
+  approx(label.origin.y, 2406126.7380595612, 'stake text y');
+  approx(label.rotation, 4.712396506477353, 'stake text rotation');
+  assert.deepEqual(spatialPrimitives(input, 0x51598n), []);
+});
+
+test('TCH_NORTHTHUMB real frame emits the circle, arrow line and empty text with no 3D', () => {
+  const input = frame('circletext', 'TCH_NORTHTHUMB', '3365');
+  const prims = planPrimitives(input, 0x3365n);
+  const circles = prims.filter((p): p is Extract<Primitive, { kind: 3 }> => p.kind === 3);
+  assert.equal(circles.length, 1);
+  approx(circles[0].radius, 1200, 'north radius');
+  approx(circles[0].cy, -82027.17140416897, 'north center y');
+  const paths = prims.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  assert.equal(paths.length, 1);
+  approx(paths[0].points[0].y, -83227.17140416897, 'north tail y');
+  approx(paths[0].points[1].y, -80827.17140416897, 'north tip y');
+  const label = onlyText(prims);
+  assert.equal(label.text, '');
+  assert.equal(label.height, 500);
+  assert.equal(label.attachment, 5);
+  approx(label.origin.x, -30242.35956680664, 'north text x');
+  approx(label.origin.y, -80327.17140416897, 'north text y');
+  assert.deepEqual(spatialPrimitives(input, 0x3365n), []);
+});
+
+test('TCH_ERRORMSG real frame emits the crossed rectangle with no 3D', () => {
+  const input = frame('circletext', 'TCH_ERRORMSG', '3273');
+  const prims = planPrimitives(input, 0x3273n);
+  assert.equal(prims.length, 3);
+  const rect = prims.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  assert.equal(rect.length, 1);
+  assert.equal(rect[0].points.length, 5);
+  approx(rect[0].points[0].x, -56262.72142652878, 'errormsg bl x');
+  approx(rect[0].points[0].y, -100928.28026293911, 'errormsg bl y');
+  approx(rect[0].points[2].x, -56222.72142652878, 'errormsg tr x');
+  approx(rect[0].points[2].y, -100888.28026293911, 'errormsg tr y');
+  const lines = prims.filter((p): p is Extract<Primitive, { kind: 1 }> => p.kind === 1);
+  assert.equal(lines.length, 2);
+  approx(lines[0].points[0].x, -56262.72142652878, 'errormsg diag a x');
+  approx(lines[0].points[1].y, -100888.28026293911, 'errormsg diag a y');
+  approx(lines[1].points[0].y, -100888.28026293911, 'errormsg diag b y');
+  approx(lines[1].points[1].y, -100928.28026293911, 'errormsg diag b end y');
+  assert.deepEqual(spatialPrimitives(input, 0x3273n), []);
+});
+
+test('TCH_RUPTURE and TCH_TRENCHFITTING suppress spatial primitives', () => {
+  const rupture = frame('vertical-section', 'TCH_RUPTURE', '415e1');
+  assert.equal(planPrimitives(rupture, 0x415e1n).length, 1);
+  assert.deepEqual(spatialPrimitives(rupture, 0x415e1n), []);
+  const fitting = frame('electrical', 'TCH_TRENCHFITTING', '864e');
+  const result = readResultFrame(decode(fitting));
+  const entity = result.entities.find(entry => entry.handle === 0x864en);
+  assert.ok(!entity || entity.primitives.length === 0);
+  assert.deepEqual(spatialPrimitives(fitting, 0x864en), []);
+});
+
+test('TCH_VPIPEDIM real frame emits the two lines and placed label with no 3D', () => {
+  const input = frame('mep', 'TCH_VPIPEDIM', '5704');
+  const prims = planPrimitives(input, 0x5704n);
+  const lines = prims.filter((p): p is Extract<Primitive, { kind: 1 }> => p.kind === 1);
+  assert.equal(lines.length, 2);
+  approx(lines[0].points[1].x, 129045.92757927836, 'vpipe turn x');
+  approx(lines[1].points[1].x, 129975.24240281772, 'vpipe line end x');
+  approx(lines[1].points[1].y, 27809.277283445233, 'vpipe line end y');
+  const label = onlyText(prims);
+  assert.equal(label.text, 'XL');
+  assert.equal(label.height, 350);
+  assert.equal(label.attachment, 9);
+  approx(label.origin.x, 129975.24240281772, 'vpipe text x');
+  approx(label.origin.y, 27879.277283445233, 'vpipe text y');
+  assert.deepEqual(spatialPrimitives(input, 0x5704n), []);
+});

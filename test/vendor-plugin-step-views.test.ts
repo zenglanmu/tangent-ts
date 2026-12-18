@@ -100,15 +100,16 @@ test('TCH_STEP 49A1 3D stacks side walls and caps at -150/-300', () => {
   const data = stepFromFrame(frames.get('49a1')!);
   const geometry = stepViewGeometry(data);
   const segments = segmentSet(data);
-  assert.equal(segments.size, 26);
-  assert.equal(geometry.pending.filter(code => code === 'vendor.tch.step_cap_triangulation_pending').length, 1);
+  assert.equal(segments.size, 31);
+  assert.equal(geometry.pending.length, 0);
   assert.ok(hasSegment(segments, { x: 68651.1309653684, y: -42714.1071615496, z: 0 }, { x: 68651.1309653684, y: -42714.1071615496, z: -150 }));
   assert.ok(hasSegment(segments, { x: 68651.1309653684, y: -44014.1071615475, z: -150 }, { x: 71451.1309653686, y: -44014.1071615475, z: -150 }));
   assert.ok(hasSegment(segments, { x: 68651.1309653684, y: -42714.1071615496, z: 0 }, { x: 71151.1309653685, y: -42714.1071615503, z: 0 }));
   assert.ok(hasSegment(segments, { x: 68651.1309653671, y: -42714.1071615496, z: -300 }, { x: 71451.1309653686, y: -44014.1071615475, z: -300 }));
+  assert.ok(hasSegment(segments, { x: 68651.1309653685, y: -43714.1071615475, z: -150 }, { x: 71451.1309653685, y: -44014.1071615475, z: -150 }));
 });
 
-test('TCH_STEP 4A1B plan emits six stepped lines and 3D has 26 unique segments', () => {
+test('TCH_STEP 4A1B plan emits six stepped lines and 3D has 33 unique segments', () => {
   const { frames } = mepSteps();
   const data = stepFromFrame(frames.get('4a1b')!);
   assert.equal(data.flags, 8);
@@ -117,7 +118,7 @@ test('TCH_STEP 4A1B plan emits six stepped lines and 3D has 26 unique segments',
   assert.equal(primitives.length, 6);
   assert.ok(primitives.every(primitive => primitive.kind === 0));
   const segments = segmentSet(data);
-  assert.equal(segments.size, 26);
+  assert.equal(segments.size, 33);
   assert.ok(hasSegment(segments, { x: 73451.2309653671, y: -31389.1071615577, z: -300 }, { x: 74951.2309653629, y: -28289.1071615512, z: -300 }));
 });
 
@@ -140,10 +141,11 @@ test('TCH_STEP 4B5F keeps arc sweep angles and offsets the arc radius by 300', (
   assert.ok(Math.abs(arcs[1].sweep - 1.618166739) < 1e-3);
   const geometry = stepViewGeometry(data);
   const segments = segmentSet(data);
-  assert.equal(segments.size, 76);
-  assert.equal(geometry.pending.filter(code => code === 'vendor.tch.step_cap_triangulation_pending').length, 3);
+  assert.equal(segments.size, 115);
+  assert.equal(geometry.pending.length, 0);
   assert.ok(hasSegment(segments, { x: 57700.7948422596, y: -41661.4187224924, z: 0 }, { x: 57758.7148112680, y: -41819.6119703546, z: 0 }));
   assert.ok(hasSegment(segments, { x: 57397.5993912520, y: -41676.8032169715, z: -150 }, { x: 57446.4737314603, y: -41853.6092026921, z: -150 }));
+  assert.ok(hasSegment(segments, { x: 58451.1309653840, y: -42464.1071615478, z: -150 }, { x: 58451.1309653680, y: -42214.1071615526, z: -150 }));
 });
 
 test('TCH_STEP decodeView spatial and semantics round-trip expose the stepped wireframe', () => {
@@ -158,6 +160,5 @@ test('TCH_STEP decodeView spatial and semantics round-trip expose the stepped wi
   assert.equal(spatial.status, 0);
   assert.equal(spatial.entities.length, 1);
   assert.ok(spatial.entities[0].primitives.length > 0);
-  assert.ok(spatial.diagnostics.some(line =>
-    line.includes('vendor.tch.step_spatial: vendor.tch.step_cap_triangulation_pending=1')));
+  assert.ok(!spatial.diagnostics.some(line => line.includes('step_cap_triangulation_pending')));
 });

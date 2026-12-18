@@ -18,7 +18,7 @@ import { equipmentDimPrimitives } from '../entities/annotation/equipment-dim.ts'
 import { equipDim2Primitives } from '../entities/annotation/equipment-dim2.ts';
 import { buildCornerWindow, buildIndexPointer, buildSection } from '../entities/annotation/index-symbol.ts';
 import { insightPrimitives } from '../entities/annotation/insight.ts';
-import { promptMarkPrimitives } from '../entities/annotation/promptmark.ts';
+import { errorMsgPrimitives, promptMarkPrimitives } from '../entities/annotation/promptmark.ts';
 import { sheetPrimitives } from '../entities/annotation/sheet.ts';
 import { symmetryPrimitives } from '../entities/annotation/symmetry.ts';
 import { textRowPrimitives } from '../entities/annotation/text.ts';
@@ -61,6 +61,7 @@ import { equRelativeDimPrimitives } from '../entities/electric/equrelativedim.ts
 import { indexInsightPrimitives } from '../entities/general/index-insight.ts';
 import { hEquipmentPrimitives } from '../entities/hvac/hequipment.ts';
 import { emptyBodyPrimitives } from '../entities/architecture/empty-body.ts';
+import { sectStairPrimitives } from '../entities/architecture/sectstair.ts';
 import { edgeCompPrimitives } from '../entities/general/edge-comp.ts';
 import { underlyingSurfacePrimitives } from '../entities/water/underlying-surface.ts';
 import { smokeControlZonePrimitives } from '../entities/hvac/smoke-control-zone.ts';
@@ -142,7 +143,7 @@ import { parallelStairPrimitives } from '../entities/architecture/parallelstair.
 import { scissorsStairPrimitives } from '../entities/architecture/scissorsstair.ts';
 import { doubleMulStairPrimitives } from '../entities/architecture/doublemulstair.ts';
 import { multiStairPrimitives } from '../entities/architecture/multistair.ts';
-import { areaRedLineFromRow, arrowFromRow, axisFromRow, axisLabelFromRow, circleTextFromRow, composingFromRow, coordFromRow, cornerWindowFromRow, cutFromRow, dimension2FromRow, drawingIndexFromRow, drawingNameFromRow, elevationFromRow, equipDim2FromRow, equipDimFromRow, equipmentDimFromRow, indexPointerFromRow, insightFromRow, legacyDimensionFromRow, modiFromRow, multiLeaderFromRow, northThumbFromRow, promptMarkFromRow, radiusDimFromRow, ruptureFromRow, sectionFromRow, sheetFromRow, symmetryFromRow, verticalSectionFromRow } from './domains/annotation.ts';
+import { areaRedLineFromRow, arrowFromRow, axisFromRow, axisLabelFromRow, circleTextFromRow, composingFromRow, coordFromRow, cornerWindowFromRow, cutFromRow, dimension2FromRow, drawingIndexFromRow, drawingNameFromRow, elevationFromRow, equipDim2FromRow, equipDimFromRow, equipmentDimFromRow, errorMsgFromRow, indexPointerFromRow, insightFromRow, legacyDimensionFromRow, modiFromRow, multiLeaderFromRow, northThumbFromRow, promptMarkFromRow, radiusDimFromRow, ruptureFromRow, sectionFromRow, sheetFromRow, symmetryFromRow, verticalSectionFromRow } from './domains/annotation.ts';
 import { apronFromRow, arcRoadFromRow, arcStairFromRow, archSectionFromRow, ascentFromRow, autoStairFromRow, balconyFromRow, columnFromRow, cornerStairFromRow, crossStairFromRow, curtainWallFromRow, curveStairFromRow, dormerFromRow, doubleMulStairFromRow, emptyBodyFromRow, evacPathFromRow, floorRectFromRow, handRailFromRow, landformFromRow, lineRoadFromRow, lineStairFromRow, multiStairFromRow, mvInsertFromRow, openingFromRow, openingSlotFromRow, parallelStairFromRow, parkingFromRow, railFromRow, rectCornerStairFromRow, rectStairFromRow, roadFromRow, roofExtraFromRow, roofFromRow, scissorsStairFromRow, slabFromRow, spaceFromRow, stepFromRow, triangleStairFromRow, vertSlabFromRow, wallFromRow, wallPatchFromRow } from './domains/architecture.ts';
 import { cableDimFromRow, cableTrayFromRow, eEquipmentFromRow, eFittingFromRow, equRelativeDimFromRow, netShelfFromRow, wireDim2FromRow, wireDimFromRow } from './domains/electric.ts';
 import { cameraFromRow, curveMeshFromRow, curveMeshPlainFromRow, edgeCompFromRow, indexInsightFromRow, interfacesBaseFromRow, katanaFromRow, polyCurveFromRow, polyMesh2FromRow, polyMeshFromRow, rectFromRow, regionFromRow, stakeFromRow } from './domains/general.ts';
@@ -263,7 +264,16 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
         return;
       }
       case 'TCH_LAYOUTLEGEND':
-      case 'TCH_PARKINGSPACE':
+      case 'TCH_PARKINGSPACE': {
+        const body = emptyBodyFromRow(row);
+        if (!body) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, emptyBodyPrimitives(body, reasons));
+        return;
+      }
       case 'TCH_SECT_MSTAIR':
       case 'TCH_SECT_STAIR': {
         const body = emptyBodyFromRow(row);
@@ -272,7 +282,7 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
           bump(unsupported, row.class);
           return;
         }
-        primitivesByIndex.set(index, emptyBodyPrimitives(body, reasons));
+        primitivesByIndex.set(index, sectStairPrimitives());
         return;
       }
       case 'TCH_ROAD': {
@@ -1049,6 +1059,16 @@ export function renderSemantics(frame: DecodedSemanticsFrame): RenderedSemantics
           return;
         }
         primitivesByIndex.set(index, promptMarkPrimitives(mark));
+        return;
+      }
+      case 'TCH_ERRORMSG': {
+        const mark = errorMsgFromRow(row);
+        if (!mark) {
+          bump(reasons, 'vendor.semantics.invalid_params');
+          bump(unsupported, row.class);
+          return;
+        }
+        primitivesByIndex.set(index, errorMsgPrimitives(mark, reasons));
         return;
       }
       case 'TCH_NETSHELF': {

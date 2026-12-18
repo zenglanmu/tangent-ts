@@ -113,6 +113,24 @@ test('real circletext TCH_SPACE 3147 emits fourteen 3D faces', () => {
   assert.equal(spatial.length, 14);
 });
 
+test('real circletext TCH_SPACE 3148 splits its complex cap into thirteen triangles', () => {
+  const spatial = primitives(decodeView(frame('circletext', 'TCH_SPACE', '3148'), 'spatial'));
+  assert.equal(spatial.length, 42);
+  assert.equal(spatial.filter(item => item.kind === 1 && item.points?.length === 8).length, 16);
+  assert.equal(spatial.filter(item => item.kind === 1 && item.points?.length === 6).length, 26);
+  const hasCapDiagonal = spatial.some(item => {
+    if (item.kind !== 1 || item.points?.length !== 6) return false;
+    return item.points.some((point, index) => {
+      const next = item.points?.[(index + 1) % item.points.length];
+      return next !== undefined &&
+        Math.abs(point.x - 96042.75260929414) < 1e-4 &&
+        Math.abs(next.x - 96042.75260929414) < 1e-4 &&
+        Math.abs(Math.abs(point.y - next.y) - 7700) < 1e-3;
+    });
+  });
+  assert.ok(hasCapDiagonal);
+});
+
 test('real mep TCH_SPACE 3300 draws name and area with no spatial geometry', () => {
   const source = frame('mep', 'TCH_SPACE', '3300');
   const plan = primitives(decode(source));

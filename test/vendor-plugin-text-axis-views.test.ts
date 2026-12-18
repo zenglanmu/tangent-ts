@@ -77,16 +77,49 @@ test('real TCH_TEXT splits word runs and emits the extent cross', () => {
   assert.equal(pr[1].kind, 0);
   assert.deepEqual(texts(pr).map(item => item.text), ['1#', '楼梯间']);
   close(texts(pr)[0].origin.x, 59765.26680562561);
-  close(texts(pr)[1].origin.x, 60281.93347229227);
+  close(texts(pr)[1].origin.x, 60045.26680562561);
   assert.deepEqual(spatialPrimitives(mep, 0x4a15n), []);
 
   const circle = frameBytes('fixtures/frames/circletext.frames.txt', 'TCH_TEXT', '308b');
   const circlePrimitives = planPrimitives(circle, 0x308bn);
   assert.equal(circlePrimitives.length, 3);
   assert.deepEqual(texts(circlePrimitives).map(item => item.text), ['11.700']);
-  // Right-aligned TCH_TEXT shifts the word left by the assumed extent width.
-  close(texts(circlePrimitives)[0].origin.x, 21805.0780707784);
+  close(texts(circlePrimitives)[0].origin.x, 22737.0780707784);
   assert.deepEqual(spatialPrimitives(circle, 0x308bn), []);
+});
+
+test('electrical TCH_TEXT matches native extent lines and real word positions', () => {
+  const wide = frameBytes('fixtures/frames/electrical.frames.txt', 'TCH_TEXT', '4f9a');
+  const pr = planPrimitives(wide, 0x4f9an);
+  assert.equal(pr.length, 3);
+  const lines = pr.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  close(lines[0].points[1].x - lines[0].points[0].x, 930.8510638297867, 1e-6);
+  close(lines[0].points[1].y - lines[0].points[0].y, 350, 1e-6);
+  const items = texts(pr);
+  assert.deepEqual(items.map(item => item.text), ['变压器室']);
+  close(items[0].origin.x, 14907.215116194704);
+  close(items[0].height, 337.5886524822695, 1e-6);
+
+  const ascii = frameBytes('fixtures/frames/electrical.frames.txt', 'TCH_TEXT', '4f9c');
+  const asciiPr = planPrimitives(ascii, 0x4f9cn);
+  const asciiLines = asciiPr.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  close(asciiLines[0].points[1].x - asciiLines[0].points[0].x, 302.5, 1e-6);
+  close(texts(asciiPr)[0].height, 550, 1e-6);
+});
+
+test('municipal empty TCH_TEXT keeps the native zero-length extent cross', () => {
+  const frame = frameBytes('fixtures/frames/water-well.frames.txt', 'TCH_TEXT', '1a0e');
+  const pr = planPrimitives(frame, 0x1a0en);
+  assert.equal(pr.length, 2);
+  assert.ok(pr.every(primitive => primitive.kind === 0));
+  for (const primitive of pr) {
+    if (primitive.kind !== 0) continue;
+    close(primitive.points[0].x, -7023147.941497445);
+    close(primitive.points[0].y, -3272600.012913566);
+    close(primitive.points[1].x, -7023147.941497445);
+    close(primitive.points[1].y, -3272600.012913566);
+  }
+  assert.deepEqual(spatialPrimitives(frame, 0x1a0en), []);
 });
 
 test('generated base-14 TCH_TEXT matches the expected words and extent lines', () => {
@@ -135,4 +168,13 @@ test('axis label bubbles use the fitted bubble text baseline, with spatial suppr
   close(circleTexts[0].origin.y, -116885.64087134416, 1e-6);
   close(circleTexts[0].height, 514.7212168101124, 1e-6);
   assert.deepEqual(spatialPrimitives(circle, 0x317cn), []);
+
+  const mep = frameBytes('fixtures/frames/mep.frames.txt', 'TCH_AXIS_LABEL', '18d2');
+  const mepPr = planPrimitives(mep, 0x18d2n);
+  const mepTexts = texts(mepPr);
+  assert.equal(mepTexts.length, 5);
+  assert.deepEqual(mepTexts.map(item => item.text), ['3', '5', '7', '8', '9']);
+  close(mepTexts[0].origin.x, 58974.85679538932, 1e-6);
+  close(mepTexts[0].origin.y, -21598.739639056694, 1e-6);
+  close(mepTexts[0].height, 452.54833995939043, 1e-6);
 });

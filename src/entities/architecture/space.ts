@@ -223,65 +223,160 @@ export function spaceSpatialPrimitives(
     const next = (index + 1) % top.length;
     quad(top[index], top[next], bottom[next], bottom[index]);
   }
-  for (const face of triangulatePolygon(data.vertices)) {
+  for (const face of triangulatePolygon(data.vertices, reasons)) {
     triangle(top[face[0]], top[face[1]], top[face[2]]);
   }
-  for (const face of triangulatePolygon(data.vertices)) {
+  for (const face of triangulatePolygon(data.vertices, reasons)) {
     triangle(bottom[face[0]], bottom[face[1]], bottom[face[2]]);
   }
   return primitives;
 }
 
-function triangulatePolygon(vertices: readonly SpaceVertex[]): Array<[number, number, number]> {
-  const points = vertices.map(vertex => ({ x: vertex.x, y: vertex.y }));
-  const indices = points.map((_, index) => index);
-  let area2 = 0;
+interface TriPoint {
+  x: number;
+  y: number;
+  index: number;
+}
+
+const TRI_EPS = 1e-5;
+
+function triCross(a: TriPoint, b: TriPoint, c: TriPoint): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function triArea2(points: readonly TriPoint[]): number {
+  let sum = 0;
   for (let index = 0; index < points.length; index += 1) {
     const a = points[index];
     const b = points[(index + 1) % points.length];
-    area2 += a.x * b.y - b.x * a.y;
+    sum += a.x * b.y - b.x * a.y;
   }
-  const sign = area2 > 0 ? 1 : -1;
-  const cross = (a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }): number =>
-    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-  const inTriangle = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }, c: { x: number; y: number }): boolean => {
-    const d1 = cross(a, b, p);
-    const d2 = cross(b, c, p);
-    const d3 = cross(c, a, p);
-    const negative = d1 < 0 || d2 < 0 || d3 < 0;
-    const positive = d1 > 0 || d2 > 0 || d3 > 0;
-    return !(negative && positive);
+  return sum;
+}
+
+function triOnSegment(a: TriPoint, b: TriPoint, p: TriPoint): boolean {
+  if (Math.abs(triCross(a, b, p)) >= 1e-4) return false;
+  return p.x >= Math.min(a.x, b.x) - 1e-4 && p.x <= Math.max(a.x, b.x) + 1e-4 &&
+    p.y >= Math.min(a.y, b.y) - 1e-4 && p.y <= Math.max(a.y, b.y) + 1e-4;
+}
+
+function triPointInside(points: readonly TriPoint[], x: number, y: number): boolean {
+  let inside = false;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % points.length];
+    const probe: TriPoint = { x, y, index: -1 };
+    if (triOnSegment(a, b, probe)) return false;
+    if ((a.y > y) !== (b.y > y)) {
+      const crossX = a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y);
+      if (x < crossX) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function triProperIntersect(a: TriPoint, b: TriPoint, c: TriPoint, d: TriPoint): boolean {
+  const orient = (p: TriPoint, q: TriPoint, r: TriPoint): number => {
+    const value = triCross(p, q, r);
+    return value > TRI_EPS ? 1 : value < -TRI_EPS ? -1 : 0;
   };
+  return orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
+}
+
+function triClean(points: readonly TriPoint[]): TriPoint[] {
+  const out: TriPoint[] = [];
+  for (const point of points) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(point.x - last.x) <= TRI_EPS && Math.abs(point.y - last.y) <= TRI_EPS) continue;
+    out.push(point);
+  }
+  if (out.length > 1) {
+    const first = out[0];
+    const last = out[out.length - 1];
+    if (Math.abs(first.x - last.x) <= TRI_EPS && Math.abs(first.y - last.y) <= TRI_EPS) out.pop();
+  }
+  let changed = true;
+  while (changed && out.length > 3) {
+    changed = false;
+    for (let index = 0; index < out.length; index += 1) {
+      const prev = out[(index + out.length - 1) % out.length];
+      const current = out[index];
+      const next = out[(index + 1) % out.length];
+      if (Math.abs(triCross(prev, current, next)) <= TRI_EPS) {
+        out.splice(index, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Triangulate a room cap: split on the first valid diagonal from the rightmost
+ *  outer vertex, keeping sub-polygon order; degenerate caps fall back to a fan. */
+function triangulatePolygon(
+  vertices: readonly SpaceVertex[],
+  reasons?: Map<string, number>,
+): Array<[number, number, number]> {
   const faces: Array<[number, number, number]> = [];
-  const EPS = 1e-9;
-  while (indices.length > 3) {
-    let clipped = false;
-    for (let cursor = 0; cursor < indices.length; cursor += 1) {
-      const prev = indices[(cursor + indices.length - 1) % indices.length];
-      const current = indices[cursor];
-      const next = indices[(cursor + 1) % indices.length];
-      const turn = cross(points[prev], points[current], points[next]);
-      if (sign * turn <= EPS) continue;
-      let inside = false;
-      for (const other of indices) {
-        if (other === prev || other === current || other === next) continue;
-        if (inTriangle(points[other], points[prev], points[current], points[next])) {
-          inside = true;
-          break;
+  const suitable = (points: readonly TriPoint[], ia: number, ib: number): boolean => {
+    const count = points.length;
+    if (ia === ib) return false;
+    if ((ia - ib + count) % count === 1 || (ib - ia + count) % count === 1) return false;
+    const a = points[ia];
+    const b = points[ib];
+    if (!triPointInside(points, (a.x + b.x) / 2, (a.y + b.y) / 2)) return false;
+    for (let index = 0; index < count; index += 1) {
+      if (index === ia || index === ib) continue;
+      if (triOnSegment(a, b, points[index])) return false;
+    }
+    for (let index = 0; index < count; index += 1) {
+      const next = (index + 1) % count;
+      if (index === ia || index === ib || next === ia || next === ib) continue;
+      if (triProperIntersect(a, b, points[index], points[next])) return false;
+    }
+    return true;
+  };
+  const cut = (input: readonly TriPoint[], depth: number): void => {
+    const points = triClean(input);
+    if (points.length < 3) return;
+    if (points.length === 3) {
+      faces.push([points[0].index, points[1].index, points[2].index]);
+      return;
+    }
+    if (triArea2(points) > 0) points.reverse();
+    if (depth === 0) {
+      let head = 0;
+      let maxX = points[0].x;
+      for (let index = 1; index < points.length; index += 1) {
+        if (points[index].x > maxX) {
+          maxX = points[index].x;
+          head = index;
         }
       }
-      if (inside) continue;
-      faces.push([prev, current, next]);
-      indices.splice(cursor, 1);
-      clipped = true;
-      break;
+      if (head > 0) points.push(...points.splice(0, head));
     }
-    if (!clipped) break;
-  }
-  if (indices.length === 3) {
-    const [a, b, c] = indices;
-    if (Math.abs(cross(points[a], points[b], points[c])) > EPS) faces.push([a, b, c]);
-  }
+    const count = points.length;
+    let split = false;
+    for (let ai = 0; ai < count && !split; ai += 1) {
+      for (let bi = ai + 2; bi < count; bi += 1) {
+        if (!suitable(points, ai, bi)) continue;
+        const first = points.slice(ai, bi + 1);
+        const second = [...points.slice(bi), ...points.slice(0, ai + 1)];
+        cut(first, depth + 1);
+        cut(second, depth + 1);
+        split = true;
+        break;
+      }
+    }
+    if (!split) {
+      if (reasons) bump(reasons, 'vendor.tch.space_cap_triangulation_pending');
+      for (let index = 1; index < count - 1; index += 1) {
+        faces.push([points[0].index, points[index].index, points[index + 1].index]);
+      }
+    }
+  };
+  cut(vertices.map((vertex, index) => ({ x: vertex.x, y: vertex.y, index })), 0);
   return faces;
 }
 

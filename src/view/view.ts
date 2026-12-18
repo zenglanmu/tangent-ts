@@ -151,6 +151,14 @@ import type { LineStairData, RectStairData } from '../entities/architecture/stai
 import { parseAutoStair } from '../entities/architecture/autostair.ts';
 import type { AutoStairData } from '../entities/architecture/autostair.ts';
 import { parseDoubleMulStair } from '../entities/architecture/doublemulstair.ts';
+import { parseScissorsStair } from '../entities/architecture/scissorsstair.ts';
+import type { ScissorsStairData } from '../entities/architecture/scissorsstair.ts';
+import { parseParallelStair } from '../entities/architecture/parallelstair.ts';
+import type { ParallelStairData } from '../entities/architecture/parallelstair.ts';
+import { parseRectCornerStair } from '../entities/architecture/rectcornerstair.ts';
+import type { RectCornerStairData } from '../entities/architecture/rectcornerstair.ts';
+import { parseCornerStair } from '../entities/architecture/cornerstair.ts';
+import type { CornerStairData } from '../entities/architecture/cornerstair.ts';
 import type { DoubleMulStairData } from '../entities/architecture/doublemulstair.ts';
 import type { LandformData } from '../entities/architecture/landform.ts';
 import type { WallPatchData } from '../entities/architecture/wallpatch.ts';
@@ -174,6 +182,7 @@ import { cableTrayFromRow, eEquipmentFromRow, eFittingFromRow } from '../semanti
 import {
   landformFromRow, lineStairFromRow, mvInsertFromRow, rectStairFromRow, roofFromRow, wallPatchFromRow,
   autoStairFromRow, doubleMulStairFromRow,
+  scissorsStairFromRow, parallelStairFromRow, rectCornerStairFromRow, cornerStairFromRow,
   evacPathFromRow, openingSlotFromRow,
   apronFromRow, ascentFromRow,
   roofExtraFromRow,
@@ -317,6 +326,11 @@ export interface Model {
   lineStairs: Array<{ handle: bigint; data: LineStairData }>;
   autoStairs: Array<{ handle: bigint; data: AutoStairData }>;
   doubleMulStairs: Array<{ handle: bigint; data: DoubleMulStairData }>;
+  scissorsStairs: Array<{ handle: bigint; data: ScissorsStairData }>;
+  parallelStairs: Array<{ handle: bigint; data: ParallelStairData }>;
+  rectCornerStairs: Array<{ handle: bigint; data: RectCornerStairData }>;
+  cornerStairs: Array<{ handle: bigint; data: CornerStairData }>;
+  sectStairs: Array<{ handle: bigint }>;
   landforms: Array<{ handle: bigint; data: LandformData }>;
   wallPatches: Array<{ handle: bigint; data: WallPatchData }>;
   radiators: Array<{ handle: bigint; data: RadiatorData }>;
@@ -359,7 +373,7 @@ const DEG = Math.PI / 180;
 
 /** Build the parameter model from decoded records (one parse per record). */
 export function modelFromRecords(records: readonly VendorRecord[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.pipeFittings = [];
   model.pipeFittingData = [];
   model.knownHandles = new Set<bigint>();
@@ -562,7 +576,18 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
         case 'TCH_TEXT':
         case 'TCH_MTEXT':
         case 'TCH_MTEXTNEW':
-        case 'TCH_AXIS_LABEL': {
+        case 'TCH_AXIS_LABEL':
+        case 'TCH_COMPOSING':
+        case 'TCH_COORD':
+        case 'TCH_DRAWINGNAME':
+        case 'TCH_NORTHTHUMB':
+        case 'TCH_PROMPTMARK':
+        case 'TCH_ERRORMSG':
+        case 'TCH_MULTILEADER':
+        case 'TCH_RUPTURE':
+        case 'TCH_STAKE':
+        case 'TCH_VPIPEDIM':
+        case 'TCH_TRENCHFITTING': {
           model.planOnlyAnnotations?.push({ handle: record.handle });
           break;
         }
@@ -606,6 +631,30 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           if (stair) model.doubleMulStairs.push({ handle: record.handle, data: stair });
           break;
         }
+        case 'TCH_SCISSORSSTAIR': {
+          const stair = parseScissorsStair(record, new Map());
+          if (stair) model.scissorsStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_PARALLELSTAIR': {
+          const stair = parseParallelStair(record, new Map());
+          if (stair) model.parallelStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_RECTCORNERSTAIR': {
+          const stair = parseRectCornerStair(record, new Map());
+          if (stair) model.rectCornerStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_CORNERSTAIR': {
+          const stair = parseCornerStair(record, new Map());
+          if (stair) model.cornerStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
+        case 'TCH_SECT_STAIR':
+        case 'TCH_SECT_MSTAIR':
+          model.sectStairs.push({ handle: record.handle });
+          break;
         case 'TCH_LANDFORM': {
           const reasons = new Map<string, number>();
           const landform = parseLandform(record, reasons);
@@ -911,7 +960,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
  * body is skipped, exactly like a refused record on the import path.
  */
 export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: SemanticsRow }[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.knownHandles = new Set<bigint>();
   model.wellDims = [];
   model.planOnlyAnnotations = [];
@@ -1015,7 +1064,13 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_WELLDIM') {
         model.wellDims?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_TEXT' || row.class === 'TCH_MTEXT' ||
-                 row.class === 'TCH_MTEXTNEW' || row.class === 'TCH_AXIS_LABEL') {
+                 row.class === 'TCH_MTEXTNEW' || row.class === 'TCH_AXIS_LABEL' ||
+                 row.class === 'TCH_COMPOSING' || row.class === 'TCH_COORD' ||
+                 row.class === 'TCH_DRAWINGNAME' || row.class === 'TCH_NORTHTHUMB' ||
+                 row.class === 'TCH_PROMPTMARK' || row.class === 'TCH_ERRORMSG' ||
+                 row.class === 'TCH_MULTILEADER' || row.class === 'TCH_RUPTURE' ||
+                 row.class === 'TCH_STAKE' || row.class === 'TCH_VPIPEDIM' ||
+                 row.class === 'TCH_TRENCHFITTING') {
         model.planOnlyAnnotations?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_DIMENSION2' || row.class === 'TCH_DIMENSION' ||
                  row.class === 'TCH_DIM' || row.class === 'TCH_RADIUSDIM' ||
@@ -1037,6 +1092,20 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_DOUBLEMULSTAIR') {
         const stair = doubleMulStairFromRow(row);
         if (stair) model.doubleMulStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_SCISSORSSTAIR') {
+        const stair = scissorsStairFromRow(row);
+        if (stair) model.scissorsStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_PARALLELSTAIR') {
+        const stair = parallelStairFromRow(row);
+        if (stair) model.parallelStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_RECTCORNERSTAIR') {
+        const stair = rectCornerStairFromRow(row);
+        if (stair) model.rectCornerStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_CORNERSTAIR') {
+        const stair = cornerStairFromRow(row);
+        if (stair) model.cornerStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_SECT_STAIR' || row.class === 'TCH_SECT_MSTAIR') {
+        model.sectStairs.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_LANDFORM') {
         const landform = landformFromRow(row);
         if (landform) model.landforms.push({ handle: entry.sourceHandle, data: landform });

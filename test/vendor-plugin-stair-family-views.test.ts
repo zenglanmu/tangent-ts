@@ -58,8 +58,8 @@ function parseFrame(frame: ArrayBuffer): ParsedFrame {
   return { status, applied, diagnostics, entities };
 }
 
-function fixtureFrame(className: string, handle: string): ArrayBuffer {
-  const path = new URL('../fixtures/generated/base14_pending.frames.txt', import.meta.url);
+function fixtureFrame(className: string, handle: string, file = 'base14_pending.frames.txt'): ArrayBuffer {
+  const path = new URL(`../fixtures/generated/${file}`, import.meta.url);
   const line = fs.readFileSync(path, 'utf8').split('\n')
     .find(entry => entry.startsWith(`SYMFRAME ${className} ${handle} `));
   assert.ok(line, `missing ${className} ${handle}`);
@@ -141,4 +141,111 @@ test('double multi stair plan and spatial match the native segment sets', () => 
   assert.ok(hasSegment(spatialSegments, [950, 150, 900], [1010, 150, 900]));
   assert.ok(hasSegment(spatialSegments, [950, -1200, -68], [1200, -1200, 812]));
   assert.ok(hasSegment(spatialSegments, [1140, -1050, 900], [1200, -1050, 780]));
+});
+
+
+test('scissors stair plan and spatial match the native segment sets', () => {
+  const frame = fixtureFrame('TCH_SCISSORSSTAIR', '155');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 29);
+  assert.ok(hasSegment(planSegments, [0, -600, 0], [0, -300, 0]));
+  assert.ok(hasSegment(planSegments, [1200, -450, 0], [1200, -450, 0]));
+  assert.ok(hasSegment(planSegments, [1140, -390, 0], [2460, -390, 0]));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  const spatialSegments = segmentsOf(spatial);
+  assert.equal(uniqueSegments(spatialSegments), 95);
+  assert.ok(hasSegment(spatialSegments, [0, -600, 0], [0, 0, 0]));
+  assert.ok(hasSegment(spatialSegments, [2430, -450, 878], [2430, -390, 758]));
+  assert.ok(hasSegment(spatialSegments, [2460, -420, 758], [2460, -420, 878]));
+});
+
+test('parallel stair plan and spatial match the native segment sets', () => {
+  const frame = fixtureFrame('TCH_PARALLELSTAIR', '265');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 19);
+  assert.ok(hasSegment(planSegments, [0, -1200, 0], [0, -900, 0]));
+  assert.ok(hasSegment(planSegments, [1140, -990, 0], [1260, -990, 0]));
+  assert.ok(hasSegment(planSegments, [1200, -1050, 0], [1200, -1050, 0]));
+  assert.ok(hasSegment(planSegments,
+    [-1.0044616980510016e+61, -900, 0], [1.0044616980510016e+61, -900, 0]));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  const spatialSegments = segmentsOf(spatial);
+  assert.equal(uniqueSegments(spatialSegments), 70);
+  assert.ok(hasSegment(spatialSegments, [1140, -1110, 802], [1140, -1110, 922]));
+  assert.ok(hasSegment(spatialSegments, [1140, -1110, 802], [1200, -1050, 802]));
+  assert.ok(hasSegment(spatialSegments, [2460, -1110, 922], [2460, -1020, 878]));
+});
+
+test('rect corner stair plan and spatial match the native segment sets', () => {
+  const frame = fixtureFrame('TCH_RECTCORNERSTAIR', '284');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 18);
+  assert.ok(hasSegment(planSegments, [0, -1500, 0], [0, -1200, 0]));
+  assert.ok(hasSegment(planSegments, [1219.6, -634.9406, 0], [1350, -669.8811, 0]));
+  assert.ok(hasSegment(planSegments, [1140, -1140, 0], [1500, -1140, 0]));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  const spatialSegments = segmentsOf(spatial);
+  assert.equal(uniqueSegments(spatialSegments), 86);
+  assert.ok(hasSegment(spatialSegments, [1500, -1200, 540], [1500, -1200, 760]));
+  assert.ok(hasSegment(spatialSegments, [0, -1500, -120], [0, -1200, 100]));
+  assert.ok(hasSegment(spatialSegments, [1140, -1140, 1132], [1500, -1140, 1550]));
+});
+
+test('corner stair plan and spatial match the native segment sets', () => {
+  const frame = fixtureFrame('TCH_CORNERSTAIR', '1e9');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 18);
+  assert.ok(hasSegment(planSegments, [-300, -1200, 0], [-300, -1050, 0]));
+  assert.ok(hasSegment(planSegments, [-300, 0, 0], [0, 0, 0]));
+  assert.ok(hasSegment(planSegments, [840, -1140, 0], [750, -1140, 0]));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  const spatialSegments = segmentsOf(spatial);
+  assert.equal(uniqueSegments(spatialSegments), 44);
+  assert.ok(hasSegment(spatialSegments, [-300, -1050, 780], [-240, -1050, 900]));
+  assert.ok(hasSegment(spatialSegments, [-150, -1200, 780], [-150, -1140, 900]));
+  assert.ok(hasSegment(spatialSegments, [900, -1200, 812], [900, -1050, 900]));
+});
+
+test('cross, triangle and multi stairs have no generated local geometry', () => {
+  for (const [className, handle] of [
+    ['TCH_CROSSSTAIR', '208'], ['TCH_TRIANGLESTAIR', '15c'], ['TCH_MULTISTAIR', '246'],
+  ] as const) {
+    const frame = fixtureFrame(className, handle);
+    const plan = parseFrame(decode(frame));
+    assert.equal(plan.applied, 0);
+    assert.equal(plan.entities.length, 0);
+    const spatial = parseFrame(decodeView(frame, 'spatial'));
+    assert.equal(spatial.entities.length, 0);
+  }
+});
+
+test('section stair and multi-section stair draw the native plan section lines', () => {
+  for (const [className, handle] of [
+    ['TCH_SECT_STAIR', '169'], ['TCH_SECT_MSTAIR', '161'],
+  ] as const) {
+    const frame = fixtureFrame(className, handle, 'base14_missing.frames.txt');
+    const plan = parseFrame(decode(frame));
+    assert.equal(plan.status, 0);
+    assert.equal(plan.applied, 1);
+    const segments = segmentsOf(plan);
+    assert.equal(uniqueSegments(segments), 49);
+    assert.ok(hasSegment(segments, [-1000, 0, 0], [-1000, 150, 0]));
+    assert.ok(hasSegment(segments, [-1175, 150, 0], [-1175, 1172.0312, 0]));
+    assert.ok(hasSegment(segments, [-1000, 1150, 0], [-3880, 2500, 0]));
+    assert.ok(hasSegment(segments, [-4880, 1500, 0], [-3880, 1500, 0]));
+    const spatial = parseFrame(decodeView(frame, 'spatial'));
+    assert.equal(spatial.entities.length, 0);
+  }
 });

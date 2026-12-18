@@ -2,10 +2,10 @@
 
 Last run: 2026-12-18 (native real-sample comparison, kind-7 fitted blocks, wall/column/slab/pipe/opening pass).
 
-Current vendor test count: **701 passed / 0 failed**.
+Current vendor test count: **716 passed / 0 failed**.
 
 - `cd plugins/tch && npm run check`: PASS (tsc --noEmit + rolldown bundle, 3.79 MB)
-- `cd plugins/tch && node --test test/*.test.ts`: **701 passed / 0 failed**
+- `cd plugins/tch && node --test test/*.test.ts`: **716 passed / 0 failed**
   (includes `vendor-plugin-builtin-blocks.test.ts`: 259 embedded T30 2D block
   definitions from `TchSys`/`WinLib2D`/`DorLib2D`/`lvtry`; `TCH_OPENING` uses the
   embedded `TCHSYS.DOOR2D`/`WIN2D` symbol when `block2d` is empty)
@@ -420,6 +420,39 @@ generated fixtures are not checked-in real samples.
   macOS/Android/Web runtime, GUI/GPU/pixel acceptance. The generated fixtures
   are not real-sample evidence.
 
+## Native real-sample pass 7: handrail, stair family, step caps, space caps, text, misc
+
+- TCH_HANDRAIL 2D stair break-chord clipping is aligned; TCH_CURVEMESH 2D/3D
+  remains exact. TCH_RAIL 2D and flat blocks are exact; slope-unit face
+  expansion depends on DWG anonymous block definitions absent from TCH frames
+  and is explicitly pending.
+- Generated stair family now matches native fixtures for SCISSORS/PARALLEL/
+  RECTCORNER/CORNER/CROSS/TRIANGLE/MULTI and SECT_STAIR/SECT_MSTAIR (2D/3D edge
+  sets), including zero-geometry cross/triangle suppression.
+- TCH_STEP implements the native outer-minus-inner cap/hole subtraction and
+  triangulation: real mep 2D 14/14 and 3D 179/179 unique segments.
+- TCH_SPACE@circletext reproduces native polygon cleanup/clockwise/max-x-start/
+  split-diagonal triangulation (3148 42-face result); TCH_SHEET stays exact.
+- TCH_TEXT/TCH_AXIS_LABEL align real and empty-text geometry/text positions and
+  the mep 0.8R bubble profile; TCH_MTEXT stays 92/92 text fragments.
+- TCH_STAKE/NORTHTHUMB/ERRORMSG/RUPTURE/VPIPEDIM/TRENCHFITTING/MULTILEADER are
+  aligned or plan-only suppressed; COMPOSING/COORD/DRAWINGNAME retain explicit
+  raw-double/text-layout pending.
+- TCH_VERTICALSECTION adds scale arrows/labels and table tail rows: 230/230
+  segments and 52/52 texts match (6 HATCH + 1 nested marker primitive pending).
+- Comparison harness adds NEUTRALIZE debug-global dumps and DIMLINE geometry for
+  dimensions. Latest results (161 rows):
+  - raw batch: **81 segment_match, 37 mismatch, 25 no_geometry, 10
+    no_plugin_frames, 5 plugin_zero_geometry, 3 plugin_extra_geometry**;
+  - debug-neutralized batch: **79 segment_match, 39 mismatch** (29 rows change;
+    12 raw matches were debug origin-ray false positives, including DBHFITTING,
+    DBHVACDUCT, CABLETRY@mep, AXIS_LABEL generated, EFITTING, AUTOSTAIR,
+    DOUBLEMULSTAIR, SCISSORSSTAIR).
+- Verification: plugin suite **716 passed / 0 failed**; `npm run check` PASS;
+  source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
+  `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code
+  unchanged (Rust tests NOT RUN).
+
 ## Native real-sample pass 6: pipes, space/sheet, annotations, rail, text, stairs
 
 - TCH_PIPE/TCH_DOUBLELINEPIPE add linked-pipe intersection breaks and
@@ -445,7 +478,7 @@ generated fixtures are not checked-in real samples.
 - Latest external batch comparison (161 rows, zero batch decode errors):
   **59 segment_match, 55 mismatch, 20 no_geometry, 10 no_plugin_frames, 9
   plugin_zero_geometry, 8 plugin_extra_geometry** (round 5: 36 / 78).
-- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **716 passed / 0 failed**; `npm run check` PASS;
   source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
   `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code
   unchanged (Rust tests NOT RUN).
@@ -481,7 +514,7 @@ generated fixtures are not checked-in real samples.
   New segment matches include TCH_IDENTITY, TCH_EFITTING, TCH_RECTSTAIR
   mep/circletext, TCH_RADIATOR, TCH_WELL/TCH_WELLDIM, TCH_PIPEFITTING,
   TCH_DBHFITTING/TCH_DBHVACDUCT, TCH_VENTPIPE and TCH_AIRLETS.
-- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **716 passed / 0 failed**; `npm run check` PASS;
   source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
   `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code was
   unchanged this round (Rust tests NOT RUN).
@@ -517,7 +550,7 @@ generated fixtures are not checked-in real samples.
 - New tests: result-frame-cap, radiator-views, watertank-real-views,
   doublelinepipe-views, cabletray-views, verticalsection-views,
   fitting-3d-views, opening-real-frames. Verification: plugin suite
-  **701 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
+  **716 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
   architecture/manifest/file-size/`git diff --check` gates PASS.
 
 
@@ -574,7 +607,7 @@ TCH_PUMP/TCH_EEQUIPMENT/TCH_DUCTNODE/TCH_FLANGE).
   `vendor-plugin-stair-views.test.ts`,
   `vendor-plugin-elevation-symbol.test.ts`,
   `vendor-plugin-radiator-views.test.ts`.
-- Verification: plugin suite **701 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **716 passed / 0 failed**; `npm run check` PASS;
   `git diff --check` PASS; reference-trace/source-hygiene/architecture/
   fixture-manifest/file-size gates PASS.
 

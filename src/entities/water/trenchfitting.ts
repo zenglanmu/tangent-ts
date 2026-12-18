@@ -35,9 +35,9 @@ export function parseTrenchFitting(record: VendorRecord, reasons: Map<string, nu
 }
 
 export function trenchFittingPrimitives(data: TrenchFittingData, reasons: Map<string, number>): Primitive[] {
-  const p = data.point; const size = 50;
-  return [
-    { kind: 0, points: [{ x: p.x - size, y: p.y, z: p.z }, { x: p.x + size, y: p.y, z: p.z }] },
-    { kind: 0, points: [{ x: p.x, y: p.y - size, z: p.z }, { x: p.x, y: p.y + size, z: p.z }] },
-  ];
+  // Fitting records are valid no-display entities: the connected trench owns
+  // the visible geometry in both plan and spatial passes.
+  void data;
+  void reasons;
+  return [];
 }

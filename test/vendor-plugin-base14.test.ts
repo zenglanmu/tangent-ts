@@ -280,7 +280,7 @@ test('generated missing-class fixtures decode without throwing and report header
       'TCH_PIPECANAL',
       'TCH_FIRE_EXTINGUISHER',
       'TCH_IDENTITY',
-      'TCH_Section',
+      'TCH_Section', 'TCH_SECT_STAIR', 'TCH_SECT_MSTAIR',
     ]);
     if (decodedNow.has(className)) {
       assert.equal(decodedView.getUint32(24, true), 0, `${className} decode status`);
@@ -1563,7 +1563,7 @@ test('base-14 TCH_CORNERSTAIR reads the corner-stair fields from the pending fix
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.cornerstair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
@@ -1587,10 +1587,9 @@ test('base-14 TCH_CROSSSTAIR reads the cross-stair fields from the pending fixtu
   const frame = frames('base14_pending.frames.txt').get('TCH_CROSSSTAIR');
   assert.ok(frame, 'missing base-14 TCH_CROSSSTAIR fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
+  assert.equal(decoded.applied, 0);
   assert.ok(decoded.diagnostics.some(line =>
-    line.startsWith('vendor.tch.crossstair_approx')));
+    line.startsWith('vendor.tch.crossstair_no_local_geometry')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1605,8 +1604,7 @@ test('base-14 TCH_CROSSSTAIR reads the cross-stair fields from the pending fixtu
     doubles5: [200, 120, 120], trailingByte: 0,
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
+  assert.equal(rebuilt.applied, 0);
 });
 
 test('base-14 TCH_RECTCORNERSTAIR reads the rect-corner-stair fields', () => {
@@ -1615,7 +1613,7 @@ test('base-14 TCH_RECTCORNERSTAIR reads the rect-corner-stair fields', () => {
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.rectcornerstair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
@@ -1640,10 +1638,9 @@ test('base-14 TCH_TRIANGLESTAIR reads the triangle-stair fields', () => {
   const frame = frames('base14_pending.frames.txt').get('TCH_TRIANGLESTAIR');
   assert.ok(frame, 'missing base-14 TCH_TRIANGLESTAIR fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
+  assert.equal(decoded.applied, 0);
   assert.ok(decoded.diagnostics.some(line =>
-    line.startsWith('vendor.tch.trianglestair_approx')));
+    line.startsWith('vendor.tch.trianglestair_no_local_geometry')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1658,8 +1655,7 @@ test('base-14 TCH_TRIANGLESTAIR reads the triangle-stair fields', () => {
     doubles5: [200, 120, 120], trailingByte: 0,
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
+  assert.equal(rebuilt.applied, 0);
 });
 
 test('base-14 TCH_PARALLELSTAIR reads the parallel-stair fields', () => {
@@ -1668,7 +1664,7 @@ test('base-14 TCH_PARALLELSTAIR reads the parallel-stair fields', () => {
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.parallelstair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
@@ -1694,7 +1690,7 @@ test('base-14 TCH_SCISSORSSTAIR reads the scissors-stair fields', () => {
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
   assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
+  assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.scissorsstair_approx')));
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
@@ -1827,7 +1823,7 @@ test('base-14 TCH_HEQUIPMENT reads the shared THDbEquipment base', () => {
 
 test('base-14 empty-body arch classes report no fields', () => {
   for (const className of [
-    'TCH_LAYOUTLEGEND', 'TCH_PARKINGSPACE', 'TCH_SECT_MSTAIR', 'TCH_SECT_STAIR',
+    'TCH_LAYOUTLEGEND', 'TCH_PARKINGSPACE',
   ]) {
     const frame = frames('base14_missing.frames.txt').get(className);
     assert.ok(frame, `missing base-14 ${className} fixture`);

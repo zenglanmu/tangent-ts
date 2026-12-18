@@ -16,6 +16,9 @@ import type { PipeData, PipeFittingData, PipePlanContext, PipePlanValve } from '
 import { parseWell } from '../entities/water/well.ts';
 import type { WellData } from '../entities/water/well.ts';
 import { parseWellDim, wellDimPrimitives } from '../entities/water/welldim.ts';
+import {
+  handRailPrimitives, handrailStairClipLines, parseHandRail,
+} from '../entities/architecture/handrail.ts';
 import { MAX_DIAGNOSTICS, RESULT_STATUS_OK, RESULT_STATUS_UNSUPPORTED } from '../abi/constants.ts';
 import { buildResult } from '../abi/result.ts';
 import { DECODERS } from './decoders.ts';
@@ -46,6 +49,9 @@ export function decodeRecords(
   const openings: Array<{ wall: bigint; cut: OpeningCut }> = [];
   const openingsByRecord = new Map<VendorRecord, OpeningData>();
   const working = records.map(unprotectRecord);
+  const handrailClips = working.some(record => record.className === 'TCH_HANDRAIL')
+    ? handrailStairClipLines(working)
+    : [];
   for (const record of working) {
     if (record.className === 'TCH_WALL') wallHandles.add(record.handle);
   }
@@ -211,6 +217,9 @@ export function decodeRecords(
           ? wellDimPrimitives(dim, reasons, dim.attachedWell !== undefined
             ? wellsByHandle.get(dim.attachedWell) : undefined)
           : null;
+      } else if (record.className === 'TCH_HANDRAIL') {
+        const rail = parseHandRail(record, reasons);
+        primitives = rail ? handRailPrimitives(rail, reasons, handrailClips) : null;
       } else {
         const decoder = DECODERS[record.className];
         if (decoder === undefined) {

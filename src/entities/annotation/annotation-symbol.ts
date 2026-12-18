@@ -18,7 +18,7 @@ const ATTACH_MIDDLE_LEFT = 4;
 const ATTACH_MIDDLE_CENTER = 5;
 const ATTACH_BOTTOM_LEFT = 7;
 const WIDE_HEIGHT = 0.96454;
-const DEFAULT_NORTH_TEXT = '\u5317'; // `TchNorthThumb::Text` default (data, i18n: 北)
+const DEFAULT_NORTH_TEXT = ''; // v1 records carry no label text; the marker still emits its text slot
 
 function isTruncated(error: unknown): boolean {
   return error instanceof Error && error.message === 'vendor.truncated';
@@ -465,36 +465,23 @@ export function buildNorthThumb(data: NorthThumbData, reasons: Map<string, numbe
   const r = data.radius * s;
   const ux = Math.cos(data.rotation);
   const uy = Math.sin(data.rotation);
-  const w = 1.5 * s;
   primitives.push({ kind: 3, cx: data.x, cy: data.y, cz: 0, radius: r });
 
   const tail = point(data.x - ux * r, data.y - uy * r);
   const tip = point(data.x + ux * r, data.y + uy * r);
-  // The ABI has no filled triangle: emit the closed outline and say so.
-  add(reasons, 'vendor.tch.arrow_outline_only', 1);
-  primitives.push({
-    kind: 0,
-    points: [
-      point(tail.x - uy * w, tail.y + ux * w),
-      point(tail.x + uy * w, tail.y - ux * w),
-      tip,
-      point(tail.x - uy * w, tail.y + ux * w),
-    ],
-  });
+  primitives.push({ kind: 0, points: [tail, tip] });
 
   const value = stripToggles(data.text);
-  const height = data.textHeight * s * (hasWideChar(value) ? WIDE_HEIGHT : 1.0);
-  if (hasVisibleText(value) && height > 0) {
-    primitives.push(text(
-      data.x + ux * (r + height),
-      data.y + uy * (r + height),
-      0,
-      height,
-      0,
-      value,
-      ATTACH_MIDDLE_CENTER,
-    ));
-  }
+  const height = data.textHeight * s;
+  primitives.push(text(
+    data.x + ux * (r + height),
+    data.y + uy * (r + height),
+    0,
+    height,
+    0,
+    value,
+    ATTACH_MIDDLE_CENTER,
+  ));
   return primitives;
 }
 

@@ -105,15 +105,9 @@ export function parseTriangleStair(
 }
 
 export function triangleStairPrimitives(
-  data: TriangleStairData,
+  _data: TriangleStairData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  bump(reasons, 'vendor.tch.trianglestair_approx');
-  return [{
-    kind: 0,
-    points: [
-      data.point,
-      { x: data.point.x + data.doubles2[0], y: data.point.y, z: data.point.z },
-    ],
-  }];
+  bump(reasons, 'vendor.tch.trianglestair_no_local_geometry');
+  return [];
 }

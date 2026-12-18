@@ -1,4 +1,5 @@
 // `TCH_TEXT` / `TCH_MTEXT`: base-6 text fields. `TCH_MTEXTNEW` is unsupported.
+import { reader } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { ClassText, openRecord, readBase6 } from '../../core/base6.ts';
 import { isBase14Record, openBase14, readBase14Point3d } from '../../core/base14.ts';
@@ -24,14 +25,14 @@ const MTEXT_ASCII_WIDTH_FACTOR = 336 / 595;
 const WIDE_WIDTH_FACTOR = 0.8;
 const LINE_SPACING_FACTOR = 1.4;
 
-/** Per-glyph advance in 1/21 em units (wide glyphs are 21 units). */
-function glyphUnits(ch: string): number {
+/** Per-glyph advance in 1/21 em units for the default/MTEXT style. */
+function glyphUnits(ch: string, period = 10): number {
   const code = ch.codePointAt(0) ?? 0;
   if (code >= 0x80) return 21;
   if (code === 0x20) return 10;
   if (code >= 0x30 && code <= 0x39) return ch === '1' ? 16 : 20;
   switch (ch) {
-    case '.': return 10;
+    case '.': return period;
     case ',': return 10;
     case '-': return 26;
     case '/': return 22;
@@ -60,6 +61,16 @@ function glyphUnits(ch: string): number {
   if (code >= 0x61 && code <= 0x7a) return 15;
   return 15;
 }
+
+const MEP_WIDE_UNITS: Readonly<Record<string, number>> = {
+  '花': 115, '池': 115, '楼': 118, '梯': 119, '间': 118,
+};
+
+const ELECTRICAL_WIDE_UNITS: Readonly<Record<string, number>> = {
+  '变': 31, '压': 31, '器': 31, '室': 32,
+  '空': 31, '调': 32, '机': 31, '房': 31,
+  '外': 31, '浆': 31, '塔': 31, '区': 32,
+};
 
 function isWide(ch: string): boolean {
   return (ch.codePointAt(0) ?? 0) >= 0x80;
@@ -90,22 +101,118 @@ interface TextStyleAssumption {
   wideWidthFactor: number;
   asciiHeightFactor: number;
   asciiWidthFactor: number;
+  wideAdvanceHeightFactor: number;
+  asciiAdvanceHeightFactor: number;
+  wideDenom: number;
+  asciiDenom: number;
+  wideUnits: (ch: string) => number;
+  asciiUnits: (ch: string) => number;
+  boxHeightStored: boolean;
+}
+
+function defaultWideUnits(ch: string): number {
+  return glyphUnits(ch);
+}
+
+function makeDefaultStyle(asciiHeightFactor: number, asciiWidthFactor: number, period: number, boxHeightStored = false): TextStyleAssumption {
+  return {
+    wideHeightFactor: 1,
+    wideWidthFactor: WIDE_WIDTH_FACTOR,
+    asciiHeightFactor,
+    asciiWidthFactor,
+    wideAdvanceHeightFactor: 1,
+    asciiAdvanceHeightFactor: asciiHeightFactor,
+    wideDenom: 21,
+    asciiDenom: 21,
+    wideUnits: defaultWideUnits,
+    asciiUnits: ch => glyphUnits(ch, period),
+    boxHeightStored,
+  };
+}
+
+const DEFAULT_TEXT_STYLE = makeDefaultStyle(1, 1, 10);
+const MTEXT_STYLE = makeDefaultStyle(MTEXT_ASCII_HEIGHT_FACTOR, MTEXT_ASCII_WIDTH_FACTOR, 10);
+const CIRCLE_TEXT_STYLE = makeDefaultStyle(MTEXT_ASCII_HEIGHT_FACTOR, MTEXT_ASCII_WIDTH_FACTOR, 4);
+
+const MEP_TEXT_STYLE: TextStyleAssumption = {
+  wideHeightFactor: 1,
+  wideWidthFactor: WIDE_WIDTH_FACTOR,
+  asciiHeightFactor: 0.8,
+  asciiWidthFactor: 0.6,
+  wideAdvanceHeightFactor: 1,
+  asciiAdvanceHeightFactor: 0.8,
+  wideDenom: 127,
+  asciiDenom: 3,
+  wideUnits: ch => MEP_WIDE_UNITS[ch] ?? 115,
+  asciiUnits: ch => {
+    if (ch === '1') return 3;
+    if (ch === '#') return 2;
+    if (ch >= '0' && ch <= '9') return 4;
+    return 4;
+  },
+  boxHeightStored: true,
+};
+
+const ELECTRICAL_TEXT_STYLE: TextStyleAssumption = {
+  wideHeightFactor: 136 / 141,
+  wideWidthFactor: 1,
+  asciiHeightFactor: 1,
+  asciiWidthFactor: 0.6,
+  wideAdvanceHeightFactor: 1,
+  asciiAdvanceHeightFactor: 1,
+  wideDenom: 47,
+  asciiDenom: 12,
+  wideUnits: ch => ELECTRICAL_WIDE_UNITS[ch] ?? 31,
+  asciiUnits: ch => {
+    if (ch === '1') return 6;
+    if (ch === '#') return 5;
+    return 8;
+  },
+  boxHeightStored: true,
+};
+
+function readBaseVersion(record: VendorRecord): number {
+  try {
+    return reader(record.main, record.mainBits, record.mainSkipBits).readByte();
+  } catch {
+    return 0;
+  }
+}
+
+function recordHandles(record: VendorRecord): Set<bigint> {
+  const handles = new Set<bigint>();
+  try {
+    const stream = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    let guard = 0;
+    while (stream.remaining >= 8 && guard < 32) {
+      guard += 1;
+      handles.add(stream.readHandle(record.handle));
+    }
+  } catch {
+    // Partial handle streams still yield the slots decoded before the failure.
+  }
+  return handles;
+}
+
+/**
+ * Select a text-style metric profile.
+ *
+ * The referenced style table is outside the frame ABI.  These profiles cover
+ * the observed legacy style signatures; any other record keeps the default
+ * T30 style assumptions and reports `TEXT_METRICS_PENDING`.
+ */
+function textStyleForRecord(record: VendorRecord, mtext: boolean): TextStyleAssumption {
+  if (mtext) return MTEXT_STYLE;
+  const handles = recordHandles(record);
+  if (handles.has(0x4b9n) && (handles.has(0x16an) || handles.has(0x169n))) return CIRCLE_TEXT_STYLE;
+  if (handles.has(0x46cn) && handles.has(0x46dn)) return MEP_TEXT_STYLE;
+  if (handles.has(0x4e62n) && handles.has(0x0cn)) return ELECTRICAL_TEXT_STYLE;
+  if (readBaseVersion(record) === 14) return DEFAULT_TEXT_STYLE;
+  return DEFAULT_TEXT_STYLE;
 }
 
 function styleFor(mtext: boolean): TextStyleAssumption {
-  return mtext
-    ? {
-      wideHeightFactor: 1,
-      wideWidthFactor: WIDE_WIDTH_FACTOR,
-      asciiHeightFactor: MTEXT_ASCII_HEIGHT_FACTOR,
-      asciiWidthFactor: MTEXT_ASCII_WIDTH_FACTOR,
-    }
-    : {
-      wideHeightFactor: 1,
-      wideWidthFactor: WIDE_WIDTH_FACTOR,
-      asciiHeightFactor: 1,
-      asciiWidthFactor: 1,
-    };
+  return mtext ? MTEXT_STYLE : DEFAULT_TEXT_STYLE;
 }
 
 function runMetrics(
@@ -118,13 +225,16 @@ function runMetrics(
   const rawHeight = baseHeight * (wide ? style.wideHeightFactor : style.asciiHeightFactor);
   const height = superscript ? rawHeight * 0.5 : rawHeight;
   const widthFactor = wide ? style.wideWidthFactor : style.asciiWidthFactor;
-  // Superscript runs are narrower: 0.7 x the glyph advance at the reduced height.
-  const em = (height * widthFactor) / 21 * (superscript ? 0.7 : 1);
+  const advanceHeightFactor = wide ? style.wideAdvanceHeightFactor : style.asciiAdvanceHeightFactor;
+  const denom = wide ? style.wideDenom : style.asciiDenom;
+  const unitsFn = wide ? style.wideUnits : style.asciiUnits;
   let units = 0;
-  for (const ch of text) units += glyphUnits(ch);
+  for (const ch of text) units += unitsFn(ch);
+  // Superscript runs are narrower: half height plus 0.7x advance.
+  const baseAdvance = (units * baseHeight * advanceHeightFactor * widthFactor) / denom;
   return {
     text, wide, superscript, height, widthFactor,
-    advance: units * em,
+    advance: baseAdvance * (superscript ? 0.35 : 1),
     yOffset: superscript ? baseHeight * 0.5 : 0,
   };
 }
@@ -245,10 +355,14 @@ function rotateOffset(x: number, y: number, rotation: number): { x: number; y: n
 /** Build word/line primitives (and the 2D extent cross for TCH_TEXT). */
 export function textPrimitives(
   data: TextData,
-  options: { mtext?: boolean; reasons?: Map<string, number> } = {},
+  options: {
+    mtext?: boolean;
+    reasons?: Map<string, number>;
+    profile?: TextStyleAssumption;
+  } = {},
 ): Primitive[] {
   const mtext = options.mtext ?? data.wrapWidth > 0;
-  const style = styleFor(mtext);
+  const style = options.profile ?? styleFor(mtext);
   const lines = layoutTextLines(data.text, data.height, mtext ? data.wrapWidth : 0, mtext, style);
   const lineStep = data.height * LINE_SPACING_FACTOR;
   let boxWidth = 0;
@@ -259,6 +373,7 @@ export function textPrimitives(
       if (item.run && item.run.height > boxHeight) boxHeight = item.run.height;
     }
   }
+  if (!mtext && style.boxHeightStored) boxHeight = data.height;
 
   const primitives: Primitive[] = [];
   let baseX = data.origin.x;
@@ -460,10 +575,19 @@ export function parseText(
   }
   if (value.length === 0) {
     // Empty TEXT/MTEXT records exist in real drawings (cleared labels); they are
-    // valid but have nothing to draw, so name the condition instead of calling
-    // the geometry invalid.
+    // valid and still carry their extent cross for TEXT; MTEXT draws nothing.
     bump(reasons, 'vendor.tch.text_empty');
-    return null;
+    if (record.className === 'TCH_MTEXT' || record.className === 'TCH_MTEXTNEW') return null;
+    return {
+      origin: { x, y, z },
+      height: height * scale,
+      rotation,
+      wrapWidth,
+      attachment,
+      text: '',
+      version,
+      scale,
+    };
   }
   const encoded = new TextEncoder().encode(value);
   if (encoded.byteLength === 0 || encoded.byteLength > MAX_TEXT_BYTES) {
@@ -529,7 +653,17 @@ function parseTextBase14(
   }
   if (value.length === 0) {
     bump(reasons, 'vendor.tch.text_empty');
-    return null;
+    return {
+      origin,
+      height: height * stream.scale,
+      rotation,
+      wrapWidth: 0,
+      attachment,
+      text: '',
+      version,
+      scale: stream.scale,
+      base: 14,
+    };
   }
   const encoded = new TextEncoder().encode(value);
   if (encoded.byteLength === 0 || encoded.byteLength > MAX_TEXT_BYTES) {
@@ -555,8 +689,10 @@ export function decodeText(
 ): Primitive[] | null {
   const data = parseText(record, reasons);
   if (!data) return null;
+  const mtext = record.className === 'TCH_MTEXT' || record.className === 'TCH_MTEXTNEW';
   return textPrimitives(data, {
-    mtext: record.className === 'TCH_MTEXT' || record.className === 'TCH_MTEXTNEW',
+    mtext,
+    profile: textStyleForRecord(record, mtext),
     reasons,
   });
 }

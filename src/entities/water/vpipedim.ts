@@ -81,11 +81,24 @@ export function parseVPipeDim(record: VendorRecord, reasons: Map<string, number>
 export function vPipeDimPrimitives(data: VPipeDimData, reasons: Map<string, number>): Primitive[] {
   const out: Primitive[] = [];
   const span = Math.hypot(data.turn.x - data.start.x, data.turn.y - data.start.y);
-  if (span > 1e-9) out.push({ kind: 0, points: [data.start, data.turn] });
+  if (span > 1e-9) out.push({ kind: 1, points: [data.start, data.turn] });
+  const scale = Number.isFinite(data.scale) && data.scale > 0 ? data.scale : 1;
+  const dl = Math.hypot(data.direction.x, data.direction.y);
+  const ux = dl > 1e-12 ? data.direction.x / dl : 1;
+  const uy = dl > 1e-12 ? data.direction.y / dl : 0;
+  const length = Math.max(0, data.first) * scale;
+  const end = { x: data.turn.x + ux * length, y: data.turn.y + uy * length, z: data.turn.z };
+  if (length > 1e-9) out.push({ kind: 1, points: [data.turn, end] });
   if (data.label) {
+    const height = 3.5 * scale;
+    const offset = 0.2 * height;
+    const rotation = Math.atan2(uy, ux);
+    bump(reasons, 'vendor.tch.vpipedim_pipe_serial_pending');
     out.push({
-      kind: 4, text: data.label, origin: { ...data.start },
-      height: 2.5, rotation: 0, wrapWidth: 0, attachment: 7,
+      kind: 4, text: data.label,
+      origin: { x: end.x - uy * offset, y: end.y + ux * offset, z: data.turn.z },
+      height, rotation: rotation < 0 ? rotation + Math.PI * 2 : rotation,
+      wrapWidth: 0, attachment: 9,
     });
   }
   if (out.length === 0) bump(reasons, 'vendor.tch.vpipedim_no_display');

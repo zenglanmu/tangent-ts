@@ -6,6 +6,7 @@
 import { bump } from '../../core/diagnostics.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
+import { reader } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { parseAxisLabel } from './dimension.ts';
 import type { AxisLabelData } from './dimension.ts';
@@ -90,16 +91,42 @@ function axisLabelUnits(label: string): number {
   return units;
 }
 
+interface AxisLabelStyle {
+  fitRatio: number;
+  labelUnits: (label: string) => number;
+}
+
+const CIRCLE_AXIS_STYLE: AxisLabelStyle = {
+  fitRatio: 0.7,
+  labelUnits: axisLabelUnits,
+};
+
+const MEP_AXIS_STYLE: AxisLabelStyle = {
+  fitRatio: 0.8,
+  labelUnits: label => ([...label].length * 21),
+};
+
+function axisStyleForRecord(record: VendorRecord): AxisLabelStyle {
+  try {
+    const baseVersion = reader(record.main, record.mainBits, record.mainSkipBits).readByte();
+    if (baseVersion === 5) return MEP_AXIS_STYLE;
+  } catch {
+    // Fall through to the default bubble style.
+  }
+  return CIRCLE_AXIS_STYLE;
+}
+
 /** Fit one label inside the axis bubble using the diagonal extents rule. */
 function addAxisLabelText(
   out: Primitive[],
   center: Point3,
   radius: number,
   label: string,
+  style: AxisLabelStyle,
 ): void {
   if (label.length === 0) return;
-  const fitRadius = 0.7 * radius;
-  const ratio = axisLabelUnits(label) / 21;
+  const fitRadius = style.fitRatio * radius;
+  const ratio = style.labelUnits(label) / 21;
   const height = (2 * fitRadius) / Math.sqrt(1 + ratio * ratio);
   const offset = (ratio * height) / 2;
   addText(
@@ -116,6 +143,7 @@ function addAxisLabelText(
 export function buildAxisLabelNative(
   data: AxisLabelData,
   reasons?: Map<string, number>,
+  style: AxisLabelStyle = CIRCLE_AXIS_STYLE,
 ): Primitive[] {
   const primitives: Primitive[] = [];
   const scale = data.scale;
@@ -212,7 +240,7 @@ export function buildAxisLabelNative(
           5,
         );
       } else {
-        addAxisLabelText(primitives, circleCenter, radius, axis.label);
+        addAxisLabelText(primitives, circleCenter, radius, axis.label, style);
       }
     }
   }
@@ -232,5 +260,5 @@ export function decodeAxisLabelNative(
 ): Primitive[] | null {
   const data = parseAxisLabel(record, reasons);
   if (!data) return null;
-  return buildAxisLabelNative(data, reasons);
+  return buildAxisLabelNative(data, reasons, axisStyleForRecord(record));
 }

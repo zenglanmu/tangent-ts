@@ -31,6 +31,10 @@ import { stepViewGeometry } from '../entities/architecture/step.ts';
 import { lineStairViewSegments, rectStairHandrailPending, rectStairViewSegments } from '../entities/architecture/stair.ts';
 import { autoStairSpatialSegments } from '../entities/architecture/autostair.ts';
 import { doubleMulStairSpatialSegments } from '../entities/architecture/doublemulstair.ts';
+import { scissorsStairSpatialSegments } from '../entities/architecture/scissorsstair.ts';
+import { parallelStairSpatialSegments } from '../entities/architecture/parallelstair.ts';
+import { rectCornerStairSpatialSegments } from '../entities/architecture/rectcornerstair.ts';
+import { cornerStairSpatialSegments } from '../entities/architecture/cornerstair.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
 import { railBlockPlacements, railPlacementPrimitive } from '../entities/architecture/rail.ts';
 import { waterTankShape2CoverBlocks } from './block-affine.ts';
@@ -1093,6 +1097,37 @@ export function renderSpatial(model: Model): SpatialResult {
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.scissorsStairs ?? []) {
+    const segments = scissorsStairSpatialSegments(stair.data);
+    if (segments.length === 0) { suppressed.add(stair.handle); continue; }
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.parallelStairs ?? []) {
+    const segments = parallelStairSpatialSegments(stair.data);
+    if (segments.length === 0) { suppressed.add(stair.handle); continue; }
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.rectCornerStairs ?? []) {
+    const segments = rectCornerStairSpatialSegments(stair.data);
+    if (segments.length === 0) { suppressed.add(stair.handle); continue; }
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.cornerStairs ?? []) {
+    const segments = cornerStairSpatialSegments(stair.data);
+    if (segments.length === 0) { suppressed.add(stair.handle); continue; }
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.sectStairs ?? []) {
+    suppressed.add(stair.handle);
   }
   for (const landform of model.landforms ?? []) {
     const segments = landformViewSegments(landform.data);

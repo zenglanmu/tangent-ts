@@ -35,8 +35,8 @@ import { parseCornerWindow, parseIndexPointer, parseSection } from '../../entiti
 import type { CornerWindowData, IndexPointerData, SectionData } from '../../entities/annotation/index-symbol.ts';
 import { parseInsight } from '../../entities/annotation/insight.ts';
 import type { InsightData } from '../../entities/annotation/insight.ts';
-import { parsePromptMark } from '../../entities/annotation/promptmark.ts';
-import type { PromptMarkData } from '../../entities/annotation/promptmark.ts';
+import { parseErrorMsg, parsePromptMark } from '../../entities/annotation/promptmark.ts';
+import type { ErrorMsgData, PromptMarkData } from '../../entities/annotation/promptmark.ts';
 import { parseSheet } from '../../entities/annotation/sheet.ts';
 import type { SheetData } from '../../entities/annotation/sheet.ts';
 import { parseSymmetry } from '../../entities/annotation/symmetry.ts';
@@ -333,6 +333,41 @@ export function promptMarkSemantics(
       type: data.type,
     },
     refs: [], base: 6, classVersion: data.version,
+  };
+}
+
+export function errorMsgSemantics(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ExtractedParams | null {
+  const data = parseErrorMsg(record, reasons);
+  if (!data) return null;
+  return {
+    status: 'ok', units: scaleUnits(data.scale),
+    params: {
+      type: data.type, shape: data.shape, text: data.text,
+      center: pointJson({ x: data.center.x, y: data.center.y, z: 0 }),
+      width: data.width, height: data.height, tail: data.tail,
+    },
+    refs: [], base: 4, classVersion: 3,
+  };
+}
+
+export function errorMsgFromRow(row: SemanticsRow): ErrorMsgData | null {
+  const params = asParams(row.params);
+  const center = pointFrom(params.center);
+  const width = numberFrom(params.width);
+  const height = numberFrom(params.height);
+  if (!center || width === null || height === null) return null;
+  return {
+    version: 3,
+    type: integerFrom(params.type) ?? 0,
+    shape: integerFrom(params.shape) ?? 0,
+    text: typeof params.text === 'string' ? params.text : '',
+    center: { x: center.x, y: center.y },
+    width, height,
+    tail: integerFrom(params.tail) ?? 0,
+    scale: unitScale(row.units),
   };
 }
 

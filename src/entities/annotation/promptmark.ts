@@ -106,3 +106,82 @@ export function promptMarkPrimitives(data: PromptMarkData): Primitive[] {
     text: label,
   }];
 }
+
+// `TCH_ERRORMSG` prompt marker. Version 3 stores
+// the message plus a 2D center point (raw doubles), rectangle size and flags;
+// shape 0 draws the native crossed rectangle.
+export interface ErrorMsgData {
+  version: number;
+  type: number;
+  shape: number;
+  text: string;
+  center: { x: number; y: number };
+  width: number;
+  height: number;
+  tail: number;
+  scale: number;
+}
+
+export function parseErrorMsg(
+  record: VendorRecord,
+  reasons: Map<string, number>,
+): ErrorMsgData | null {
+  const streams = openRecord(record);
+  const main = streams.main;
+  let scale: number;
+  try {
+    scale = readBase6(streams).scale;
+  } catch {
+    bump(reasons, 'vendor.tch.errormsg_header_mismatch');
+    return null;
+  }
+  const version = main.readByte();
+  if (version !== 3) {
+    bump(reasons, 'vendor.tch.errormsg_unsupported_version');
+    return null;
+  }
+  const type = main.readBitLong();
+  const shape = main.readByte();
+  let text = '';
+  try {
+    if (streams.text.reader.remaining >= 8) text = streams.text.next();
+  } catch {
+    bump(reasons, 'vendor.tch.errormsg_text');
+  }
+  const center = { x: main.readRawDouble(), y: main.readRawDouble() };
+  const width = main.readBitDouble();
+  const height = main.readBitDouble();
+  const extra = main.readBitDouble();
+  const tail = main.readBitShort();
+  if (main.remaining !== 0) {
+    bump(reasons, 'vendor.tch.errormsg_layout');
+    return null;
+  }
+  if (![center.x, center.y, width, height, extra].every(
+    value => Number.isFinite(value) && Math.abs(value) <= MAX_POINT_ABS,
+  ) || !(width > 0) || !(height > 0)) {
+    bump(reasons, 'vendor.tch.errormsg_geometry_invalid');
+    return null;
+  }
+  return { version, type, shape, text, center, width, height, tail, scale };
+}
+
+export function errorMsgPrimitives(data: ErrorMsgData, reasons: Map<string, number>): Primitive[] {
+  if (data.shape !== 0) {
+    bump(reasons, 'vendor.tch.errormsg_shape_pending');
+    return [];
+  }
+  const cx = data.center.x;
+  const cy = data.center.y;
+  const hw = data.width / 2;
+  const hh = data.height / 2;
+  const bl = { x: cx - hw, y: cy - hh, z: 0 };
+  const br = { x: cx + hw, y: cy - hh, z: 0 };
+  const tr = { x: cx + hw, y: cy + hh, z: 0 };
+  const tl = { x: cx - hw, y: cy + hh, z: 0 };
+  return [
+    { kind: 0, points: [bl, br, tr, tl, bl] },
+    { kind: 1, points: [bl, tr] },
+    { kind: 1, points: [tl, br] },
+  ];
+}

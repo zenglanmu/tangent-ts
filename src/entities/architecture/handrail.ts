@@ -15,6 +15,7 @@ import {
   buildSweepMeshPrimitives, offsetPolyline2d, sampleSweepPolyline,
 } from '../general/curve-mesh-plain.ts';
 import type { SweepShape } from '../general/curve-mesh-plain.ts';
+import { buildLineStair, parseLineStair } from './stair.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 
 export interface RailVertex extends Point3 {
@@ -37,6 +38,130 @@ export interface HandRailData {
 }
 
 interface Point2 { x: number; y: number }
+
+/** Straight cut chord of an overlapping stair break section. */
+export interface HandrailClipLine {
+  from: Point2;
+  to: Point2;
+  reverse: boolean;
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+}
+
+function clipLineForStair(record: VendorRecord): HandrailClipLine | null {
+  if (record.className !== 'TCH_LINESTAIR') return null;
+  let data;
+  try {
+    data = parseLineStair(record, new Map());
+  } catch {
+    return null;
+  }
+  if (!data) return null;
+  const mode2d = data.breakMode & 0xf;
+  if (mode2d !== 2 && mode2d !== 4) return null;
+  const ascent = ((data.groundFlags ?? 0) & 2) !== 0;
+  const length = (ascent ? data.steps : data.steps - 1) * data.tread;
+  const dir = data.rotation + Math.PI / 2;
+  const s0 = { x: data.x, y: data.y };
+  const s1 = {
+    x: data.x + Math.cos(data.rotation) * data.width,
+    y: data.y + Math.sin(data.rotation) * data.width,
+  };
+  const from = {
+    x: s0.x + Math.cos(dir) * data.breakStart * length,
+    y: s0.y + Math.sin(dir) * data.breakStart * length,
+  };
+  const to = {
+    x: s1.x + Math.cos(dir) * data.breakEnd * length,
+    y: s1.y + Math.sin(dir) * data.breakEnd * length,
+  };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let primitives: Primitive[] = [];
+  try {
+    primitives = buildLineStair(data);
+  } catch {
+    primitives = [];
+  }
+  for (const primitive of primitives) {
+    if (primitive.kind !== 0 && primitive.kind !== 1) continue;
+    for (const point of primitive.points) {
+      minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+    minX = Math.min(from.x, to.x); maxX = Math.max(from.x, to.x);
+    minY = Math.min(from.y, to.y); maxY = Math.max(from.y, to.y);
+  }
+  return { from, to, reverse: mode2d === 4, minX, maxX, minY, maxY };
+}
+
+/** Collect stair break chords that can clip handrail side polylines. */
+export function handrailStairClipLines(records: readonly VendorRecord[]): HandrailClipLine[] {
+  const clips: HandrailClipLine[] = [];
+  for (const record of records) {
+    const clip = clipLineForStair(record);
+    if (clip) clips.push(clip);
+  }
+  return clips;
+}
+
+function clipFirstPiece(points: readonly Point2[], clip: HandrailClipLine): Point2[] {
+  if (points.length < 2) return points.map(point => ({ ...point }));
+  const lx = clip.to.x - clip.from.x;
+  const ly = clip.to.y - clip.from.y;
+  const lineLength2 = lx * lx + ly * ly;
+  if (!(lineLength2 > 1e-18)) return points.map(point => ({ ...point }));
+  for (let index = 0; index + 1 < points.length; index += 1) {
+    const a = points[index];
+    const b = points[index + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const denom = dx * ly - dy * lx;
+    if (Math.abs(denom) <= 1e-12) continue;
+    const relativeX = a.x - clip.from.x;
+    const relativeY = a.y - clip.from.y;
+    const t = -(relativeX * ly - relativeY * lx) / denom;
+    if (t < -1e-9 || t > 1 + 1e-9) continue;
+    const hit = {
+      x: a.x + dx * t,
+      y: a.y + dy * t,
+    };
+    const u = ((hit.x - clip.from.x) * lx + (hit.y - clip.from.y) * ly) / lineLength2;
+    if (u < -1e-9 || u > 1 + 1e-9) continue;
+    const out = points.slice(0, index + 1).map(point => ({ ...point }));
+    const last = out[out.length - 1];
+    if (Math.hypot(last.x - hit.x, last.y - hit.y) > 1e-9) out.push(hit);
+    return out;
+  }
+  return points.map(point => ({ ...point }));
+}
+
+function clipSideByStair(points: readonly Point2[], clip: HandrailClipLine): Point2[] {
+  if (!clip.reverse) return clipFirstPiece(points, clip);
+  const reversed = [...points].reverse();
+  const clipped = clipFirstPiece(reversed, clip);
+  return clipped.reverse();
+}
+
+function boundsOverlap(
+  sides: readonly (readonly Point2[])[],
+  clip: HandrailClipLine,
+): boolean {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const side of sides) {
+    for (const point of side) {
+      minX = Math.min(minX, point.x); maxX = Math.max(maxX, point.x);
+      minY = Math.min(minY, point.y); maxY = Math.max(maxY, point.y);
+    }
+  }
+  if (!Number.isFinite(minX) || !Number.isFinite(minY)) return false;
+  const epsilon = 1e-6;
+  return minX <= clip.maxX + epsilon && maxX >= clip.minX - epsilon &&
+    minY <= clip.maxY + epsilon && maxY >= clip.minY - epsilon;
+}
 
 export function parseHandRail(
   record: VendorRecord,
@@ -160,12 +285,21 @@ function sideOffsets(data: HandRailData): [number, number] {
 export function handRailPrimitives(
   data: HandRailData,
   reasons: Map<string, number>,
+  clips: readonly HandrailClipLine[] = [],
 ): Primitive[] {
   if ((data.flags & 1) === 0) return [];
   const baseline = buildBaseline(data, reasons);
   if (baseline.length < 2) return [];
   const offsets = sideOffsets(data);
-  const sides = offsets.map(offset => offsetPolyline2d(baseline, data.closed, offset));
+  let sides = offsets.map(offset => offsetPolyline2d(baseline, data.closed, offset));
+  let stairClipped = false;
+  if (!data.closed && clips.length > 0) {
+    for (const clip of clips) {
+      if (!boundsOverlap(sides, clip)) continue;
+      sides = sides.map(side => clipSideByStair(side, clip));
+      stairClipped = true;
+    }
+  }
   const primitives: Primitive[] = [];
   for (const side of sides) {
     const points: Point3[] = side.map(point => ({ x: point.x, y: point.y, z: 0 }));
@@ -175,6 +309,16 @@ export function handRailPrimitives(
   if (!data.closed && sides[0].length >= 2 && sides[1].length >= 2) {
     const first = sides[0];
     const second = sides[1];
+    if (stairClipped) {
+      primitives.push({
+        kind: 1,
+        points: [
+          { x: second[0].x, y: second[0].y, z: 0 },
+          { x: first[0].x, y: first[0].y, z: 0 },
+        ],
+      });
+      return primitives;
+    }
     primitives.push({
       kind: 1,
       points: [
@@ -190,8 +334,7 @@ export function handRailPrimitives(
       ],
     });
   }
-  // Stair clipping of the side polylines needs the runtime hit-object list.
-  bump(reasons, 'vendor.tch.handrail_stair_clip_pending');
+  if (!stairClipped) bump(reasons, 'vendor.tch.handrail_stair_clip_pending');
   return primitives;
 }
 

@@ -105,15 +105,9 @@ export function parseCrossStair(
 }
 
 export function crossStairPrimitives(
-  data: CrossStairData,
+  _data: CrossStairData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  bump(reasons, 'vendor.tch.crossstair_approx');
-  return [{
-    kind: 0,
-    points: [
-      data.point,
-      { x: data.point.x + data.doubles2[0], y: data.point.y, z: data.point.z },
-    ],
-  }];
+  bump(reasons, 'vendor.tch.crossstair_no_local_geometry');
+  return [];
 }

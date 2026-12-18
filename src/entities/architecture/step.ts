@@ -463,17 +463,453 @@ function pushSegment(segments: Array<[Point3, Point3]>, from: Point3, to: Point3
   segments.push([from, to]);
 }
 
-function addSimpleCapDiagonals(
-  points: Point3[],
+// ---------------------------------------------------------------------------
+// Cap triangulation
+// ---------------------------------------------------------------------------
+
+const CAP_TOL = 1e-4;
+
+function capDistance(a: Point3, b: Point3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function capCross(a: Point3, b: Point3, c: Point3): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function capSame(a: Point3, b: Point3): boolean {
+  return Math.abs(a.x - b.x) < CAP_TOL &&
+    Math.abs(a.y - b.y) < CAP_TOL &&
+    Math.abs(a.z - b.z) < CAP_TOL;
+}
+
+function capDiffers(a: Point3, b: Point3): boolean {
+  return !capSame(a, b);
+}
+
+function capPointLineDistance(p: Point3, a: Point3, b: Point3): number {
+  const distance = Math.hypot(b.x - a.x, b.y - a.y);
+  if (distance < 1e-12) return capDistance(p, a);
+  return Math.abs(capCross(a, b, p)) / distance;
+}
+
+/** 0 = degenerate/collinear, 1 = left turn (cross > 0), 2 = right turn. */
+function capSide(a: Point3, b: Point3, c: Point3): number {
+  const dab = capDistance(a, b);
+  const dac = capDistance(a, c);
+  const dbc = capDistance(b, c);
+  if (dab <= CAP_TOL || dac <= CAP_TOL || dbc < CAP_TOL) return 0;
+  const cross = capCross(a, b, c);
+  const longest = Math.max(dab, dac, dbc);
+  if (Math.abs(cross) <= CAP_TOL * longest) return 0;
+  return cross > 0 ? 1 : 2;
+}
+
+function capSegmentIntersection(a: Point3, b: Point3, c: Point3, d: Point3): Point3 | null {
+  const d1 = capCross(a, b, c);
+  const d2 = capCross(a, b, d);
+  const d3 = capCross(c, d, a);
+  const d4 = capCross(c, d, b);
+  const eps = 1e-9;
+  const straddles = (x: number, y: number): boolean =>
+    (x > eps && y < -eps) || (x < -eps && y > eps);
+  if (!straddles(d1, d2) || !straddles(d3, d4)) return null;
+  const t = d1 / (d1 - d2);
+  return {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: a.z + (b.z - a.z) * t,
+  };
+}
+
+function capCleanCycle(items: Point3[]): Point3[] {
+  let out: Point3[] = [];
+  for (const point of items) {
+    if (out.length === 0 || !capSame(out[out.length - 1], point)) out.push(point);
+  }
+  if (out.length > 1 && capSame(out[0], out[out.length - 1])) out.pop();
+  let changed = true;
+  while (changed && out.length > 3) {
+    changed = false;
+    const res: Point3[] = [];
+    const count = out.length;
+    for (let index = 0; index < count; index += 1) {
+      const previous = out[(index - 1 + count) % count];
+      const current = out[index];
+      const next = out[(index + 1) % count];
+      if (capPointLineDistance(current, previous, next) <= CAP_TOL) {
+        changed = true;
+        continue;
+      }
+      res.push(current);
+    }
+    if (res.length >= 3) out = res;
+    else changed = false;
+  }
+  return out;
+}
+
+function capArea(points: Point3[]): number {
+  let area = 0;
+  for (let index = 0; index < points.length; index += 1) {
+    const a = points[index];
+    const b = points[(index + 1) % points.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area;
+}
+
+function capMostLeft(points: Point3[]): Point3[] {
+  if (points.length === 0) return points.slice();
+  let index = 0;
+  for (let candidate = 1; candidate < points.length; candidate += 1) {
+    if (points[candidate].x < points[index].x) index = candidate;
+  }
+  return [...points.slice(index), ...points.slice(0, index)];
+}
+
+function capReverseKeepHead(points: Point3[]): Point3[] {
+  if (points.length <= 2) return points.slice();
+  return [points[0], ...points.slice(1).reverse()];
+}
+
+function capInsideWedge(nodes: Point3[], index: number, target: Point3): boolean {
+  const count = nodes.length;
+  const current = nodes[index];
+  const previous = nodes[(index - 1 + count) % count];
+  const next = nodes[(index + 1) % count];
+  const turn = capSide(previous, current, next);
+  const first = capSide(previous, current, target);
+  const second = capSide(current, next, target);
+  if (turn === 1) {
+    if (first !== 1) return false;
+  } else if (first === 1) {
+    return true;
+  }
+  return second === 1;
+}
+
+function capCrossOtherEdges(nodes: Point3[], first: number, second: number): boolean {
+  const a = nodes[first];
+  const b = nodes[second];
+  for (let index = 0; index + 1 < nodes.length; index += 1) {
+    const hit = capSegmentIntersection(a, b, nodes[index], nodes[index + 1]);
+    if (hit && capDiffers(a, hit) && capDiffers(b, hit)) return true;
+  }
+  return false;
+}
+
+function capSuitableDivLine(nodes: Point3[], first: number, second: number): boolean {
+  if (!capInsideWedge(nodes, first, nodes[second])) return false;
+  if (!capInsideWedge(nodes, second, nodes[first])) return false;
+  return !capCrossOtherEdges(nodes, first, second);
+}
+
+function capSegmentCrossesBoundary(main: Point3[], from: Point3, to: Point3): boolean {
+  const count = main.length;
+  for (let index = 0; index < count; index += 1) {
+    const c = main[index];
+    const d = main[(index + 1) % count];
+    if (!capDiffers(c, from) || !capDiffers(c, to) ||
+        !capDiffers(d, from) || !capDiffers(d, to)) continue;
+    if (capSegmentIntersection(from, to, c, d)) return true;
+  }
+  return false;
+}
+
+function capFindDivideNode(main: Point3[], hole: Point3[]): number {
+  const count = main.length;
+  const holeHead = hole[0];
+  for (let index = 0; index < count; index += 1) {
+    const node = main[index];
+    if (!(node.x < holeHead.x || Math.abs(node.x - holeHead.x) < 1e-8)) continue;
+    const previous = main[(index - 1 + count) % count];
+    const next = main[(index + 1) % count];
+    const turn = capSide(previous, node, next);
+    const holeSide = capSide(previous, node, holeHead);
+    let mode: 'skip' | 'next' | 'check' = 'skip';
+    if (turn === 2) {
+      mode = holeSide === 2 ? 'next' : 'check';
+    } else {
+      mode = holeSide === 2 ? 'skip' : 'next';
+    }
+    if (mode === 'next') {
+      const nextSide = capSide(node, next, holeHead);
+      mode = nextSide === 2 ? 'skip' : 'check';
+    }
+    if (mode === 'check' && !capSegmentCrossesBoundary(main, node, holeHead)) return index;
+  }
+  return -1;
+}
+
+function capSpliceHole(main: Point3[], divideIndex: number, hole: Point3[]): Point3[] | null {
+  const mainList = [...main, main[0]];
+  const holeList = [...hole, hole[0]];
+  const dividePoint = main[divideIndex];
+  const merged: Point3[] = [];
+  let inserted = false;
+  for (const point of mainList) {
+    merged.push(point);
+    if (!inserted && point === dividePoint) {
+      for (const holePoint of holeList) merged.push(holePoint);
+      merged.push(point);
+      inserted = true;
+    }
+  }
+  if (!inserted) return null;
+  const cleaned = capCleanCycle(merged);
+  if (cleaned.length < 3) return null;
+  return capMostLeft(cleaned);
+}
+
+function capCutDown(polygon: Point3[]): { triangles: Array<[Point3, Point3, Point3]>; ok: boolean } {
+  const triangles: Array<[Point3, Point3, Point3]> = [];
+  let failed = false;
+  const cut = (items: Point3[]): void => {
+    const nodes = [...items, items[0]];
+    const count = nodes.length;
+    if (count < 4) return;
+    if (count === 4) {
+      triangles.push([nodes[0], nodes[1], nodes[2]]);
+      return;
+    }
+    let chosen: [number, number] | null = null;
+    for (let current = 0; current < count && chosen === null; current += 1) {
+      let candidate = current + 2;
+      if (candidate >= count) continue;
+      while (true) {
+        if (candidate === 0) break;
+        const previous = (current - 1 + count) % count;
+        if (candidate !== current && candidate !== previous &&
+            capSuitableDivLine(nodes, current, candidate)) {
+          chosen = [current, candidate];
+          break;
+        }
+        candidate = (candidate + 1) % count;
+      }
+    }
+    if (chosen === null) {
+      failed = true;
+      return;
+    }
+    const [from, to] = chosen;
+    const arc = (start: number, end: number): Point3[] => {
+      const out: Point3[] = [];
+      let index = start;
+      while (true) {
+        out.push(nodes[index]);
+        if (index === end) break;
+        index = (index + 1) % count;
+      }
+      return out;
+    };
+    const first = capCleanCycle(arc(from, to));
+    const second = capCleanCycle(arc(to, from));
+    if (first.length >= 3) cut(first);
+    if (second.length >= 3) cut(second);
+  };
+  cut(polygon);
+  return { triangles, ok: !failed && triangles.length > 0 };
+}
+
+function capTriangulate(
+  outer: Point3[],
+  holes: Point3[][],
+): { triangles: Array<[Point3, Point3, Point3]>; ok: boolean } {
+  let main = capCleanCycle(outer);
+  if (main.length < 3) return { triangles: [], ok: false };
+  main = capMostLeft(main);
+  if (capArea(main) < 0) main = capReverseKeepHead(main);
+  const preparedHoles: Point3[][] = [];
+  for (const rawHole of holes) {
+    let hole = capCleanCycle(rawHole);
+    if (hole.length < 3) return { triangles: [], ok: false };
+    hole = capMostLeft(hole);
+    if (capArea(hole) > 0) hole = capReverseKeepHead(hole);
+    preparedHoles.push(hole);
+  }
+  preparedHoles.sort((a, b) => capMostLeft(a)[0].x - capMostLeft(b)[0].x);
+  for (const hole of preparedHoles) {
+    const divide = capFindDivideNode(main, hole);
+    if (divide < 0) return { triangles: [], ok: false };
+    const merged = capSpliceHole(main, divide, hole);
+    if (!merged) return { triangles: [], ok: false };
+    main = merged;
+  }
+  return capCutDown(main);
+}
+
+function emitCapWireframe(
+  outer: Point3[],
+  holes: Point3[][],
   segments: Array<[Point3, Point3]>,
   pending: string[],
 ): void {
-  const unique = uniquePoints(points);
-  if (unique.length === 4) {
-    pushSegment(segments, unique[0], unique[2]);
-  } else if (unique.length > 4) {
+  const result = capTriangulate(outer, holes);
+  if (!result.ok) {
     pending.push('vendor.tch.step_cap_triangulation_pending');
+    return;
   }
+  for (const triangle of result.triangles) {
+    pushSegment(segments, triangle[0], triangle[1]);
+    pushSegment(segments, triangle[1], triangle[2]);
+    pushSegment(segments, triangle[2], triangle[0]);
+  }
+}
+
+interface CapDifferenceEdge {
+  start: Point3;
+  end: Point3;
+  intervals: Array<[number, number]>;
+}
+
+function capSubtractInterval(
+  intervals: Array<[number, number]>,
+  low: number,
+  high: number,
+): Array<[number, number]> {
+  if (high <= low) return intervals;
+  const result: Array<[number, number]> = [];
+  for (const [from, to] of intervals) {
+    if (high <= from || low >= to) {
+      result.push([from, to]);
+      continue;
+    }
+    if (low - from > 1e-9) result.push([from, low]);
+    if (to - high > 1e-9) result.push([high, to]);
+  }
+  return result;
+}
+
+/** Boundary loops of `outer` minus `inner` when the rings only touch/overlap. */
+function capDifferenceLoops(outer: Point3[], inner: Point3[]): Point3[][] {
+  const outerEdges: CapDifferenceEdge[] = [];
+  const innerEdges: CapDifferenceEdge[] = [];
+  const build = (points: Point3[], target: CapDifferenceEdge[]): void => {
+    for (let index = 0; index < points.length; index += 1) {
+      target.push({
+        start: points[index],
+        end: points[(index + 1) % points.length],
+        intervals: [[0, 1]],
+      });
+    }
+  };
+  build(outer, outerEdges);
+  build(inner, innerEdges);
+  for (const first of outerEdges) {
+    const dx = first.end.x - first.start.x;
+    const dy = first.end.y - first.start.y;
+    const length = Math.hypot(dx, dy);
+    if (length < 1e-12) continue;
+    const ux = dx / length;
+    const uy = dy / length;
+    for (const second of innerEdges) {
+      const ex = second.end.x - second.start.x;
+      const ey = second.end.y - second.start.y;
+      const innerLength = Math.hypot(ex, ey);
+      if (innerLength < 1e-12) continue;
+      const vx = ex / innerLength;
+      const vy = ey / innerLength;
+      if (Math.abs(ux * vy - uy * vx) > 1e-6) continue;
+      if (capPointLineDistance(second.start, first.start, first.end) > CAP_TOL ||
+          capPointLineDistance(second.end, first.start, first.end) > CAP_TOL) continue;
+      const s0 = (second.start.x - first.start.x) * ux + (second.start.y - first.start.y) * uy;
+      const s1 = (second.end.x - first.start.x) * ux + (second.end.y - first.start.y) * uy;
+      const low = Math.max(0, Math.min(s0, s1));
+      const high = Math.min(length, Math.max(s0, s1));
+      if (high - low <= CAP_TOL) continue;
+      first.intervals = capSubtractInterval(first.intervals, low / length, high / length);
+      const pLow = { x: first.start.x + ux * low, y: first.start.y + uy * low, z: first.start.z };
+      const pHigh = { x: first.start.x + ux * high, y: first.start.y + uy * high, z: first.start.z };
+      const t0 = ((pLow.x - second.start.x) * vx + (pLow.y - second.start.y) * vy) / innerLength;
+      const t1 = ((pHigh.x - second.start.x) * vx + (pHigh.y - second.start.y) * vy) / innerLength;
+      second.intervals = capSubtractInterval(
+        second.intervals,
+        Math.max(0, Math.min(t0, t1)),
+        Math.min(1, Math.max(t0, t1)),
+      );
+    }
+  }
+  interface CapGraphVertex {
+    point: Point3;
+    edges: number[];
+  }
+  const vertices: CapGraphVertex[] = [];
+  const findOrAdd = (point: Point3): number => {
+    for (let index = 0; index < vertices.length; index += 1) {
+      if (capSame(vertices[index].point, point)) return index;
+    }
+    vertices.push({ point: { ...point }, edges: [] });
+    return vertices.length - 1;
+  };
+  const edges: Array<[number, number]> = [];
+  const addEdge = (from: Point3, to: Point3): void => {
+    if (capDistance(from, to) <= CAP_TOL) return;
+    const start = findOrAdd(from);
+    const end = findOrAdd(to);
+    if (start === end) return;
+    for (const existing of vertices[start].edges) {
+      const [a, b] = edges[existing];
+      if ((a === start && b === end) || (a === end && b === start)) return;
+    }
+    const index = edges.length;
+    edges.push([start, end]);
+    vertices[start].edges.push(index);
+    vertices[end].edges.push(index);
+  };
+  for (const group of [outerEdges, innerEdges]) {
+    for (const edge of group) {
+      const dx = edge.end.x - edge.start.x;
+      const dy = edge.end.y - edge.start.y;
+      const dz = edge.end.z - edge.start.z;
+      for (const [from, to] of edge.intervals) {
+        if (to - from <= 1e-9) continue;
+        addEdge(
+          {
+            x: edge.start.x + dx * from,
+            y: edge.start.y + dy * from,
+            z: edge.start.z + dz * from,
+          },
+          {
+            x: edge.start.x + dx * to,
+            y: edge.start.y + dy * to,
+            z: edge.start.z + dz * to,
+          },
+        );
+      }
+    }
+  }
+  const used = new Array<boolean>(edges.length).fill(false);
+  const loops: Point3[][] = [];
+  for (let seed = 0; seed < edges.length; seed += 1) {
+    if (used[seed]) continue;
+    const [startVertex, secondVertex] = edges[seed];
+    used[seed] = true;
+    const loop: Point3[] = [{ ...vertices[startVertex].point }];
+    let current = secondVertex;
+    loop.push({ ...vertices[current].point });
+    let closed = current === startVertex;
+    for (let guard = 0; guard < edges.length + 2 && !closed; guard += 1) {
+      let nextEdge = -1;
+      for (const candidate of vertices[current].edges) {
+        if (!used[candidate]) {
+          nextEdge = candidate;
+          break;
+        }
+      }
+      if (nextEdge < 0) break;
+      used[nextEdge] = true;
+      const [a, b] = edges[nextEdge];
+      current = a === current ? b : a;
+      if (current === startVertex) {
+        closed = true;
+        break;
+      }
+      loop.push({ ...vertices[current].point });
+    }
+    if (closed && loop.length >= 3) loops.push(loop);
+  }
+  return loops;
 }
 
 export function stepViewGeometry(data: StepData): StepViewGeometry {
@@ -507,7 +943,9 @@ export function stepViewGeometry(data: StepData): StepViewGeometry {
     for (const point of open) {
       pushSegment(segments, point, { x: point.x, y: point.y, z: elevation - height });
     }
-    if (level === 0 && topCap) addSimpleCapDiagonals(open, segments, pending);
+    if (level === 0 && topCap) {
+      emitCapWireframe(uniquePoints(open), [], segments, pending);
+    }
     const nextElevation = elevation - height;
     if (level + 1 < stepCount) {
       const next = offsetPolygon(current, flags, offset, nextElevation);
@@ -516,13 +954,27 @@ export function stepViewGeometry(data: StepData): StepViewGeometry {
         elevation = nextElevation;
         break;
       }
-      pending.push('vendor.tch.step_cap_triangulation_pending');
+      const currentRing = uniquePoints(tessellateOutline(current, nextElevation));
+      const nextRing = uniquePoints(tessellateOutline(next, nextElevation));
+      if (flags === 0) {
+        if (offset > 0) emitCapWireframe(nextRing, [currentRing], segments, pending);
+        else emitCapWireframe(currentRing, [nextRing], segments, pending);
+      } else {
+        const outerRing = offset > 0 ? nextRing : currentRing;
+        const innerRing = offset > 0 ? currentRing : nextRing;
+        const loops = capDifferenceLoops(outerRing, innerRing);
+        if (loops.length === 1) {
+          emitCapWireframe(loops[0], [], segments, pending);
+        } else {
+          pending.push('vendor.tch.step_cap_triangulation_pending');
+        }
+      }
       current = next;
       elevation = nextElevation;
     } else {
       if (bottomCap) {
         const bottomOpen = tessellateOutline(current, nextElevation);
-        addSimpleCapDiagonals(bottomOpen, segments, pending);
+        emitCapWireframe(uniquePoints(bottomOpen), [], segments, pending);
       }
       elevation = nextElevation;
     }
