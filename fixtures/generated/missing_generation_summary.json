@@ -1,0 +1,259 @@
+{
+  "format": "yacr tch generated missing-class fixture summary v1",
+  "generator": "YacrTchGen.arx on AutoCAD 2016 + T30 V1.0 TArch30V1 (via Annot; default AcRxClass::create() instances)",
+  "note": "generated artifacts, not real samples; one global-format-21 save per class, extracted with ONLY_FRAMES=1 dwgdump; TCH_FIRE_EXTINGUISHER/TCH_PARKING/TCH_PARKINGSPACE/TCH_VERTICALSECTION_FEED saved as HIDDEN block definitions because model-space default instances hung or crashed",
+  "classes": {
+    "TCH_ARCROAD": {
+      "status": "frame",
+      "dwg_bytes": 20363,
+      "sha256": "887a05b2a2444b85cc24bbb9f444b75633133d20e0fd5e4c02ed9da30d44790e",
+      "frames": 1
+    },
+    "TCH_CABLEDIM": {
+      "status": "frame",
+      "dwg_bytes": 20523,
+      "sha256": "8e83ff3722898d0eb67a009cdc641cb571b96337d2b1790a59fb49623b00bbf9",
+      "frames": 1
+    },
+    "TCH_CEILINGSCREEN": {
+      "status": "frame",
+      "dwg_bytes": 30976,
+      "sha256": "3cac8ddf5252598cec69d4255ecab09ee442665cbf2427ed54e0b43093d04184",
+      "frames": 1
+    },
+    "TCH_DBEQUIPMENTBASE": {
+      "status": "frame",
+      "dwg_bytes": 32527,
+      "sha256": "222a564f9e784601297a39c462a005afae5e84b244552609f13582b9975e6b06",
+      "frames": 1
+    },
+    "TCH_DBFITTINGBASE": {
+      "status": "frame",
+      "dwg_bytes": 32527,
+      "sha256": "3c0c04efe1a67666d239083213b3bd428aeffde10f4392a810181ea258e3ca90",
+      "frames": 1
+    },
+    "TCH_DBPARTBASE": {
+      "status": "frame",
+      "dwg_bytes": 32527,
+      "sha256": "67543626cf90720a59ca342a71304391208544294a2784d92fb2409b089e95ce",
+      "frames": 1
+    },
+    "TCH_DOUBLELINEPIPEREDUCER": {
+      "status": "frame",
+      "dwg_bytes": 34405,
+      "sha256": "3dc1135ff245578f32136c4a3bc95f8b5ea6e7b02553513aed8c06df3ba53b39",
+      "frames": 1
+    },
+    "TCH_EQUIPDIM2": {
+      "status": "frame",
+      "dwg_bytes": 31060,
+      "sha256": "bba4fbf6e4aac7b6401388317f617b9e9fd0ec6fa4f6fa38411b60e4b63c6511",
+      "frames": 1
+    },
+    "TCH_EQUIPMENTDIM": {
+      "status": "frame",
+      "dwg_bytes": 21292,
+      "sha256": "e930b4fb3b310f9d405d38c497d00c52955e49171bb53876c805675631bf3cd7",
+      "frames": 1
+    },
+    "TCH_EQURELATIVEDIM": {
+      "status": "frame",
+      "dwg_bytes": 32527,
+      "sha256": "dc3a72f3ac0f594d2719d993b9f43ee838d16b8f6b0efcf9125c68fc1601908c",
+      "frames": 1
+    },
+    "TCH_ESTRM": {
+      "status": "generation_failed",
+      "reason": "autocad_stall"
+    },
+    "TCH_FAN": {
+      "status": "frame",
+      "dwg_bytes": 32474,
+      "sha256": "beae51d05985cd0791f4004b97ab576de74f20a3dc3ac9acafc37a9bece060d1",
+      "frames": 1
+    },
+    "TCH_FANCOIL": {
+      "status": "frame",
+      "dwg_bytes": 32474,
+      "sha256": "a4d41df83607c3e6a77d1bc2b2ff704178d811f3f74dfdd4214399bf0472f759",
+      "frames": 1
+    },
+    "TCH_FIRE_EXTINGUISHER": {
+      "status": "frame",
+      "dwg_bytes": 33073,
+      "sha256": "21a2a65e5d42ac8371c120f5dac6b675f93ce2320f46404edd54ab6ed718c5f9",
+      "frames": 1
+    },
+    "TCH_FLOORPIPE": {
+      "status": "frame",
+      "dwg_bytes": 33101,
+      "sha256": "1f3d0d6924ec1bbc828af982847507e4596ade1ba07b23a5eb9be933c3711d85",
+      "frames": 1
+    },
+    "TCH_GROUPIDCONFIG": {
+      "status": "no_entity_frame",
+      "dwg_bytes": 20909,
+      "sha256": "a30b812f8644a7822bc96a7f41c858be31f8d223afb8f5f4d079cb6ed0a4d71a",
+      "frames": 0
+    },
+    "TCH_HEQUIPMENT": {
+      "status": "frame",
+      "dwg_bytes": 33101,
+      "sha256": "111c7f0e857ceba459a9c2a39c6c471daac2b83a394e523209427b2c9ba91a3b",
+      "frames": 1
+    },
+    "TCH_HVACDIMENSIONEX": {
+      "status": "frame",
+      "dwg_bytes": 21451,
+      "sha256": "0bcacddcc4232aaec472d77c900b7511d6854ca3793cd3e267b2f709ae7bf916",
+      "frames": 1
+    },
+    "TCH_IDDOT": {
+      "status": "frame",
+      "dwg_bytes": 32335,
+      "sha256": "6b22388639237e200aca45db1b3f19daf9a3783d49efe670e59eab47a4476098",
+      "frames": 1
+    },
+    "TCH_IDENTITY": {
+      "status": "frame",
+      "dwg_bytes": 32339,
+      "sha256": "9f609519765e8c38e86894813a3e7086afa00726a1bb19e2612c51ade64c56e9",
+      "frames": 1
+    },
+    "TCH_IDPROCESSLINE": {
+      "status": "frame",
+      "dwg_bytes": 32339,
+      "sha256": "1822831dd15d8258a893e30c9a6c4e8550dd8d161d1f4efc3bb30c7f973f6ec7",
+      "frames": 1
+    },
+    "TCH_INDEXINSIGHT": {
+      "status": "frame",
+      "dwg_bytes": 31335,
+      "sha256": "e17571ae0dc1b79be4a56b586e43176643774871950f6ae847e98dd8b80b9688",
+      "frames": 1
+    },
+    "TCH_INTERFACESOBJ": {
+      "status": "frame",
+      "dwg_bytes": 31335,
+      "sha256": "3ece5694f8ea0ca0a12a6f0271b14326f9a00bac88d468f1b81818c9ae91005e",
+      "frames": 1
+    },
+    "TCH_LAYOUTLEGEND": {
+      "status": "frame",
+      "dwg_bytes": 20139,
+      "sha256": "a2739e4a8c670cdde647150eeeee6b0bc1420c5fe28d9b39cabb95d837cc62a2",
+      "frames": 1
+    },
+    "TCH_LINEROAD": {
+      "status": "frame",
+      "dwg_bytes": 30828,
+      "sha256": "1e98235b35d19747f6fe17dfa7bea55897e3fb7d4e5c0eb5ca768014d0d9e735",
+      "frames": 1
+    },
+    "TCH_MIX_ROAD": {
+      "status": "generation_failed",
+      "reason": "autocad_save_hang"
+    },
+    "TCH_PARKING": {
+      "status": "frame",
+      "dwg_bytes": 20267,
+      "sha256": "49527752b1e7330472d563603d00d9ba589815ce7df590cf5027481ba1723eca",
+      "frames": 1
+    },
+    "TCH_PARKINGSPACE": {
+      "status": "frame",
+      "dwg_bytes": 20266,
+      "sha256": "054dcdd23fb2dc0423c06f41b31abcd1f9a636a4a635d15b68e708f104d891a7",
+      "frames": 1
+    },
+    "TCH_PIPEATTACHMENT": {
+      "status": "frame",
+      "dwg_bytes": 20171,
+      "sha256": "7fcba936f7d718b26cd96e240f08fb7e49e1ec25bda31c6b68a9497ab2820eea",
+      "frames": 1
+    },
+    "TCH_PIPEBASE": {
+      "status": "generation_failed",
+      "reason": "autocad_rpc_serverfault"
+    },
+    "TCH_PIPECANAL": {
+      "status": "frame",
+      "dwg_bytes": 20651,
+      "sha256": "5ea073a3837ee6e6e2f4fb5e0a45bd0f3656f3fb8078079ec0583a3778dcc581",
+      "frames": 1
+    },
+    "TCH_PIPENODE": {
+      "status": "frame",
+      "dwg_bytes": 20268,
+      "sha256": "1583494c2dd2fb9b4704e1ed43ad97938a8f41cd74a467c27f2afa2c182de1af",
+      "frames": 1
+    },
+    "TCH_PIPEPROTOTYPE": {
+      "status": "frame",
+      "dwg_bytes": 30954,
+      "sha256": "5c7034e71be7c3a40abf5f135dabaf8000b825a374966d18bef68df2fb0b94ca",
+      "frames": 1
+    },
+    "TCH_PSCONFIG": {
+      "status": "no_entity_frame",
+      "dwg_bytes": 30954,
+      "sha256": "adb5433c7778fa1353d19ab085b148c5e7449b61dd38c21b63f260db7c462d47",
+      "frames": 0
+    },
+    "TCH_ROAD": {
+      "status": "frame",
+      "dwg_bytes": 20140,
+      "sha256": "81f474952c4808f8bbcf3f9ccd208c76d338bac02b420a3965aec6b74747a595",
+      "frames": 1
+    },
+    "TCH_SECT_MSTAIR": {
+      "status": "frame",
+      "dwg_bytes": 20522,
+      "sha256": "56f71e3fd1c23dd92ca75f9e902c011e4d32eae817adaadf8371bd379a140438",
+      "frames": 1
+    },
+    "TCH_SECT_STAIR": {
+      "status": "frame",
+      "dwg_bytes": 30976,
+      "sha256": "19ed071678b264c18b3bc5dd533d98b16f2ca7f328cf7e571761db64b06adf60",
+      "frames": 1
+    },
+    "TCH_SMOKECONTROLZONE": {
+      "status": "frame",
+      "dwg_bytes": 32339,
+      "sha256": "3127cbbd4947b5216a8c8c905043aab5fd2f58419fc959716b56c257a1839876",
+      "frames": 1
+    },
+    "TCH_SUMPPIT": {
+      "status": "frame",
+      "dwg_bytes": 30954,
+      "sha256": "a59a58e540e45d9fbb2a7548eec33d34c7a235f4e99a7d6f956536822b2004a5",
+      "frames": 1
+    },
+    "TCH_Section": {
+      "status": "frame",
+      "dwg_bytes": 30976,
+      "sha256": "b0d018b9ce94be172b6628314e2026ac52cf65abd28b645c0b2ca9a65d36edee",
+      "frames": 1
+    },
+    "TCH_UNDERLYINGSURFACE": {
+      "status": "frame",
+      "dwg_bytes": 30954,
+      "sha256": "f0c1c8f654b61da96e726a23c9e1e673095524bb10f02cef571f6cd8d4b2f938",
+      "frames": 1
+    },
+    "TCH_VERTICALSECTION_FEED": {
+      "status": "frame",
+      "dwg_bytes": 20748,
+      "sha256": "8107beddae803ab0e15930ce207cc6bdfbfb88a88cd500e6eceb1514341760e0",
+      "frames": 1
+    },
+    "TCH_WATERALLOT": {
+      "status": "frame",
+      "dwg_bytes": 20427,
+      "sha256": "b9e6f7fda2b34860aa220fb4f15a79e7d2debea02b718625b6f578c065421a14",
+      "frames": 1
+    }
+  }
+}

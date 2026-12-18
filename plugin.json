@@ -1,0 +1,8 @@
+{
+  "id": "tch",
+  "name": "Tianzheng TCH",
+  "version": "0.1.0",
+  "abi": 1,
+  "kind": "decoder",
+  "entry": "tch.js"
+}

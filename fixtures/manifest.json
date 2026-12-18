@@ -1,0 +1,140 @@
+{
+  "format": "TCH frame fixtures v1",
+  "frameFormat": "SYMFRAME <class> <handle-hex> <frame-hex>",
+  "files": {
+    "electrical.frames.txt": {
+      "frames": 1406,
+      "classes": {
+        "TCH_CABLETRY": 555,
+        "TCH_COLUMN": 80,
+        "TCH_CURVEMESH": 1,
+        "TCH_EEQUIPMENT": 436,
+        "TCH_EFITTING": 219,
+        "TCH_OPENING": 28,
+        "TCH_RECTSTAIR": 1,
+        "TCH_TEXT": 9,
+        "TCH_TRENCH": 1,
+        "TCH_TRENCHFITTING": 2,
+        "TCH_WALL": 74
+      }
+    },
+    "hvac-vent.frames.txt": {
+      "frames": 172,
+      "classes": {
+        "TCH_AIRLETS": 32,
+        "TCH_DUCTNODE": 64,
+        "TCH_MULTILEADER": 1,
+        "TCH_PIPEVALVE": 11,
+        "TCH_VENTPIPE": 64
+      }
+    },
+    "mep.frames.txt": {
+      "frames": 1669,
+      "classes": {
+        "TCH_ARROW": 12,
+        "TCH_AXIS_LABEL": 12,
+        "TCH_CABLETRY": 20,
+        "TCH_COLUMN": 99,
+        "TCH_CURVEMESH": 8,
+        "TCH_DBHEQUIPMENT": 28,
+        "TCH_DBHFITTING": 198,
+        "TCH_DBHVACDUCT": 84,
+        "TCH_DIMENSION2": 48,
+        "TCH_EFITTING": 10,
+        "TCH_ELEVATION": 15,
+        "TCH_EQUIPMENT": 127,
+        "TCH_HANDRAIL": 20,
+        "TCH_LINESTAIR": 8,
+        "TCH_OPENING": 199,
+        "TCH_PIPE": 241,
+        "TCH_PIPEFITTING": 117,
+        "TCH_PIPEVALVE": 4,
+        "TCH_RADIATOR": 8,
+        "TCH_RAIL": 8,
+        "TCH_RECTSTAIR": 4,
+        "TCH_SLAB": 12,
+        "TCH_SPACE": 44,
+        "TCH_STEP": 12,
+        "TCH_SYMB_SECTION": 4,
+        "TCH_TEXT": 27,
+        "TCH_VPIPEDIM": 8,
+        "TCH_WALL": 284,
+        "TCH_WALL_PATCH": 8
+      }
+    },
+    "radiator.frames.txt": {
+      "frames": 378,
+      "classes": {
+        "TCH_RADIATOR": 378
+      }
+    },
+    "water-pump.frames.txt": {
+      "frames": 78,
+      "classes": {
+        "TCH_DIMENSION": 1,
+        "TCH_DOUBLELINEPIPE": 12,
+        "TCH_FLANGE": 9,
+        "TCH_PIPE": 8,
+        "TCH_PIPEFITTING": 8,
+        "TCH_PIPEVALVE": 30,
+        "TCH_PUMP": 6,
+        "TCH_SYMB_SECTION": 2,
+        "TCH_WATERTANK": 2
+      }
+    },
+    "water-well.frames.txt": {
+      "frames": 804,
+      "classes": {
+        "TCH_PIPE": 324,
+        "TCH_SHEET": 1,
+        "TCH_TEXT": 22,
+        "TCH_WELL": 331,
+        "TCH_WELLDIM": 126
+      }
+    },
+    "circletext.frames.txt": {
+      "frames": 3249,
+      "classes": {
+        "TCH_ARROW": 10,
+        "TCH_AXIS_LABEL": 6,
+        "TCH_CIRCLETEXT": 80,
+        "TCH_COLUMN": 48,
+        "TCH_DIMENSION2": 12,
+        "TCH_ERRORMSG": 1,
+        "TCH_LINESTAIR": 1,
+        "TCH_MTEXT": 1,
+        "TCH_NORTHTHUMB": 1,
+        "TCH_OPENING": 119,
+        "TCH_PIPE": 1385,
+        "TCH_PIPEFITTING": 996,
+        "TCH_PIPEVALVE": 59,
+        "TCH_RADIATOR": 325,
+        "TCH_RECTSTAIR": 6,
+        "TCH_SHEET": 3,
+        "TCH_SPACE": 28,
+        "TCH_TEXT": 5,
+        "TCH_WALL": 163
+      }
+    },
+    "vertical-section.frames.txt": {
+      "frames": 296,
+      "classes": {
+        "TCH_ARROW": 2,
+        "TCH_COMPOSING": 1,
+        "TCH_COORD": 1,
+        "TCH_DIMENSION2": 4,
+        "TCH_DRAWINGNAME": 1,
+        "TCH_EQUIPMENT": 38,
+        "TCH_MULTILEADER": 19,
+        "TCH_PIPE": 71,
+        "TCH_PIPEFITTING": 7,
+        "TCH_PIPEMULTDIM": 24,
+        "TCH_RUPTURE": 3,
+        "TCH_STAKE": 38,
+        "TCH_VERTICALSECTION": 1,
+        "TCH_WELL": 43,
+        "TCH_WELLDIM": 43
+      }
+    }
+  }
+}
