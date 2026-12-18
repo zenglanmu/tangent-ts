@@ -2,10 +2,9 @@
 //
 // TDbPipe base (TDbPipePrototype + TDbPipe version 4 fields) then
 // TDbPipeCanal class version 2:
-//   dataVersion, three doubles (+0x350/+0x358/+0x360), hard pointer (+0x380,
-//   handle stream), double (+0x368), two ushorts (+0x370/+0x372) and a plain
-//   trailing string (+0x378).
-// `ExplodeOrDraw2d` draws the canal centre line / type-specific box; this
+//   dataVersion, three doubles, hard pointer (handle stream), double, two
+//   ushorts and a plain trailing string.
+// The native 2D draw renders the canal centre line / type-specific box; this
 // decoder exposes all fields and emits the prototype start→end base segment
 // with `vendor.tch.pipecanal_approx`.
 

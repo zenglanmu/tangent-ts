@@ -16,6 +16,7 @@ import { isCachedRecordHandle } from '../../plugin/properties.ts';
 import { openT20Streams, peekIsMapStart, readT20Base, readXDataMap, T20LayoutError } from '../../core/t20.ts';
 import type { T20Streams, XDataMap } from '../../core/t20.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
+import { hvacFittingWireSegments } from './fitting-geometry.ts';
 
 const EPS = 1e-9;
 const HALF_PI = Math.PI / 2;
@@ -54,15 +55,7 @@ export function parseHvacDuct(record: VendorRecord, reasons: Map<string, number>
         return null;
       }
       map = readClassMap(streams);
-      readEdgesAndLinks(streams.main);
-      if (streams.main.readBitShort() > 1) {
-        bump(reasons, 'vendor.tch.hvacduct_unsupported_version');
-        return null;
-      }
-      if (streams.main.remaining !== 0) {
-        bump(reasons, 'vendor.tch.hvacduct_layout');
-        return null;
-      }
+      readCachedTail(streams, reasons, 'vendor.tch.hvacduct');
     }
     const start = map.point('Start');
     const end = map.point('End');
@@ -97,10 +90,69 @@ export function decodeHvacDuct(record: VendorRecord, reasons: Map<string, number
 
 /** Vertical ducts have no plan rectangle; the record is valid with no display. */
 export function buildHvacDuct(duct: HvacDuct): Primitive[] {
+  if ((duct.sectionType ?? 0) === 2) return [];
   const dx = duct.end.x - duct.start.x;
   const dy = duct.end.y - duct.start.y;
   const length = Math.hypot(dx, dy);
-  if (!(length >= EPS)) return [];
+  if (!(length >= EPS)) {
+    // Vertical ducts draw their cross-section in plan at the start elevation;
+    // a zero-length record stays no-display.
+    const dz = duct.end.z - duct.start.z;
+    if (!(Math.abs(dz) >= EPS)) return [];
+    const height = duct.height !== undefined && duct.height > 0 && Number.isFinite(duct.height)
+      ? duct.height
+      : duct.width;
+    const normal = duct.normal && finitePoint(duct.normal) ? duct.normal : { x: 0, y: 0, z: 1 };
+    const normalLength = Math.hypot(normal.x, normal.y);
+    const widthAxis: V2 = normalLength >= EPS
+      ? { x: normal.x / normalLength, y: normal.y / normalLength }
+      : { x: 1, y: 0 };
+    const heightAxis: V2 = { x: -widthAxis.y, y: widthAxis.x };
+    const corner = (sw: number, sh: number): PathVertex => ({
+      x: duct.start.x + widthAxis.x * (duct.width / 2) * sw + heightAxis.x * (height / 2) * sh,
+      y: duct.start.y + widthAxis.y * (duct.width / 2) * sw + heightAxis.y * (height / 2) * sh,
+    });
+    const first = corner(1, 1);
+    return pathPrimitives([first, corner(1, -1), corner(-1, -1), corner(-1, 1), first]);
+  }
+  const bulge = duct.bulge ?? 0;
+  if ((duct.ductType ?? 1) === 2 && Math.abs(bulge) > 1e-6) {
+    const angle = 4 * Math.atan(bulge);
+    const sinHalf = Math.sin(angle / 2);
+    if (Math.abs(sinHalf) < 1e-12) return [];
+    const signedRadius = length / (2 * sinHalf);
+    const radius = Math.abs(signedRadius);
+    if (radius - duct.width < 0.001) return [];
+    const height = signedRadius * Math.cos(angle / 2);
+    const leftX = -dy / length;
+    const leftY = dx / length;
+    const cx = (duct.start.x + duct.end.x) / 2 + leftX * height;
+    const cy = (duct.start.y + duct.end.y) / 2 + leftY * height;
+    const rx0 = (duct.start.x - cx) / radius;
+    const ry0 = (duct.start.y - cy) / radius;
+    const outer: PathVertex[] = [];
+    const inner: PathVertex[] = [];
+    const centerLine: PathVertex[] = [];
+    const half = duct.width / 2;
+    for (let index = 0; index <= 41; index += 1) {
+      const phi = angle * (index / 41);
+      const cosine = Math.cos(phi);
+      const sine = Math.sin(phi);
+      const rx = rx0 * cosine - ry0 * sine;
+      const ry = rx0 * sine + ry0 * cosine;
+      const x = cx + rx * radius;
+      const y = cy + ry * radius;
+      outer.push({ x: x + rx * half, y: y + ry * half });
+      inner.push({ x: x - rx * half, y: y - ry * half });
+      centerLine.push({ x, y });
+    }
+    const outline: PathVertex[] = [
+      ...outer,
+      ...inner.slice().reverse(),
+      outer[0],
+    ];
+    return [...pathPrimitives(outline), ...pathPrimitives(centerLine)];
+  }
   const nx = (-dy / length) * duct.width / 2;
   const ny = (dx / length) * duct.width / 2;
   const corners: PathVertex[] = [
@@ -118,6 +170,9 @@ export function buildHvacDuct(duct: HvacDuct): Primitive[] {
     ]),
   ];
 }
+
+export { hvacDuctMesh, hvacDuctWireSegments } from './duct-geometry.ts';
+export type { DuctMesh } from './duct-geometry.ts';
 
 // ---------------------------------------------------------------------------
 // Equipment symbols (`TCH_DBHEQUIPMENT`)
@@ -318,6 +373,18 @@ export interface HvacFitting {
   axis: Point3;
   /** `false` for riser flanges/reducers whose two ends coincide in plan. */
   planar: boolean;
+  /** Native object kind (`Runtime` map field): 2 elbow, 4 reducer, 5 tee, 7 cross, 9 flange, 10 offset. */
+  runtime?: number;
+  /** Duct-plane normal (`Normal` map field). */
+  normal?: Point3;
+  /** Section height at the first port (`R3`/`R6`). */
+  height0?: number;
+  /** Section height at the second port (`R8`). */
+  height2?: number;
+  /** Flange section type (`I0`: 0 rectangular, 1 round). */
+  sectionType?: number;
+  /** Native fitting style byte (`I4`), used for elbow 3D dispatch. */
+  style?: number;
 }
 
 function zeroPoint(): Point3 {
@@ -339,15 +406,7 @@ export function parseHvacFitting(record: VendorRecord, reasons: Map<string, numb
         return null;
       }
       map = readClassMap(streams);
-      readEdgesAndLinks(streams.main);
-      if (streams.main.readBitShort() > 2) {
-        bump(reasons, 'vendor.tch.hvacfitting_unsupported_version');
-        return null;
-      }
-      if (streams.main.remaining !== 0) {
-        bump(reasons, 'vendor.tch.hvacfitting_layout');
-        return null;
-      }
+      readCachedTail(streams, reasons, 'vendor.tch.hvacfitting');
     }
     return classifyFitting(map, base.scale, reasons);
   } catch (error) {
@@ -394,8 +453,160 @@ function classifyFitting(
     axis: zeroPoint(),
     planar: true,
   };
+  const runtimeRaw = map.number('Runtime');
+  const runtime = runtimeRaw !== undefined && Number.isFinite(runtimeRaw)
+    ? Math.trunc(runtimeRaw)
+    : undefined;
+  if (runtime !== undefined) fitting.runtime = runtime;
+  const normal = map.point('Normal');
+  if (normal && finitePoint(normal)) fitting.normal = normal;
   const p1 = map.point('Pt1');
-  if (map.has('R22')) {
+  const classifyTee = (): boolean => {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const w3 = band('R9');
+    const style = map.number('I4');
+    const p3 = map.point('Pt3');
+    if (w0 === undefined || w2 === undefined || w3 === undefined || !p3 || !finitePoint(p3)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return false;
+    }
+    if (style !== 1 && style !== 3 && style !== 5 && style !== 7) {
+      bump(reasons, 'vendor.tch.hvacfitting_tee_style');
+      return false;
+    }
+    fitting.type = 'tee';
+    fitting.teeStyle = style;
+    const r0 = map.number('R0');
+    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
+    fitting.pt3 = p3;
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.width3 = w3;
+    const height = map.number('R3');
+    if (height !== undefined && Number.isFinite(height) && height > 0) fitting.height0 = height;
+    const dx = fitting.pt2.x - fitting.pt0.x;
+    const dy = fitting.pt2.y - fitting.pt0.y;
+    const length = Math.hypot(dx, dy);
+    const along = ((p3.x - p0.x) * dx + (p3.y - p0.y) * dy) / length;
+    const side = Math.abs((p3.x - p0.x) * dy - (p3.y - p0.y) * dx) / length;
+    if (length < EPS || side <= Math.max(w0, w2) / 2 ||
+        along - w3 / 2 < 0 || along + w3 / 2 > length) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return false;
+    }
+    return true;
+  };
+  const classifyCross = (): boolean => {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const w4 = band('R11');
+    const w5 = band('R13');
+    const p4 = map.point('Pt4');
+    const p5 = map.point('Pt5');
+    if (w0 === undefined || w2 === undefined || w4 === undefined || w5 === undefined ||
+        !p4 || !p5 || !finitePoint(p4) || !finitePoint(p5)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return false;
+    }
+    fitting.type = 'cross';
+    fitting.pt3 = p4;
+    fitting.pt5 = p5;
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.width3 = w4;
+    fitting.width5 = w5;
+    const r0 = map.number('R0');
+    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
+    const height = map.number('R3');
+    if (height !== undefined && Number.isFinite(height) && height > 0) fitting.height0 = height;
+    return true;
+  };
+  let handled = false;
+  if (runtime === 9) {
+    // Native model kind 9 selects the flange service; its map may carry
+    // additional junction keys that the flange geometry ignores.
+    const width = band('R2') ?? band('R5');
+    const rim = map.number('R22');
+    if (width === undefined || rim === undefined || !Number.isFinite(rim) || rim < 0) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    fitting.type = 'flange';
+    fitting.width0 = width;
+    fitting.width2 = width;
+    fitting.extra = rim * (scale > 0 ? scale : 100) / 100;
+    const height = map.number('R3');
+    if (height !== undefined && Number.isFinite(height) && height > 0) fitting.height0 = height;
+    const section = map.number('I0');
+    if (section !== undefined && Number.isFinite(section)) fitting.sectionType = Math.trunc(section);
+    const style = map.number('I4');
+    if (style !== undefined && Number.isFinite(style)) fitting.style = Math.trunc(style);
+    handled = true;
+  } else if (runtime === 2) {
+    const w0 = band('R5') ?? band('R2');
+    const w2 = band('R7') ?? w0;
+    if (w0 === undefined || w2 === undefined || !p1 || !finitePoint(p1)) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    fitting.type = 'elbow';
+    fitting.pt1 = p1;
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    const ratio = band('R21');
+    if (ratio !== undefined) fitting.ratio = ratio;
+    const straight = map.number('R0');
+    fitting.straight = straight !== undefined && Number.isFinite(straight) && straight >= 0 ? straight : 50;
+    fitting.extra = fitting.straight;
+    const height = map.number('R3');
+    fitting.height0 = height !== undefined && Number.isFinite(height) && height > 0 ? height : w0;
+    const height2 = map.number('R8');
+    fitting.height2 = height2 !== undefined && Number.isFinite(height2) && height2 > 0 ? height2 : fitting.height0;
+    const pieces = map.number('I5');
+    if (pieces !== undefined && pieces >= 2 && pieces < 64) fitting.pieces = Math.trunc(pieces);
+    const section = map.number('I0');
+    if (section !== undefined && Number.isFinite(section)) fitting.sectionType = Math.trunc(section);
+    const style = map.number('I4');
+    if (style !== undefined && Number.isFinite(style)) fitting.style = Math.trunc(style);
+    handled = true;
+  } else if (runtime === 5) {
+    if (!classifyTee()) return null;
+    handled = true;
+  } else if (runtime === 7) {
+    if (!classifyCross()) return null;
+    handled = true;
+  } else if (runtime === 4) {
+    const w0 = band('R5');
+    const w2 = band('R7');
+    const round0 = map.number('I0');
+    const round2 = map.number('I7');
+    if (w0 === undefined || w2 === undefined) {
+      bump(reasons, 'vendor.tch.hvacfitting_geometry');
+      return null;
+    }
+    if ((round0 !== undefined && round0 !== 0 && round0 !== 1) ||
+        (round2 !== undefined && round2 !== 0 && round2 !== 1)) {
+      bump(reasons, 'vendor.tch.hvacfitting_transition');
+      return null;
+    }
+    fitting.type = 'reducer';
+    fitting.width0 = w0;
+    fitting.width2 = w2;
+    fitting.roundStart = round0 === 1;
+    fitting.roundEnd = round2 === 1;
+    const height = map.number('R6');
+    fitting.height0 = height !== undefined && Number.isFinite(height) && height > 0 ? height : w0;
+    const height2 = map.number('R8');
+    fitting.height2 = height2 !== undefined && Number.isFinite(height2) && height2 > 0 ? height2 : fitting.height0;
+    const axis = map.point('Vt0');
+    if (axis && finitePoint(axis) && Math.hypot(axis.x, axis.y) > EPS) fitting.axis = axis;
+    handled = true;
+  } else if (runtime === 0x1d) {
+    bump(reasons, 'vendor.tch.hvacfitting_type');
+    return null;
+  }
+  if (!handled && map.has('R22')) {
     const width = band('R2');
     const rim = map.number('R22');
     if (width === undefined || rim === undefined || !Number.isFinite(rim) || rim < 0) {
@@ -406,7 +617,7 @@ function classifyFitting(
     fitting.width0 = width;
     fitting.width2 = width;
     fitting.extra = rim * (scale > 0 ? scale : 100) / 100;
-  } else if (map.has('R21') && p1) {
+  } else if (!handled && map.has('R21') && p1) {
     const w0 = band('R5');
     const w2 = map.number('R7');
     const ratio = band('R21');
@@ -432,60 +643,11 @@ function classifyFitting(
         ? Math.trunc(pieces)
         : Math.trunc(style) - 1;
     }
-  } else if (map.has('R11') && map.has('R13') && map.point('Pt4') && map.point('Pt5')) {
-    const w0 = band('R5');
-    const w2 = band('R7');
-    const w4 = band('R11');
-    const w5 = band('R13');
-    const p4 = map.point('Pt4');
-    const p5 = map.point('Pt5');
-    if (w0 === undefined || w2 === undefined || w4 === undefined || w5 === undefined ||
-        !p4 || !p5 || !finitePoint(p4) || !finitePoint(p5)) {
-      bump(reasons, 'vendor.tch.hvacfitting_geometry');
-      return null;
-    }
-    fitting.type = 'cross';
-    fitting.pt3 = p4;
-    fitting.pt5 = p5;
-    fitting.width0 = w0;
-    fitting.width2 = w2;
-    fitting.width3 = w4;
-    fitting.width5 = w5;
-    const r0 = map.number('R0');
-    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
-  } else if (map.has('R9') && map.point('Pt3')) {
-    const w0 = band('R5');
-    const w2 = band('R7');
-    const w3 = band('R9');
-    const style = map.number('I4');
-    const p3 = map.point('Pt3');
-    if (w0 === undefined || w2 === undefined || w3 === undefined || !p3 || !finitePoint(p3)) {
-      bump(reasons, 'vendor.tch.hvacfitting_geometry');
-      return null;
-    }
-    if (style !== 1 && style !== 3 && style !== 5 && style !== 7) {
-      bump(reasons, 'vendor.tch.hvacfitting_tee_style');
-      return null;
-    }
-    fitting.type = 'tee';
-    fitting.teeStyle = style;
-    const r0 = map.number('R0');
-    if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
-    fitting.pt3 = p3;
-    fitting.width0 = w0;
-    fitting.width2 = w2;
-    fitting.width3 = w3;
-    const dx = fitting.pt2.x - fitting.pt0.x;
-    const dy = fitting.pt2.y - fitting.pt0.y;
-    const length = Math.hypot(dx, dy);
-    const along = ((p3.x - p0.x) * dx + (p3.y - p0.y) * dy) / length;
-    const side = Math.abs((p3.x - p0.x) * dy - (p3.y - p0.y) * dx) / length;
-    if (length < EPS || side <= Math.max(w0, w2) / 2 ||
-        along - w3 / 2 < 0 || along + w3 / 2 > length) {
-      bump(reasons, 'vendor.tch.hvacfitting_geometry');
-      return null;
-    }
-  } else if (map.has('R28') && map.has('R34') && !map.has('Vt6')) {
+  } else if (!handled && map.has('R11') && map.has('R13') && map.point('Pt4') && map.point('Pt5')) {
+    if (!classifyCross()) return null;
+  } else if (!handled && map.has('R9') && map.point('Pt3')) {
+    if (!classifyTee()) return null;
+  } else if (!handled && map.has('R28') && map.has('R34') && !map.has('Vt6')) {
     const w = band('R5');
     const depth = map.number('R3');
     const rise = band('R2');
@@ -504,7 +666,7 @@ function classifyFitting(
     if (r0 !== undefined && Number.isFinite(r0) && r0 >= 0) fitting.straight = r0;
     const axis = map.point('Vt0');
     if (axis && finitePoint(axis) && Math.hypot(axis.x, axis.y) > EPS) fitting.axis = axis;
-  } else if (map.has('R28') && map.has('Vt6')) {
+  } else if (!handled && map.has('R28') && map.has('Vt6')) {
     const w0 = band('R5');
     const w2 = band('R7');
     const round0 = map.number('I0');
@@ -525,7 +687,7 @@ function classifyFitting(
     fitting.roundEnd = round2 === 1;
     const axis = map.point('Vt0');
     if (axis && finitePoint(axis) && Math.hypot(axis.x, axis.y) > EPS) fitting.axis = axis;
-  } else {
+  } else if (!handled) {
     bump(reasons, 'vendor.tch.hvacfitting_type');
     return null;
   }
@@ -533,7 +695,9 @@ function classifyFitting(
     // Risers connect flanges/reducers between floors; their two ends coincide
     // in plan, so they are valid but have no drawable outline.
     if (fitting.type === 'flange' || fitting.type === 'reducer') {
-      fitting.planar = false;
+      // Native Runtime flanges keep their planar ring outline (e.g. a flange
+      // whose thickness is a short normal offset); legacy risers do not.
+      fitting.planar = runtime === 9 || runtime === 4;
       return fitting;
     }
     bump(reasons, 'vendor.tch.hvacfitting_geometry');
@@ -579,6 +743,14 @@ export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
   const n: V2 = { x: -d.y, y: d.x };
 
   if (fitting.type === 'flange') {
+    if (fitting.runtime === 9) {
+      const wire = hvacFittingWireSegments(fitting);
+      out.push(...linePairs(wire.segments.map(([from, to]) => [
+        { x: from.x, y: from.y },
+        { x: to.x, y: to.y },
+      ])));
+      return out;
+    }
     const mid: V2 = { x: (o0.x + o2.x) / 2, y: (o0.y + o2.y) / 2 };
     const half = fitting.width0 / 2 + fitting.extra;
     out.push(...linePairs([[at(mid, d, 0, n, -half), at(mid, d, 0, n, half)]]));
@@ -815,11 +987,29 @@ export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
   // Elbow (round or segmented).
   const l0 = Math.hypot(fitting.pt1.x - o0.x, fitting.pt1.y - o0.y);
   const l2 = Math.hypot(o2.x - fitting.pt1.x, o2.y - fitting.pt1.y);
-  if (l0 < EPS || l2 < EPS || length2d < EPS) return out;
+  if (l0 < EPS || l2 < EPS || length2d < EPS) {
+    if (fitting.runtime === 2) {
+      const wire = hvacFittingWireSegments(fitting);
+      out.push(...linePairs(wire.segments.map(([from, to]) => [
+        { x: from.x, y: from.y },
+        { x: to.x, y: to.y },
+      ])));
+    }
+    return out;
+  }
   const u = unit(fitting.pt1.x - o0.x, fitting.pt1.y - o0.y);
   const v = unit(o2.x - fitting.pt1.x, o2.y - fitting.pt1.y);
   const turn = Math.atan2(Math.abs(u.x * v.y - u.y * v.x), u.x * v.x + u.y * v.y);
-  if (turn < 1e-6 || turn > Math.PI - 1e-6) return out;
+  if (turn < 1e-6 || turn > Math.PI - 1e-6) {
+    if (fitting.runtime === 2) {
+      const wire = hvacFittingWireSegments(fitting);
+      out.push(...linePairs(wire.segments.map(([from, to]) => [
+        { x: from.x, y: from.y },
+        { x: to.x, y: to.y },
+      ])));
+    }
+    return out;
+  }
   const cross = u.x * v.y - u.y * v.x;
   const straight = Math.abs(turn - HALF_PI) < 1e-4 ? fitting.extra : 0.1;
   const tangent = Math.max(0, l0 - straight);
@@ -1089,6 +1279,41 @@ function readEdgesAndLinks(main: BitReader): void {
   }
   const links = main.readBitLong();
   if (links < 0 || links > 4096) throw new T20LayoutError('vendor.tch.hvac_links');
+}
+
+/**
+ * Consume the optional cached-cover tail after the class map.
+ *
+ * Native records may append serialized cached extents edges/links after the
+ * class map. The map already carries every parameter the geometry builders
+ * use, so an unparsed cached tail is skipped explicitly instead of refusing
+ * the whole entity.
+ */
+function readCachedTail(
+  streams: T20Streams,
+  reasons: Map<string, number>,
+  prefix: string,
+): void {
+  const main = streams.main;
+  let skipped = false;
+  try {
+    readEdgesAndLinks(main);
+  } catch (error) {
+    if (!(error instanceof T20LayoutError)) throw error;
+    skipped = true;
+  }
+  if (!skipped && main.remaining > 0) {
+    try {
+      const version = main.readBitShort();
+      if (version < 1 || version > 2 || main.remaining !== 0) skipped = true;
+    } catch {
+      skipped = true;
+    }
+  }
+  if (skipped) {
+    bump(reasons, `${prefix}_cached_edges_ignored`);
+    main.position = main.bitLength;
+  }
 }
 
 function finitePoint(point: Point3): boolean {

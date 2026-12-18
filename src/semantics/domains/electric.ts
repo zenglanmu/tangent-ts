@@ -56,6 +56,22 @@ export function cableTraySemantics(
     params: {
       items: data.items,
       segment: data.segment ?? null,
+      start: data.start ? pointJson(data.start) : null,
+      end: data.end ? pointJson(data.end) : null,
+      width: data.width ?? null,
+      height: data.height ?? null,
+      elevation: data.elevation ?? null,
+      normal: data.normal ? pointJson(data.normal) : null,
+      style: data.style ?? null,
+      cover: data.cover ?? null,
+      segLen: data.segLen ?? null,
+      segShow: data.segShow ?? null,
+      showCenterLine: data.showCenterLine ?? null,
+      edgeWidth: data.edgeWidth ?? null,
+      edgeWeight: data.edgeWeight ?? null,
+      tcable: data.tcable ?? null,
+      corner: data.corner ?? null,
+      type: data.type ?? '',
     },
     refs: [], base: 5, classVersion: data.version,
   };
@@ -82,7 +98,33 @@ export function cableTrayFromRow(row: SemanticsRow): CableTrayData | null {
     const width = numberFrom(seg.width);
     if (start && end && width !== null) segment = { start, end, width };
   }
-  return { version: 1, items, scale: unitScale(row.units), segment };
+  const start = pointFrom(params.start) ?? segment?.start;
+  const end = pointFrom(params.end) ?? segment?.end;
+  const width = numberFrom(params.width) ?? segment?.width;
+  const height = numberFrom(params.height);
+  const normal = pointFrom(params.normal);
+  const style = numberFrom(params.style);
+  const cover = numberFrom(params.cover);
+  const segLen = numberFrom(params.segLen);
+  const segShow = numberFrom(params.segShow);
+  const showCenterLine = numberFrom(params.showCenterLine);
+  const edgeWidth = numberFrom(params.edgeWidth);
+  const edgeWeight = numberFrom(params.edgeWeight);
+  const tcable = numberFrom(params.tcable);
+  const corner = numberFrom(params.corner);
+  const type = typeof params.type === 'string' && params.type.length > 0 ? params.type : undefined;
+  return {
+    version: 1, items, scale: unitScale(row.units), segment,
+    start: start ?? undefined, end: end ?? undefined,
+    width: width ?? undefined, height: height ?? undefined,
+    elevation: numberFrom(params.elevation) ?? undefined,
+    normal: normal ?? undefined,
+    style: style ?? undefined, cover: cover ?? undefined,
+    segLen: segLen ?? undefined, segShow: segShow ?? undefined,
+    showCenterLine: showCenterLine ?? undefined,
+    edgeWidth: edgeWidth ?? undefined, edgeWeight: edgeWeight ?? undefined,
+    tcable: tcable ?? undefined, corner: corner ?? undefined, type,
+  };
 }
 
 

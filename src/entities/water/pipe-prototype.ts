@@ -5,7 +5,7 @@
 // (main), a bulge double, a plain string, a soft-pointer handle, two bytes,
 // a soft-pointer handle, a byte, a count + handle list, one byte, a list
 // count, two hard-pointer handles, a double, a point3d (main) and a bool.
-// The class has no own ExplodeOrDraw2d/3d (it is the pipe prototype base), so
+// The class has no 2D/3D draw implementation of its own (it is the pipe prototype base), so
 // the display builder is empty.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';

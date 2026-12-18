@@ -1,4 +1,4 @@
-// `TCH_PIPETEXT`: pipe text (TDbPipeText, tch_pipewire ).
+// `TCH_PIPETEXT`: pipe text (TDbPipeText).
 //
 // TDbPipeAttachment (TDbEntity + version<3: byte/point3d/vector3d/handle) then
 // TLabelStyle (version<4) then pipe-text version<3 and the label string.

@@ -1,18 +1,17 @@
 // Shared base-14 `TDbPipeNode` + `TDbEquipment` reader.
 //
 // Serialization layout (fixtures) T30:
-//  - `TDbPipeNode::dwgInFields` (): version < 2, one byte field,
-//    interface count and per-interface `TPipeInterface::DwgInFields`, then one
-//    plain string.
-//  - `TDbEquipment::dwgInFields` (): version < 6. The T30
-//    save-version-21 fixture uses the version-5 branch: data version, two hard
-//    pointers, class name string, two point3d fields, direction, a double, a
-//    boolean, a byte, two doubles, then four doubles + boolean for versions
-//    > 1 / > 2, and two bytes + one hard pointer + one byte for version > 4.
+//  - `TDbPipeNode`: version < 2, one byte field, interface count and
+//    per-interface `TPipeInterface` fields, then one plain string.
+//  - `TDbEquipment`: version < 6. The T30 save-version-21 fixture uses the
+//    version-5 branch: data version, two hard pointers, class name string, two
+//    point3d fields, direction, a double, a boolean, a byte, two doubles, then
+//    four doubles + boolean for versions > 1 / > 2, and two bytes + one hard
+//    pointer + one byte for version > 4.
 //
 // Handle stream order: shared base handle slot, per-interface soft pointer,
-// then the equipment hard pointers in field order (+0x1a0, +0x1b0, and
-// +0x1a8 for version > 4).
+// then the equipment hard pointers in field order (two hard pointers, plus a
+// third for version > 4).
 
 import type { Point3 } from '../../core/bit-reader.ts';
 import { reader } from '../../core/bit-reader.ts';

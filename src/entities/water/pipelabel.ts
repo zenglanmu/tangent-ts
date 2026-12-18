@@ -1,4 +1,4 @@
-// `TCH_PIPELABEL`: pipe label (TDbPipeLabel, tch_pipewire ).
+// `TCH_PIPELABEL`: pipe label (TDbPipeLabel).
 //
 // TDbPipeAttachment + TLabelStyle + version<3 (three doubles, one byte) + label.
 

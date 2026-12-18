@@ -1,5 +1,5 @@
-// `TCH_TRENCHFITTING`: trench fitting (TDbTrenchFitting, tch_pipewire).
-// Its vtable uses TDbPipeFitting::dwgInFields: TDbPipeNode + byte version<3
+// `TCH_TRENCHFITTING`: trench fitting (TDbTrenchFitting).
+// Its body uses the TDbPipeFitting layout: TDbPipeNode + byte version<3
 // + one point3d. The point is drawn as a small cross.
 
 import { bump } from '../../core/diagnostics.ts';

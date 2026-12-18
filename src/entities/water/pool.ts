@@ -1,4 +1,4 @@
-// `TCH_POOL`: pool (TDbPool, tch_pipewire ).
+// `TCH_POOL`: pool (TDbPool).
 //
 // THDbEquipment base (TDbPipeNode + TLabelStyle + equipment fields) then the
 // pool version<3: four doubles, a BitShort and one string.

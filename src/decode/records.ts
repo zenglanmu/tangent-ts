@@ -9,6 +9,10 @@ import { decodeOpening, openingPrimitives } from '../entities/architecture/openi
 import type { OpeningCut, OpeningData } from '../entities/architecture/opening.ts';
 import { parseWall, wallPrimitives } from '../entities/architecture/wall.ts';
 import type { WallData } from '../entities/architecture/wall.ts';
+import { flangePlanPrimitives, parseFlange } from '../entities/water/flange.ts';
+import type { FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
+import { buildPipe, parsePipe, parsePipeFitting, parsePipeValve } from '../entities/water/pipe.ts';
+import type { PipeFittingData, PipePlanContext, PipePlanValve } from '../entities/water/pipe.ts';
 import { MAX_DIAGNOSTICS, RESULT_STATUS_OK, RESULT_STATUS_UNSUPPORTED } from '../abi/constants.ts';
 import { buildResult } from '../abi/result.ts';
 import { DECODERS } from './decoders.ts';
@@ -87,6 +91,62 @@ export function decodeRecords(
     else byWall.set(opening.wall, [opening.cut]);
   }
 
+  // Flange plan geometry needs the adjacent double-line pipe fields.
+  const flangePipes = new Map<bigint, FlangePipeInfo>();
+  if (working.some(record => record.className === 'TCH_FLANGE')) {
+    for (const record of working) {
+      if (record.className !== 'TCH_PIPE' && record.className !== 'TCH_DOUBLELINEPIPE') continue;
+      try {
+        const pipe = parsePipe(record, new Map());
+        if (!pipe || !pipe.doubleLine) continue;
+        if (!(pipe.width > 0) || !(pipe.flangeOuter !== undefined && pipe.flangeOuter > 0) ||
+            !(pipe.flangeThickness !== undefined && pipe.flangeThickness > 0)) continue;
+        if (![pipe.width, pipe.flangeOuter, pipe.flangeThickness].every(Number.isFinite)) continue;
+        flangePipes.set(record.handle, {
+          width: pipe.width,
+          outerDiameter: pipe.flangeOuter,
+          thickness: pipe.flangeThickness,
+        });
+      } catch {
+        // Invalid pipes are reported by their own decoder in phase 2.
+      }
+    }
+  }
+  const flangeContext: FlangeViewContext = { pipes: flangePipes };
+
+  // Pipe plan geometry needs adjacent valve hide widths and fitting nodes.
+  const planValves = new Map<bigint, PipePlanValve>();
+  const planFittings = new Map<bigint, PipeFittingData>();
+  const pipePlanRecords = working.filter(record =>
+    record.className === 'TCH_PIPE' || record.className === 'TCH_DOUBLELINEPIPE');
+  if (pipePlanRecords.length > 0) {
+    // Cross-pipe plan break gaps are not reconstructed yet; keep the branch explicit.
+    if (pipePlanRecords.length > 1) bump(reasons, 'vendor.tch.pipe_intersection_break_pending');
+    for (const record of working) {
+      if (record.className === 'TCH_PIPEVALVE') {
+        try {
+          const placement = parsePipeValve(record, new Map());
+          if (placement && placement.hideHalfWidth !== undefined) {
+            planValves.set(record.handle, {
+              handle: record.handle,
+              point: placement.origin,
+              hideHalfWidth: placement.hideHalfWidth,
+            });
+          }
+        } catch {
+          // The valve decoder reports its own failure in phase 2.
+        }
+      } else if (record.className === 'TCH_PIPEFITTING') {
+        try {
+          const fitting = parsePipeFitting(record, new Map());
+          if (fitting) planFittings.set(record.handle, fitting);
+        } catch {
+          // The fitting decoder reports its own failure in phase 2.
+        }
+      }
+    }
+  }
+
   // Phase 2: emit entities in record order.
   const entities: DecodedEntity[] = [];
   for (const record of working) {
@@ -105,6 +165,21 @@ export function decodeRecords(
         const opening = openingsByRecord.get(record);
         if (!opening) continue;
         primitives = openingPrimitives(opening, wallByHandle, reasons);
+      } else if (record.className === 'TCH_FLANGE') {
+        const flange = parseFlange(record, reasons);
+        primitives = flange ? flangePlanPrimitives(flange, reasons, flangeContext) : null;
+      } else if (record.className === 'TCH_PIPE' || record.className === 'TCH_DOUBLELINEPIPE') {
+        const pipe = parsePipe(record, reasons);
+        if (!pipe) {
+          primitives = null;
+        } else {
+          const context: PipePlanContext = {
+            valves: planValves.size > 0 ? planValves : undefined,
+            fittings: planFittings.size > 0 ? planFittings : undefined,
+            pipeHandle: record.handle,
+          };
+          primitives = buildPipe(pipe, reasons, context);
+        }
       } else {
         const decoder = DECODERS[record.className];
         if (decoder === undefined) {

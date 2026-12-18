@@ -460,9 +460,9 @@ test('AC1015 TCH_RADIATOR draws its radiator rectangle', () => {
   main.byte(1); main.bitDouble(0); main.bitDouble(0);
   main.byte(1);
   main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  main.bitDouble(1000); main.bitDouble(0); main.bitDouble(0);
-  main.bitDouble(300);
-  for (let index = 0; index < 4; index += 1) main.bitDouble(0);
+  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
+  main.bitDouble(0); main.bitDouble(1000); main.bitDouble(300);
+  main.bitDouble(600); main.bitDouble(0);
   main.pushBit(0); main.pushBit(0);
   main.byte(0); main.bitDouble(0); main.byte(0); main.byte(0); main.bitDouble(0);
   const record = makeRecord('TCH_RADIATOR', 0xbc50n, main, { dwgVersion: 1015 });
@@ -480,7 +480,7 @@ test('base-4 TCH_FLANGE reads the fitting point and version', () => {
   const parsed = parseResult(buildRecordsFrame(171n, 172n, [record]));
   assert.equal(parsed.applied, 2);
 });
-test('base-4 TCH_PUMP reads the equipment fields', () => {
+test('base-4 TCH_PUMP emits the stored 2D block reference', () => {
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
   main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
@@ -489,10 +489,20 @@ test('base-4 TCH_PUMP reads the equipment fields', () => {
   main.pushBit(0); main.byte(0); main.bitDouble(0); main.bitDouble(0);
   main.byte(1);
   for (let index = 0; index < 4; index += 1) writeInlineText(main, '');
-  for (let index = 0; index < 6; index += 1) main.bitDouble(0);
-  const record = makeRecord('TCH_PUMP', 0xbc70n, main, { dwgVersion: 1015 });
+  for (const value of [0, 0, 0, 400, 400, 700]) main.bitDouble(value);
+  const handles = new BitWriter();
+  writeHandle(handles, 0n);
+  writeHandle(handles, 0x111n);
+  writeHandle(handles, 0x222n);
+  const record = makeRecord('TCH_PUMP', 0xbc70n, main, { dwgVersion: 1015, handle: handles });
   const parsed = parseResult(buildRecordsFrame(173n, 174n, [record]));
-  assert.equal(parsed.applied, 2);
+  assert.equal(parsed.applied, 1);
+  const block = parsed.primitives[0];
+  assert.ok(block && block.kind === 5);
+  assert.equal(block.block, 0x111n);
+  assert.deepEqual(block.origin, { x: 10, y: 20, z: 0 });
+  assert.deepEqual(block.scale, { x: 400, y: 400, z: 1 });
+  assert.equal(block.rotation, 0);
 });
 test('base-4 TCH_WATERTANK reads its seven points', () => {
   const main = new BitWriter();
@@ -600,18 +610,59 @@ test('base-4 TCH_AIRLETS draws its circle and label', () => {
   const parsed = parseResult(buildRecordsFrame(189n, 190n, [record]));
   assert.equal(parsed.applied, 2);
 });
-test('base-4 TCH_DUCTNODE draws its box', () => {
+interface DuctNodeTestOptions {
+  version?: number;
+  nodeType?: number;
+  width?: number;
+  height?: number;
+  makeupVersion?: number;
+  makeupCount?: number;
+  interfaces?: Array<{ point: [number, number, number]; vector: [number, number, number] }>;
+}
+
+function ductNodeMain(options: DuctNodeTestOptions = {}): BitWriter {
+  const version = options.version ?? 2;
+  const nodeType = options.nodeType ?? 0;
+  const width = options.width ?? 400;
+  const height = options.height ?? 300;
+  const makeupVersion = options.makeupVersion ?? 2;
+  const interfaces = options.interfaces ?? [{ point: [100, 200, 2100], vector: [0, 1000, 0] }];
+  const makeupCount = options.makeupCount ?? 1;
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
-  main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
-  main.byte(1); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  for (let index = 0; index < 4; index += 1) main.byte(0);
-  main.bitDouble(400); main.bitDouble(300);
-  main.byte(0); main.bitDouble(0); main.bitDouble(0);
-  main.pushBit(0); main.byte(0); main.pushBit(0); main.byte(0);
-  main.bitShort(0);
-  const record = makeRecord('TCH_DUCTNODE', 0xbd60n, main, { dwgVersion: 1015 });
+  main.byte(1); main.byte(0); main.byte(interfaces.length);
+  for (const item of interfaces) {
+    main.byte(1);
+    for (let index = 0; index < 4; index += 1) main.byte(0);
+    writeInlineText(main, '');
+    for (const value of item.point) main.bitDouble(value);
+    for (const value of item.vector) main.bitDouble(value);
+  }
+  writeInlineText(main, '');
+  main.byte(version); main.byte(nodeType);
+  main.bitDouble(100); main.bitDouble(200); main.bitDouble(2100);
+  main.byte(0); main.byte(2); main.byte(4); main.byte(nodeType === 6 ? 4 : 0);
+  main.bitDouble(1); main.bitDouble(1);
+  main.byte(0); main.bitDouble(100); main.bitDouble(0);
+  main.pushBit(0); main.byte(0); main.pushBit(0); main.byte(3);
+  main.bitShort(makeupCount);
+  for (let index = 0; index < makeupCount; index += 1) {
+    main.byte(makeupVersion);
+    main.bitDouble(width); main.bitDouble(height); main.bitDouble(0);
+    if (makeupVersion >= 2) {
+      main.byte(0); main.byte(2); main.byte(0);
+      main.bitDouble(2100); main.bitDouble(100); main.bitDouble(0);
+      main.byte(0); main.byte(0);
+    }
+  }
+  if (version >= 2) {
+    main.byte(0); main.byte(1); main.pushBit(0); main.byte(0); main.bitDouble(0);
+    writeInlineText(main, '');
+  }
+  return main;
+}
+test('base-4 TCH_DUCTNODE draws its straight-node line', () => {
+  const record = makeRecord('TCH_DUCTNODE', 0xbd60n, ductNodeMain(), { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(191n, 192n, [record]));
   assert.equal(parsed.applied, 1);
 });
@@ -642,7 +693,7 @@ test('base-5 TCH_CABLETRY falls back to the Start/End map segment', () => {
   main.bitLong(0); main.bitLong(0); main.bitShort(1);
   const record = makeRecord('TCH_CABLETRY', 0xbd80n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(195n, 196n, [record]));
-  assert.equal(parsed.applied, 1);
+  assert.equal(parsed.applied, 4);
 });
 test('base-4 TCH_POOL draws its pool rectangle', () => {
   const main = new BitWriter();
@@ -663,53 +714,21 @@ test('base-4 TCH_POOL draws its pool rectangle', () => {
   const parsed = parseResult(buildRecordsFrame(197n, 198n, [record]));
   assert.equal(parsed.applied, 1);
 });
-test('base-4 TCH_DUCTNODE version 2 reads the keyed fields', () => {
-  const main = new BitWriter();
-  main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
-  main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
-  main.byte(2); main.byte(1); // version 2 + key
-  main.byte(0); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  for (let index = 0; index < 4; index += 1) main.byte(0);
-  main.bitDouble(400); main.bitDouble(300);
-  main.byte(0); main.bitDouble(0); main.bitDouble(0);
-  main.pushBit(0); main.byte(0); main.pushBit(0); main.byte(0);
-  main.bitShort(0);
-  main.byte(0); main.byte(0); main.pushBit(0); main.byte(0); main.bitDouble(0);
-  writeInlineText(main, '');
-  const record = makeRecord('TCH_DUCTNODE', 0xbdb0n, main, { dwgVersion: 1015 });
+test('base-4 TCH_DUCTNODE version 2 reads the tail fields', () => {
+  const record = makeRecord('TCH_DUCTNODE', 0xbdb0n, ductNodeMain({ version: 2 }), { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(199n, 200n, [record]));
   assert.equal(parsed.applied, 1);
 });
 test('base-4 TCH_DUCTNODE reads a makeup version 0 list', () => {
-  const main = new BitWriter();
-  main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
-  main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
-  main.byte(1); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  for (let index = 0; index < 4; index += 1) main.byte(0);
-  main.bitDouble(400); main.bitDouble(300);
-  main.byte(0); main.bitDouble(0); main.bitDouble(0);
-  main.pushBit(0); main.byte(0); main.pushBit(0); main.byte(0);
-  main.bitShort(1); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  const record = makeRecord('TCH_DUCTNODE', 0xbdc0n, main, { dwgVersion: 1015 });
+  const record = makeRecord('TCH_DUCTNODE', 0xbdc0n, ductNodeMain({ version: 1, makeupVersion: 0 }), { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(201n, 202n, [record]));
   assert.equal(parsed.applied, 1);
 });
 test('base-4 TCH_DUCTNODE tolerates a negative makeup count', () => {
-  const main = new BitWriter();
-  main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
-  main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
-  main.byte(1); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  for (let index = 0; index < 4; index += 1) main.byte(0);
-  main.bitDouble(400); main.bitDouble(300);
-  main.byte(0); main.bitDouble(0); main.bitDouble(0);
-  main.pushBit(0); main.byte(0); main.pushBit(0); main.byte(0);
-  main.bitShort(-1);
-  const record = makeRecord('TCH_DUCTNODE', 0xbdd0n, main, { dwgVersion: 1015 });
+  const record = makeRecord('TCH_DUCTNODE', 0xbdd0n, ductNodeMain({ version: 1, makeupCount: -1 }), { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(203n, 204n, [record]));
-  assert.equal(parsed.applied, 1);
+  assert.equal(parsed.applied, 0);
+  assert.ok(parsed.diagnostics.some(code => code.startsWith('vendor.tch.ductnode_makeup_count')));
 });
 test('base-4 TCH_WELLDIM draws its dimension line', () => {
   const main = new BitWriter();

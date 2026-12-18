@@ -4,47 +4,47 @@ The checked-in real-sample fixture corpus (8 files / 8052 frames) still draws at
 least one primitive for every class it contains; `TCH_ERRORMSG` is the only
 no-geometry data class.
 
-After the T30 V1.0 class-dictionary check (191 registered `TCH_*` classes) the
+After the T30 V1.0 class-list check (191 registered `TCH_*` classes) the
 registry-pending inventory is **0 real classes**:
 
 - structure: none.
 
-The generator `YacrTchGen.arx` (VS2012 + ObjectARX 2016, running in AutoCAD
-2016 with T30 V1.0) now has a generic `AcRxClass::create()` path and produced
+The fixture generator (running in AutoCAD 2016 with T30 V1.0) now has a generic
+default-instance creation path and produced
 one-instance fixtures for the ten entity classes under
-`tangent-re/work/audit2/generated_fixtures/tchgen_pending/`:
+an external generated fixture corpus:
 
 - every class has a global-format-21 save (TCH base version 14);
 - the global-format-13 legacy save produces base 6 only for `TCH_CORNERSTAIR`,
   `TCH_MULTISTAIR` and `TCH_SCISSORSSTAIR`; the other classes still write base
   14, so base-14 reading remains a prerequisite for decoding them.
 - `TCH_SCISSORSSTAIR` default instances crash AutoCAD when displayed in model
-  space; the fixture is created invisible (`AcDbEntity::setVisibility`).
-- `TCH_3DSOLID` is an `AcDbObject` (not an entity) and is persisted in the
+  space; the fixture is created invisible.
+- `TCH_3DSOLID` is a non-entity object and is persisted in the
   named object dictionary; it is not part of the entity vendor-frame stream.
 
 The earlier inventory's other 22 names (`TCH_FLOORLINE`, `TCH_BOUNDARY`,
 `TCH_FLA`, `TCH_DYN`, `TCH_WDTABLE`, `TCH_SOLID`, `TCH_SOLID_PART`,
 `TCH_TAB`, `TCH_ASD*`, `TCH_ARC*`/`TCH_ARCH*`, `TCH_LABEL`, `TCH_NUMBER`,
-`TCH_SUNANA`) are not registered AcRx classes in any T30 payload module; they
+`TCH_SUNANA`) are not registered T30 classes in any T30 product; they
 are `_TCH_*` symbol/layer names or command prompts. They were removed from the
 pending registry.
 
-The 43 classes added from the runtime class dictionary were generated with the
+The 43 classes added from the T30 class list were generated with the
 same `YACRTCHMAKE` flow (`INVISIBLE`, global format 21). The checked-in
 generated corpus now has:
 
 - `fixtures/generated/base14_pending.frames.txt` — 10 entity classes
   (stair variants + `TCH_EDGECOMP`) from the earlier generator round;
 - `fixtures/generated/base14_missing.frames.txt` — 38 of the 43 classes; 36 open
-  the base-14 TEntityBase header (including `TCH_DOUBLELINEPIPEREDUCER`,
-  `TCH_FLOORPIPE` and `TCH_PIPECANAL` with non-empty `TEntityFields` tables),
+  the base-14 entity base header (including `TCH_DOUBLELINEPIPEREDUCER`,
+  `TCH_FLOORPIPE` and `TCH_PIPECANAL` with non-empty base-14 property tables),
   and 2 (`TCH_IDDOT`, `TCH_IDPROCESSLINE`) start with a different body byte
   instead of base 14;
 - 2 classes (`TCH_PSCONFIG`, `TCH_GROUPIDCONFIG`) wrote no vendor entity frame;
 - `TCH_MIX_ROAD` is a transient jig helper (no persisted entity). `TCH_ESTRM` and
   `TCH_PIPEBASE` now have generated base-14 fixtures from `YACRTCHESTRM` /
-  `YACRTCHPIPEBASE`; their default `AcRxClass::create()` save path is not used.
+  `YACRTCHPIPEBASE`; their default instance save path is not used.
   `TCH_FIRE_EXTINGUISHER`, `TCH_PARKING`, `TCH_PARKINGSPACE`,
   `TCH_VERTICALSECTION_FEED` succeeded as `HIDDEN` block definitions.
 
@@ -56,38 +56,82 @@ covered by the synthetic body; remaining display details stay explicit
 approximations rather than being guessed.
 
 Base-14 (`save version 21`) reading is implemented in `src/core/base14.ts` for
-the shared TEntityBase header and in `TCH_WALL` (class version 12),
+the shared base-14 entity header and in `TCH_WALL` (class version 12),
 `TCH_COLUMN` (7…10), `TCH_AXIS_LABEL` (7), `TCH_TEXT` (4), `TCH_WATERTANK`
 (class version 3, including its `shapeType`/`showType` fixed-view selector) and
 the `TCH_SUMPPIT` fixed-view selector, dimensions and three-view outlines. The wall/column/axis
 generated base-14 fixtures decode to primitives byte-identical to the legacy
 base-6 saves; the generated `TCH_TEXT` fixture decodes its exact text primitive.
-TEntityFields and TDBXDATAMAP entries are read and exposed through the shared
+Base-14 property-table and data-map entries are read and exposed through the shared
 attributes channel (pending base-14 classes with populated fields become
 `partial`); unsupported field/map types and unknown base-14 class versions are
-refused explicitly. `TCH_WATERTANK` rectangular (`shapeType=1`) plan/main-section/left-section
-outer-rectangle geometry is implemented; `shapeType=0` plan circles and
-`shapeType=2` plan/main/left outer outlines are implemented, while circle-family internal details, the `spatial` cylinder approximations
-(shapeType 0/2) remain tracked as explicit approximations. Spatial shape0
-WaterTank cover blocks are emitted when a cover handle exists; shape2 cover
-rotation remains pending. `TCH_SUMPPIT` spatial/projected pump blocks are emitted
-with assumed unit-extent scaling and explicit pending diagnostics; plan cover
-outline and coverType1/2 opening/grating lines are implemented, while labels
-and remaining inner details remain pending until the dedicated draw methods are
-implemented.
-T30 `TDbSymbWithText` version 4 is read by `readBase14SymbolBase`;
+refused explicitly. `TCH_WATERTANK` fixed 2D views now follow the native dumps:
+rectangular plan/main-section/left-section, shapeType2 fixed views and circular
+shapeType0 plan/sections match native primitive counts and coordinates
+(`vendor-plugin-watertank-views.test.ts`); shapeType2 covers use kind-6 affine
+horizontal-axis blocks. Spatial WaterTank uses the native 8-sided circular wall
+plus leg/support prisms and the native rectangular box/hole/sleeper wireframe
+(cap-triangulation diagonals are a wireframe representation boundary). `TCH_SUMPPIT`
+plan/main/side fixed views match the native dumps, including cover opening/grating
+lines, hole projections, pump symbol lines and water-level dimension labels;
+spatial 3D emits the native downward pit box, cover face and upward hole box.
+SumpPit pump blocks use fitted block references (kind 7, host measures block
+extents; 2D center/bottom-center anchors and 3D center anchor) and the
+water-level elevation symbols now emit native triangle/baseline/text geometry
+with the two-step auto-fit scale; remaining text metric assumption is tracked by
+`sumppit_water_level_dim_text_metrics_assumed`. TCH_OPENING kinds 3–7 use
+dedicated native branches: kind6/7 lines+arcs and fitted 3D door/window blocks,
+kind5 band window, kind4 bay-window styles 2/3/4 with side slabs and 3D glass/
+frame extrusion, kind3 curved/straight-wall arc-window extrusion; remaining
+pending are bay style 1, curved-wall bay 2D clipping, frame3d miter geometry,
+band-window 3D side branches and generic elevation flags branches.
+TCH_WALL/TCH_COLUMN native geometry is aligned for virtual walls, curved wall
+sides, opening frames, fortified columns, arc columns and extrusion edges, with
+pending insulation/profile/attached-wall/shell branches. TCH_SLAB/TCH_VERTSLAB
+align normal orientation, holes, thickness and hole-span geometry, with pending
+dispersion-unit/zero-normal/vert-slab bulge branches. TCH_PIPE aligns
+diameter/config scaling, fitting trim, tube wireframes and vertical/horizontal
+2D branches; TCH_FLANGE/TCH_PIPEFITTING now emit native 2D flanges/arcs and 3D
+annular/tube wireframes, with pending >3-interface, non-90°/reducing and
+non-default branches. TCH_PUMP now emits native kind-5 block references;
+TCH_RADIATOR uses the stored centre/rotation/length/width/height rectangle and
+3D box; TCH_DUCTNODE/TCH_DBHVACDUCT/TCH_DBHFITTING implement native duct node
+2D/3D branches and rectangular flange/elbow wireframes, with pending round
+fittings, reducer/tee/cross/offset 3D and unverified duct-node styles;
+TCH_EEQUIPMENT/TCH_EFITTING emit native blocks/arm polylines and elbow
+outlines/3D faces where verified, with pending tee/other 3D branches;
+TCH_LINESTAIR implements native 2D treads/break/cut clipping and 3D faces,
+with pending ascent/open-side/handrail child branches. TCH_VENTPIPE/TCH_DBHVACDUCT
+now emit native-style mesh wireframes and expose height/section/arc fields;
+legacy cipher/base-14 duct bodies remain explicit refusals.
+TCH_WATERTANK real water-pump geometry now matches the native plan rectangle
+and 3D shell/top-hole/sleeper edge sets (including cap diagonals and degenerate
+sleepers); TCH_PIPE/TCH_DOUBLELINEPIPE now emit native valve-break/clipped
+plan curves, riser open arcs, double-line offset edges and flange-trimmed 3D
+tubes; TCH_CABLETRY emits native stored-edge plan geometry and U-channel/rail/
+rung spatial wireframes; TCH_VERTICALSECTION emits native scale/ground/pipe/
+well/table geometry and text (hatch/scale arrow/table-tail pending);
+TCH_OPENING real records take the fixed last-eight handle slots and emit
+native 2D block scale/label text; TCH_EFITTING gains Tee 2D and Style 0/1
+elbow/tee 3D faces while HVAC elbow arcs are exact (other fitting 3D pending);
+TCH_RECTSTAIR/TCH_LINESTAIR implement native child geometry, ascent/handrail
+boxes and rect-stair floor/rail paths (curvemesh handrail pending); TCH_RADIATOR
+plan geometry is flattened to z=0 like the native polyline. The result-frame cap
+is raised to 32 MiB in both plugin and host, so large full-drawing spatial
+decodes no longer fail; text/hatch/table-tail branches remain pending.
+The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
 (`equipmentdim_leader_approx` / `equipdim2_dimension_line_only`). Native
 leader circles, text metrics and remaining dimension decorations stay explicit
 approximations.
-The shared `THDbEquipment` base (TDbPipeNode + TLabelStyle mode-0 doubles +
+The shared equipment base (shared pipe-node base + label-style mode-0 doubles +
 version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 `TCH_WATERALLOT`; the default fixtures carry no block handle (no display), while
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-17): the vendor test suite **503 passed**; the
+Current verification (2026-12-18): the vendor test suite **655 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

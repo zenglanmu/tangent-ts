@@ -462,7 +462,7 @@ test('a mirrored door flips both block scales', () => {
   const opening = makeRecord('TCH_OPENING', 0x201n, main, { handle: handles });
   const result = readResult(decode(buildRecordsFrame(55n, 55n, [opening])));
   const primitive = result.entities[0].primitives[0];
-  closePoint(primitive.scale as ParsedPoint, { x: -2, y: -2, z: 2 });
+  closePoint(primitive.scale as ParsedPoint, { x: -2, y: -2, z: -2 });
 });
 
 test('a window uses the owning wall thickness for its block depth', () => {
@@ -512,7 +512,7 @@ test('a standalone opening with no wall/block draws its built-in door symbol', (
   assert.ok(hasDiagnostic(result, 'vendor.tch.opening_builtin_symbol: 1'));
 });
 
-test('window and door opening kinds fall back to their built-in symbols', () => {
+test('dedicated opening kinds draw their native 2D dispatch or pending marker', () => {
   for (const [index, kind] of [3, 4, 6, 7].entries()) {
     const handles = new BitWriter();
     const main = openingWriter({
@@ -520,12 +520,23 @@ test('window and door opening kinds fall back to their built-in symbols', () => 
     });
     const opening = makeRecord('TCH_OPENING', 0x3f00n + BigInt(index), main, { handle: handles });
     const result = readResult(decode(buildRecordsFrame(400n + BigInt(index), 400n + BigInt(index), [opening])));
-    assert.equal(result.applied, 1, `kind ${kind}`);
-    assert.equal(result.entities[0].primitives[0].kind, 1, `kind ${kind}`);
-    assert.ok((result.entities[0].primitives[0].points ?? []).length > 4, `kind ${kind}`);
-    assert.ok(hasDiagnostic(result, 'vendor.tch.opening_kind_symbol_approx: 1'), `kind ${kind}`);
-    assert.ok(hasDiagnostic(result, 'vendor.tch.opening_native_2d_dispatch_pending: 1'), `kind ${kind}`);
-    assert.ok(hasDiagnostic(result, 'vendor.tch.opening_builtin_symbol: 1'), `kind ${kind}`);
+    if (kind === 3) {
+      assert.equal(result.entityCount, 0, `kind ${kind}`);
+      assert.ok(hasDiagnostic(result, 'vendor.tch.opening_arc_window_2d_no_geometry: 1'), `kind ${kind}`);
+    } else if (kind === 4) {
+      assert.equal(result.entityCount, 0, `kind ${kind}`);
+      assert.ok(hasDiagnostic(result, 'vendor.tch.opening_bay_style_unsupported: 1'), `kind ${kind}`);
+    } else if (kind === 6) {
+      assert.equal(result.applied, 5, `kind ${kind}`);
+      assert.equal(result.entities[0].primitives[0].kind, 1, `kind ${kind}`);
+      assert.ok(hasDiagnostic(result, 'vendor.tch.opening_doorwin_symbols: 1'), `kind ${kind}`);
+    } else {
+      assert.equal(result.applied, 3, `kind ${kind}`);
+      assert.ok(hasDiagnostic(result, 'vendor.tch.opening_twodoor_symbols: 1'), `kind ${kind}`);
+    }
+    assert.ok(!hasDiagnostic(result, 'vendor.tch.opening_builtin_symbol: 1'), `kind ${kind}`);
+    assert.ok(!hasDiagnostic(result, 'vendor.tch.opening_kind_symbol_approx: 1'), `kind ${kind}`);
+    assert.ok(!hasDiagnostic(result, 'vendor.tch.opening_native_2d_dispatch_pending: 1'), `kind ${kind}`);
   }
 });
 

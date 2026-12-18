@@ -5,7 +5,7 @@
 // TObjSectionRecord count (encrypted int32; non-empty lists are refused),
 // nested fill list count (main), two encrypted bools, plain style string,
 // one encrypted bool and two encrypted point3d fields (main).
-// `ExplodeOrDraw2d` draws the section line/symbol and labels; this decoder
+// The native 2D draw renders the section line/symbol and labels; this decoder
 // exposes the fields and emits the base line between the two stored points.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';

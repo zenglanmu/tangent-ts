@@ -7,7 +7,7 @@
 // well lists are refused explicitly as pending), point count + point3d list,
 // and a trailing ushort for version > 1.
 //
-// `ExplodeOrDraw2d` draws the vertical section/scale and civil-sheet table.
+// The native 2D draw renders the vertical section/scale and civil-sheet table.
 // This decoder exposes all fields and emits a simplified base: the profile
 // polyline through the stored points plus the header label; the table/scale
 // construction is flagged with `verticalsection_feed_approx`.

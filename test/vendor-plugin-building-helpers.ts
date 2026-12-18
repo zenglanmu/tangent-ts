@@ -106,10 +106,16 @@ export function parseResult(frame: ArrayBuffer): ParsedResult {
         const text = new TextDecoder().decode(new Uint8Array(frame, offset + 2, length));
         offset += 2 + length;
         primitives.push({ kind, points: [], text });
-      } else {
+      } else if (kind === 5) {
         const block = view.getBigUint64(offset, true);
         offset += 64;
         primitives.push({ kind, points: [], block });
+      } else if (kind === 6) {
+        const block = view.getBigUint64(offset, true);
+        offset += 104;
+        primitives.push({ kind, points: [], block });
+      } else {
+        throw new Error(`unknown primitive kind ${kind}`);
       }
     }
     entities.push({ handle, primitives });

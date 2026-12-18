@@ -2,19 +2,17 @@
 // (THDbEquipment = TDbPipeNode + TLabelStyle + version-2 fields).
 //
 // Serialization layout (fixtures) T30:
-//  - TDbPipeNode::dwgInFields (): version < 2, one byte field,
-//    interface count, per-interface TPipeInterface::DwgInFields, then a
-//    trailing string.
-//  - TLabelStyle::dwgInFields (): version < 4; version >= 2 reads a
-//    data-version byte, one handle and two doubles encrypted with explicit
-//    mode 0 (`TDReadItem<TgDataEncrypt>(..., 0, ...)`).
-//  - THDbEquipment::dwgInFields (): version < 3; version 2 reads
-//    a data-version byte, three hard pointers, three point3d fields, a
-//    direction, three sizes, a flag byte, a plain label string, the draw-label
-//    bool, a double and a mode byte.
+//  - `TDbPipeNode`: version < 2, one byte field, interface count,
+//    per-interface `TPipeInterface` fields, then a trailing string.
+//  - `TLabelStyle`: version < 4; version >= 2 reads a data-version byte, one
+//    handle and two doubles encrypted with explicit mode 0.
+//  - `THDbEquipment`: version < 3; version 2 reads a data-version byte, three
+//    hard pointers, three point3d fields, a direction, three sizes, a flag
+//    byte, a plain label string, the draw-label bool, a double and a mode
+//    byte.
 //
-// `ExplodeOrDraw2d` inserts the 2D block referenced by block2d at `location`
-// with the direction-derived rotation and `GetInsert2dScale` (sizes divided by
+// The 2D draw path inserts the 2D block referenced by block2d at `location`
+// with the direction-derived rotation and an insert scale (sizes divided by
 // the block's own extents; the plugin does not know those extents, so it uses
 // the stored sizes directly and reports the assumption), draws one line per
 // pipe interface (`point` → `point + vector`) and, when `drawLabel` is set,
@@ -202,7 +200,7 @@ export function equipmentBasePrimitives(
       const rotation = Math.hypot(base.direction.x, base.direction.y) > 1e-9
         ? Math.atan2(base.direction.y, base.direction.x)
         : 0;
-      // GetInsert2dScale divides the size by the referenced block's extents.
+      // The insert scale divides the size by the referenced block's extents.
       // The primitive protocol carries no extents lookup, so use the stored
       // sizes as unit-extents scale factors and flag the assumption.
       const scaleX = (base.flags & 2) !== 0 ? -base.sizeX : base.sizeX;

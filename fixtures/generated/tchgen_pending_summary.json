@@ -1,6 +1,6 @@
 {
   "format": "yacr tchgen generated fixture summary v1",
-  "generator": "YacrTchGen.arx (VS2012/ObjectARX 2016) on AutoCAD 2016 + T30 V1.0 TArch30V1",
+  "generator": "isolated T30 V1.0 fixture generator on AutoCAD 2016",
   "note": "v21 = normal global format version 21; v13 = YACRTCHLEGACY (global 13) save. body_base is the first TCH base-version byte of the frame main stream.",
   "classes": [
     {

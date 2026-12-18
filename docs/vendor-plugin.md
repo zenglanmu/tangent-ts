@@ -25,7 +25,7 @@
 > raw class body 默认不落盘；所有明文类共用 base 6…8 + R2004 内联 / R2007+ 文本流；
 > base 9–14/cipher 与管道/设备类仍未实现。
 >
-> **2026-12-08 增补（上游 MiniCAD 天正读图更新）**：新增
+> **2026-12-08 增补（上游参考读图器天正读图更新）**：新增
 > `TCH_DBHVACDUCT`（风管矩形 + 中心线）、`TCH_DBHFITTING`（法兰 / 变径 /
 > 圆弧与分节弯头 / 三通样式 1·3·5·7 / 四通 / 乙字弯的平面与竖向 Z 形）、
 > `TCH_HVACDIMENSION`（单行文字，或引线 + 2×2 表格）与 `TCH_CURVEMESH2`
@@ -34,14 +34,14 @@
 > R2007+ UTF-16 文本流；T30 cipher（base 9…14）按
 > `vendor.tch.hvac_cipher_unsupported` / `vendor.tch.curvemesh_cipher_unsupported`
 > 显式拒绝。四类均接入 `extractSemantics` / `decode(YANS)`，保存重开不丢显示。
-> `TCH_SPACE` 仍是 cipher-only（MiniCAD 也只解加密版），继续显式不支持。
+> `TCH_SPACE` 仍是 cipher-only（上游参考读图器也只解加密版），继续显式不支持。
 > 真实 AC1027 样本不含这四类；AC1018 暖通样本的接入见下一条。
 >
 > **2026-12-08 增补（AC1018 / R2004）**：`base6.ts` / `t20.ts` 改为所有明文类共用
 > 的流模型：base 6…8、字段包与 `TDBXDATAMAP` 块只消费一次；R2004 及更早在主数据流内
 > 内联读字符串，R2007+ 走 UTF-16 文本流。这样墙/柱/门窗/文字/标高/箭头/引线/尺寸/轴号/
 > 半径/楼梯/折断线/修订云线/图名/索引/剖切/块插入等既有类在 AC1018 上走同一路径；
-> `TCH_CORNER_WINDOW` 仍按 MiniCAD 的明确边界拒绝 R2004（编号位置未核对）。
+> `TCH_CORNER_WINDOW` 仍按上游参考读图器的明确边界拒绝 R2004（编号位置未核对）。
 > 真实 `test-tangent-hvac.dwg`（AC1018，5,366 条 vendor 记录）结果：
 > **3,434 实体 / 8,616 primitive**；`TCH_TEXT` 286、`TCH_MTEXT` 61、`TCH_ARROW` 16、
 > `TCH_MULTILEADER` 121、`TCH_DIMENSION2` 106、`TCH_DRAWINGNAME` 25、`TCH_RUPTURE` 23；
@@ -53,11 +53,11 @@
 > 样式 1 按“单行文字 + 引线到 Pt7”处理（AC1018 实测值），样式 4 仍是 2×2 表格。
 > R2004 管线节点版本 2 在 v1 字段后多一个系统名字符串（`readPipeNode` 已处理）。
 > 设备/阀门 `TCH_EQUIPMENT` 46、`TCH_PIPEVALVE` 8 的节点后字段布局与参考实现不一致，
-> 仍显式 `unsupported`；`TCH_DBHEQUIPMENT` 617 在 MiniCAD 中没有解码器，明确不猜。
+> 仍显式 `unsupported`；`TCH_DBHEQUIPMENT` 617 在上游参考读图器中没有解码器，明确不猜。
 > （2026-12-14 已补齐这三类，见下一条。）
 
 > **2026-12-14 增补（AC1018 暖通设备：`TCH_DBHEQUIPMENT` / `TCH_EQUIPMENT` / `TCH_PIPEVALVE`）**：
-> 依据真实 AC1018 样本的 T20 map 与句柄流布局，管线节点字段与 MiniCAD `TchPipe.h`
+> 依据真实 AC1018 样本的 T20 map 与句柄流布局，管线节点字段与上游参考读图器
 > 对齐，补齐了上一轮剩余的三类：
 >
 > - `TCH_EQUIPMENT` 46 / `TCH_PIPEVALVE` 8：R2004 记录在 class version **之后**还有一个
@@ -65,7 +65,7 @@
 >   所以全部 54 条都报 `*_layout`。阀门字段顺序为 version → name → scale → pivot →
 >   boolean → quadrant →（version ≥ 2）scaleY + 3 个 double + boolean；块句柄仍取
 >   管线节点之后的第二个候选（第一个是相连 `TCH_PIPE`）。
-> - `TCH_DBHEQUIPMENT` 617：MiniCAD 没有解码器，布局来自 T20 map + 句柄流实测。
+> - `TCH_DBHEQUIPMENT` 617：上游参考读图器没有解码器，布局来自 T20 map + 句柄流实测。
 >   `Pt0` 是插入点，`Vt5`/`Vt6` 是符号平面（水平符号用 `atan2(Vt5.y, Vt5.x)`，
 >   竖向墙面风口用水平 `Vt6` 法向把块宽对齐墙向，10 条，计
 >   `vendor.tch.dbhequipment_vertical_plane`）；`Id3`/`Id4`/`Id5` 是符号块句柄，
@@ -137,7 +137,7 @@
 > - `TCH_SLAB`（厚度/材料/标高/边界/洞口/法向）、`TCH_STEP`、`TCH_HANDRAIL`、
 >   `TCH_RAIL`、`TCH_BALCONY`、`TCH_EVACPATH`、`TCH_FLOORRECT`、
 >   `TCH_SYMB_CUT`、`TCH_POLY_CURVE`、`TCH_PATH_ARRAY`、`TCH_SLOPEROOF`、
->   `TCH_DUALROOF`：均按反编译得到的字段顺序实现，新增共享
+>   `TCH_DUALROOF`：均按 T30 字段顺序实现，新增共享
 >   `poly2d.ts`（closed/count/raw-double point/Bulge 的统一读写与折线+圆弧构造）。
 > - `TCH_MVINSERT`：view kind + 2D/3D 块句柄 + 插入点/缩放/旋转；平面用 2D 块，
 >   立面/剖面/轴测用 3D 块（`decodeView` 已验证真实块句柄切换）。
@@ -153,24 +153,24 @@
 >   `TCH_CURTAIN_WALL` 仍未解码。
 
 > **2026-12-16 增补（T30 V1.0 base-14 读取 + 缺失类 fixture）**：
-> 本轮依据 T30 反编译把 T30 V1.0 的 `save version 21`（body 首字节
+> 本轮依据 T30 V1.0 保存格式把 `save version 21`（body 首字节
 > base 14）从“未知 cipher”变成可读格式，并补齐缺失类 fixture：
 >
 > - **base-14 头**（`plugins/tch/src/core/base14.ts`）：0x0e/0x15 版本字节；首个
 >  text 串是 Layout2Wcs GUID（base-26 码元对，偏移 0x3f；GUID 第 15/19/2 位
->  数字给出 per-object mode）；`TgDataEncrypt` 字段串按 mode 做 XOR + base-26
->  码元对，save 21 还先插入两位随机数字并反转字符串；主流的 `TEntityFields`
+>  数字给出 per-object mode）；加密字段串按 mode 做 XOR + base-26
+>  码元对，save 21 还先插入两位随机数字并反转字符串；主流的 base-14 属性表
 >  计数、`TDBXDATAMAP` 块、soft-mode UUID 文本和尾 mode 字节都在共享头读取。
 > - **已解码类**：`TCH_WALL`（class version 12）、`TCH_COLUMN`（7…10）、
 >  `TCH_AXIS_LABEL`（7）、`TCH_TEXT`（4）的 base-14 体按同类字段读取；生成的
 >  `yacr_tch_3ents_base14` 三实体与 `yacr_tch_3ents_base6` 解码出的 primitive
 >  逐字节相同，semantics 参数一致，`tch_base: 14`；`YACRTCHTEXT` 生成的
->  base-14 文本 fixture 解出 `YACR TCH TEXT`。`TEntityFields` 表
+>  base-14 文本 fixture 解出 `YACR TCH TEXT`。base-14 属性表
 >  （名/类型/值，bool/uint16/double/point3d/hard pointer 等）与 `TDBXDATAMAP`
 >  条目已读取，并通过共享属性通道写出（3 个非空字段 pending 类的 semantics 行
 >  变为 `partial`）；base-14 curtain wall、未知 class version 与未支持字段/映射
 >  类型显式拒绝。
-> - **fixture 构建**：`YacrTchGen.arx` 的 `YACRTCHMAKE`（`INVISIBLE`、全局格式 21）
+> - **fixture 构建**：fixture 生成器的 `YACRTCHMAKE`（`INVISIBLE`、全局格式 21）
 >  对 43 个缺 fixture 的 pending 类逐类生成：38 个得到 vendor 实体帧
 >  （`base14_missing.frames.txt`），2 个（`TCH_PSCONFIG`、`TCH_GROUPIDCONFIG`）
 >  无实体帧；3 个类的默认 `create()` 实例在保存时仍挂起/崩溃（`TCH_MIX_ROAD`、
@@ -186,11 +186,11 @@
 >  完整 Rust workspace 构建、真实 Windows/macOS/Android/Web 运行时、GUI/GPU/像素验收；
 >  生成 fixture 不是真实样本证据，`plugins/tch` 子模块改动尚未推送。
 >
-> **多视图机制修正（2026-12-16）**：后续结构分析确认天正 T30 原生多视图不是统一投影引擎，而是逐类 `ExplodeOrDraw2d`/`ExplodeOrDraw3d`（`TEntityBase` vtable 槽 0/1）加上少数设备类在对象里持久化固定视图字段（`TDbSumpPit::ViewTyp` → 平面/正立面/侧立面；`TDbWaterTank::ShowType`+罐型 → 平面/主剖/左剖）；`TCH_MVINSERT` 只有 2D/3D 块句柄。详见 `plugins/tch/docs/tianzheng-views.md`。`decodeView` 的通用 `elevation`/`section`/`axon` 投影和本轮试验性宿主 spatial 接线不代表天正原生语义，不用 solidcore 做通用剖切。
+> **多视图机制修正（2026-12-16）**：后续确认天正 T30 原生多视图不是统一投影引擎，而是逐类 2D/3D 绘制分派，加上少数设备类在对象里持久化固定视图字段（`TCH_SUMPPIT` 的 `viewType` → 平面/正立面/侧立面；`TCH_WATERTANK` 的 `showType`+罐型 → 平面/主剖/左剖）；`TCH_MVINSERT` 只有 2D/3D 块句柄。详见 `plugins/tch/docs/tianzheng-views.md`。`decodeView` 的通用 `elevation`/`section`/`axon` 投影和本轮试验性宿主 spatial 接线不代表天正原生语义，不用 solidcore 做通用剖切。
 >
 > **内置块定义（2026-12-16）**：插件内嵌 T30 `TchSys.DWB`/`WinLib2D.DWB`/`DorLib2D.DWB`/`lvtry.DWB` 的 259 个标准 2D 块定义（`plugins/tch/src/blocks/builtin.ts`，18,476 段）；`TCH_OPENING` 缺 `block2d` 时按 kind 回退到 `$TCHSYS$DOOR2D`/`$TCHSYS$WIN2D`，变换与块插入一致，诊断 `opening_builtin_symbol`。非零块句柄仍由宿主按 source handle/导入块解析；插件内嵌块表目前用于 `TCH_OPENING` 缺句柄回退。详见 `plugins/tch/docs/builtin-blocks.md`。
 >
-> **固定视图落地（2026-12-16）**：`TCH_WATERTANK` 解析 base-6/base-14 的 `shapeType`/`showType` 与 12 个尺寸（含 `length`/`width`/`height`/`rotation`）；矩形罐（`shapeType=1`）的 `plan`/`main-section`/`left-section` 已按天正 `TDbRect` 外框绘制（中心=location，Length×Width / Length×Height / Width×Height ×1000，按 rotation 旋转，诊断 `vendor.tch.watertank_view_outline_only`）。圆形罐 `shapeType=2` plan/main/left 已输出外框/外圆，内部构造线仍 pending；`TCH_SUMPPIT` 的 plan / main-facade / side-elevation 外框、plan 圆孔/旋转方孔、plan 盖板外框、泵元数据/泵块引用解析及 plan 泵块引用绘制已实现（scale 暂按 pumpPlan 尺寸，不读源块 extents），盖板内部线/标注/main-side 泵块等细节仍 pending。
+> **固定视图落地（2026-12-16）**：`TCH_WATERTANK` 解析 base-6/base-14 的 `shapeType`/`showType` 与 12 个尺寸（含 `length`/`width`/`height`/`rotation`）；矩形罐（`shapeType=1`）的 `plan`/`main-section`/`left-section` 已按天正矩形外框绘制（中心=location，Length×Width / Length×Height / Width×Height ×1000，按 rotation 旋转，诊断 `vendor.tch.watertank_view_outline_only`）。圆形罐 `shapeType=2` plan/main/left 已输出外框/外圆，内部构造线仍 pending；`TCH_SUMPPIT` 的 plan / main-facade / side-elevation 外框、plan 圆孔/旋转方孔、plan 盖板外框、泵元数据/泵块引用解析及 plan 泵块引用绘制已实现（scale 暂按 pumpPlan 尺寸，不读源块 extents），盖板内部线/标注/main-side 泵块等细节仍 pending。
 
 ## 1. 形态
 
@@ -326,11 +326,20 @@ per entity:
                          u8 attachment (1..9), u16 text_len, UTF-8 bytes
     5 = block insert:    u64 block_handle, f64 ox, oy, oz,
                          f64 sx, sy, sz, f64 rotation
-    4 = text:            f64 x, y, z, height, rotation, wrap_width (0 = none),
-                         u8 attachment (1..9), u16 text_len, UTF-8 bytes
+    6 = affine block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 xx, xy, xz, f64 yx, yy, yz, f64 zx, zy, zz
+                         (3x3 basis columns; fixed 105-byte payload)
+    7 = fitted block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 tx, ty, tz, f64 rotation, u8 anchor, u8 flags
+                         (fixed 67-byte payload; host measures block extents:
+                          positive target fits that world size, non-positive is
+                          explicit scale with -1 = unit; anchor 0 origin,
+                          1 XY bbox centre, 2 XY bottom-centre; flag bit0
+                          makes Y follow fitted X for tall blocks)
 ```
 
-上限：records 帧 ≤ 64 MiB；result ≤ 4 MiB；diagnostics ≤ 16 条、单条 ≤ 512 B；
+上限：records 帧 ≤ 64 MiB；result ≤ 32 MiB（与 semantics 帧一致；最大样本的整图
+spatial result 约 6.8 MiB）；diagnostics ≤ 16 条、单条 ≤ 512 B；
 `applied` ≤ 2,000,000、primitive 总数 ≤ 2,000,000、单 primitive 点 ≤ 1,000,000。
 `applied` 与解析出的 primitive 总数不一致 → `vendor.applied_mismatch`；有 records 的
 pass 返回 `status=0, applied=0` → `vendor.empty_success`；`status=1` 携带 primitive →
@@ -537,25 +546,25 @@ fallback；仅 `partial/unsupported` 行可选的 `reimport_required` blob 属 P
    明示“插件拥有与应用其余部分相同的权限”，但**没有**签名、权限清单或进程隔离；`id/name/version`
    元数据只用于显示，宿主只记录字节，不做来源证明。
 4. **真实格式版本**：AC1027 与 AC1018 都有真实样本证据；R2000 代理样本的 `0x0e`
-   payload、T30 基类 9–14 仍未在插件中实现。R2004 的 `TCH_CORNER_WINDOW` 按 MiniCAD
+   payload、T30 基类 9–14 仍未在插件中实现。R2004 的 `TCH_CORNER_WINDOW` 按上游参考读图器
    边界继续拒绝（编号位置未核对）；管道/设备类不在本插件类集内。
 5. **文本流共享块**：AC1027 文本流在属性包字符串之后有一个
    `TDBXDATAMAP_BLOCK_BEGIN_ … _END_` 块。所有解码器必须用 `base6.ts` 的 `ClassText`
    读类字符串；直接 `readText` 会把 sentinel 当成图面文字（曾发生，真实帧 751 条）。
    端到端断言：结果帧中不含 `TDBXDATAMAP` 文字。
-6. **实测布局与参考实现（MiniCAD）的已知偏差**（都按真实样本位精确验证，不是猜测）：
+6. **实测布局与上游参考读图器的已知偏差**（都按真实样本位精确验证，不是猜测）：
    - `TCH_BLOCK_INSERT`：`AcDbBlockReference` 前缀 + version/mode 之后还有 94 bit 的
-     TCH base-6 尾（base 6、scale 150、空属性包）；MiniCAD 用 `PositionInBits() > MainBits`
+     TCH base-6 尾（base 6、scale 150、空属性包）；上游参考读图器用 `PositionInBits() > MainBits`
      容忍，我们显式消费该尾再要求精确结束；无尾的合成记录同样接受。
-   - `TCH_RECTSTAIR`：真实记录 body version 为 **5**（MiniCAD 只收 4），在 4 的字段后
+   - `TCH_RECTSTAIR`：真实记录 body version 为 **5**（上游参考读图器只收 4），在 4 的字段后
      多一个未使用的 `BitShort`；其他版本显式拒绝。
    - `TCH_OPENING` 组合（kind 8）：真实第 5 组使用 **87 bit** 内嵌头（37 bit 样本 + 50 bit
      中间段），两种观测头都按位严格匹配，其他位型拒绝。
-   - `TCH_DIMENSION2`：4 条真实记录 `spanCount == 0`（MiniCAD 拒绝 `<1`）；接受并只画
+   - `TCH_DIMENSION2`：4 条真实记录 `spanCount == 0`（上游参考读图器拒绝 `<1`）；接受并只画
      起止引出线，否则覆盖率停在 169/173。
-   - `TCH_ARROW`：26 条记录位布局合法但顶点 <2 或已闭合，MiniCAD 也不画 → `[]` +
+   - `TCH_ARROW`：26 条记录位布局合法但顶点 <2 或已闭合，上游参考读图器也不画 → `[]` +
      `vendor.tch.no_display`，不是失败。
-   - 尺寸样式：ABI 不携带图纸标注样式，统一用 MiniCAD 默认 `TchDimStyle` 并报
+   - 尺寸样式：ABI 不携带图纸标注样式，统一用上游参考读图器默认尺寸样式并报
      `vendor.tch.dimension_style_defaults`。
 
 7. **属性/命令接管边界（ADR 0030）**：多选没有逐实体列表，插件只接管 `count == 1` 且

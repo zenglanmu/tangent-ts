@@ -1,4 +1,4 @@
-// `TCH_WELL`: well (TDbWell, tch_pipewire ).
+// `TCH_WELL`: well (TDbWell).
 //
 // TDbEquipment (TDbPipeNode + version<6 fields) + TLabelStyle + well
 // version<4: a label string, point3d, three doubles, a boolean and a handle.

@@ -557,12 +557,12 @@ function parseAxisLabelBase14(
       if ((flags & 0x800) !== 0) endTrim = stream.nextDouble();
       axes.push({ spacing, flags, startLeader, endLeader, startTrim, endTrim, label });
     }
-    stream.nextDouble(); // unused base value (TDbAxisLabelSet + 0x3c)
+    stream.nextDouble(); // unused base value
     const startExtension = stream.nextDouble();
     const endExtension = stream.nextDouble();
     const radius = stream.nextDouble();
-    stream.nextInt(); // flag word at +0x42
-    const showFlags = stream.nextInt(); // flag word at +0x212
+    stream.nextInt(); // flag word
+    const showFlags = stream.nextInt(); // show flags
     const showText = (showFlags & 1) !== 0;
     if (main.remaining !== 0) throw new Error('vendor.tch.layout');
     const parsed: AxisLabelData = {

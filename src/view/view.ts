@@ -26,14 +26,19 @@ import type { Point3 } from '../core/bit-reader.ts';
 import {
   decodeOpening,
   openingFrameSegments,
+  openingNative3d,
   openingSourceBlockPrimitives,
 } from '../entities/architecture/opening.ts';
 import type { OpeningData } from '../entities/architecture/opening.ts';
-import { parseColumn } from '../entities/architecture/column.ts';
-import { parseSlab, slabOcsBasis, slabOcsPoint } from '../entities/architecture/slab.ts';
-import { parseVertSlab } from '../entities/architecture/vertslab.ts';
+import { columnOutlinePoints, parseColumn } from '../entities/architecture/column.ts';
+import { parseSlab, slabWireframe } from '../entities/architecture/slab.ts';
+import type { SlabData } from '../entities/architecture/slab.ts';
+import { parseVertSlab, vertSlabWireframe } from '../entities/architecture/vertslab.ts';
+import type { VertSlabData } from '../entities/architecture/vertslab.ts';
 import { parseRail } from '../entities/architecture/rail.ts';
-import { railBlockPlacements } from '../entities/architecture/rail.ts';
+import { railBlockPlacements, railPlacementPrimitive } from '../entities/architecture/rail.ts';
+import { waterTankShape2CoverBlocks } from './block-affine.ts';
+import { BLOCK_FIT_ANCHOR_CENTER_XY, blockFitPrimitive } from './block-fit.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
 import { parseStep } from '../entities/architecture/step.ts';
 import { parseBalcony } from '../entities/architecture/balcony.ts';
@@ -43,12 +48,14 @@ import type { HandRailData } from '../entities/architecture/handrail.ts';
 import { parseCurtainWall } from '../entities/architecture/curtainwall.ts';
 import { mvInsertViewPrimitive, parseMvInsert } from '../entities/architecture/mvinsert.ts';
 import type { MvInsertData } from '../entities/architecture/mvinsert.ts';
-import { parseWall } from '../entities/architecture/wall.ts';
+import { parseWall, wallCenterlinePrimitive, wallViewGeometry } from '../entities/architecture/wall.ts';
 import { parseWaterTank } from '../entities/water/watertank.ts';
 import { parseSumpPitView } from '../entities/water/sumppit.ts';
 import { parseCeilingScreen } from '../entities/hvac/ceilingscreen.ts';
-import { parseHvacDuct } from '../entities/hvac/hvac.ts';
-import { parsePipe } from '../entities/water/pipe.ts';
+import { parseDuctNode } from '../entities/hvac/ductnode.ts';
+import type { DuctNodeData } from '../entities/hvac/ductnode.ts';
+import { hvacDuctWireSegments, parseHvacDuct, parseHvacFitting } from '../entities/hvac/hvac.ts';
+import { parsePipe, parsePipeFitting, pipe3dSegments } from '../entities/water/pipe.ts';
 import { parseRoof } from '../entities/architecture/roof.ts';
 import { parseStruBeam } from '../entities/structure/strubeam.ts';
 import { parseStruFloorSlab } from '../entities/structure/struslab.ts';
@@ -77,9 +84,11 @@ import { parseAreaRedLine } from '../entities/annotation/arearedline.ts';
 import { parseVerticalSection } from '../entities/annotation/verticalsection.ts';
 import { parseVerticalSectionFeed } from '../entities/water/verticalsection-feed.ts';
 import { parseAirLets } from '../entities/hvac/airlets.ts';
-import { parseVentPipe } from '../entities/hvac/ventpipe.ts';
+import { parseCableTray } from '../entities/electric/cabletray.ts';
+import { parseVentPipe, ventPipeWireSegments } from '../entities/hvac/ventpipe.ts';
 import { parseSectionPathSign } from '../entities/hvac/sectionpathsign.ts';
-import { parseEEquipment } from '../entities/electric/eequipment.ts';
+import { eEquipment3dPrimitives, parseEEquipment } from '../entities/electric/eequipment.ts';
+import { parseEFitting } from '../entities/electric/efit.ts';
 import { parseFire } from '../entities/hvac/fire.ts';
 import { parseFan } from '../entities/hvac/fan.ts';
 import { parseHEquipment } from '../entities/hvac/hequipment.ts';
@@ -87,16 +96,16 @@ import { parseWaterAllot } from '../entities/water/waterallot.ts';
 import { parsePool } from '../entities/water/pool.ts';
 import { parseWell } from '../entities/water/well.ts';
 import { parseFireExtinguisher } from '../entities/water/fire-extinguisher.ts';
-import { parseRectStair } from '../entities/architecture/stair.ts';
+import { lineStairViewSegments, parseLineStair, parseRectStair, rectStairViewSegments } from '../entities/architecture/stair.ts';
 import { parseLandform } from '../entities/architecture/landform.ts';
 import { parseWallPatch } from '../entities/architecture/wallpatch.ts';
 import { parseRadiator } from '../entities/hvac/radiator.ts';
 import { parseSlope } from '../entities/hvac/slope.ts';
-import { parsePump } from '../entities/water/pump.ts';
-import { parseFlange } from '../entities/water/flange.ts';
+import { parsePump, pumpSpatialPrimitive } from '../entities/water/pump.ts';
+import { flangeViewSegments, parseFlange } from '../entities/water/flange.ts';
 import type { CeilingScreenData } from '../entities/hvac/ceilingscreen.ts';
-import type { HvacDuct } from '../entities/hvac/hvac.ts';
-import type { PipeData } from '../entities/water/pipe.ts';
+import type { HvacDuct, HvacFitting } from '../entities/hvac/hvac.ts';
+import type { PipeData, PipeFittingContext, PipeFittingData, PipeNativeConfig, PipeViewContext } from '../entities/water/pipe.ts';
 import type { RoofData } from '../entities/architecture/roof.ts';
 import type { StruBeamData } from '../entities/structure/strubeam.ts';
 import type { StruFloorSlabData } from '../entities/structure/struslab.ts';
@@ -128,18 +137,20 @@ import type { AirLetsData } from '../entities/hvac/airlets.ts';
 import type { VentPipeData } from '../entities/hvac/ventpipe.ts';
 import type { SectionPathSignData } from '../entities/hvac/sectionpathsign.ts';
 import type { EEquipmentData } from '../entities/electric/eequipment.ts';
+import type { EFittingData } from '../entities/electric/efit.ts';
+import type { CableTrayData } from '../entities/electric/cabletray.ts';
 import type { FireData } from '../entities/hvac/fire.ts';
 import type { EquipmentBaseData } from '../entities/hvac/equipment-base.ts';
 import type { PoolData } from '../entities/water/pool.ts';
 import type { WellData } from '../entities/water/well.ts';
 import type { FireExtinguisherData } from '../entities/water/fire-extinguisher.ts';
-import type { RectStairData } from '../entities/architecture/stair.ts';
+import type { LineStairData, RectStairData } from '../entities/architecture/stair.ts';
 import type { LandformData } from '../entities/architecture/landform.ts';
 import type { WallPatchData } from '../entities/architecture/wallpatch.ts';
 import type { RadiatorData } from '../entities/hvac/radiator.ts';
 import type { SlopeData, SlopeNode } from '../entities/hvac/slope.ts';
 import type { PumpData } from '../entities/water/pump.ts';
-import type { FlangeData } from '../entities/water/flange.ts';
+import type { FlangeData, FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
 import type { WaterTankData } from '../entities/water/watertank.ts';
 import type { SumpPitViewData } from '../entities/water/sumppit.ts';
 import {
@@ -148,13 +159,13 @@ import {
   verticalSectionFeedFromRow, waterTankFromRow, wellFromRow,
 } from '../semantics/domains/water.ts';
 import {
-  ceilingScreenFromRow, fanFromRow, hEquipmentFromRow, hvacDuctFromRow,
+  ceilingScreenFromRow, ductNodeFromRow, fanFromRow, hEquipmentFromRow, hvacDuctFromRow, hvacFittingFromRow,
   airLetsFromRow, fireFromRow, radiatorFromRow, sectionPathSignFromRow,
   slopeFromRow, ventPipeFromRow,
 } from '../semantics/domains/hvac.ts';
-import { eEquipmentFromRow } from '../semantics/domains/electric.ts';
+import { cableTrayFromRow, eEquipmentFromRow, eFittingFromRow } from '../semantics/domains/electric.ts';
 import {
-  landformFromRow, mvInsertFromRow, rectStairFromRow, roofFromRow, wallPatchFromRow,
+  landformFromRow, lineStairFromRow, mvInsertFromRow, rectStairFromRow, roofFromRow, wallPatchFromRow,
   evacPathFromRow, openingSlotFromRow,
   apronFromRow, ascentFromRow,
   roofExtraFromRow,
@@ -201,6 +212,11 @@ interface ColumnModel {
   position: Point3;
   height: number;
   outline: Point3[];
+  vertices?: Array<{ x: number; y: number; bulge: number }>;
+  planStyle?: number;
+  sectionShape?: number;
+  flags?: number;
+  insulationThickness?: number;
 }
 
 interface OpeningModel {
@@ -211,6 +227,20 @@ interface OpeningModel {
   thickness: number;
   mirror: number;
   kind: number;
+  wall?: bigint;
+  flags?: number;
+  panelWidth?: number;
+  topOffset?: number;
+  versionExtra?: number;
+  modeFlags?: number;
+  bayStyle?: number;
+  bayDepth?: number;
+  bayWidth?: number;
+  bayAux?: number;
+  bayRadius?: number;
+  slabThickness?: number;
+  frameSizeX?: number;
+  frameSizeY?: number;
   block2d?: bigint;
   block3d?: bigint;
 }
@@ -223,13 +253,10 @@ export interface Model {
   openings: Array<{ handle: bigint; data: OpeningModel }>;
   /** Multi-view inserts: the 3D block is used outside the plan view. */
   mvinserts: Array<{ handle: bigint; data: MvInsertData }>;
-  /** Slabs contribute their thickness band outside the plan view. */
-  slabs: Array<{
-    handle: bigint;
-    data: { base: Point3[]; height: number; holes?: Point3[][]; normal?: Point3 };
-  }>;
-  /** Vertical panels contribute their face rectangle outside the plan view. */
-  vertslabs: Array<{ handle: bigint; data: { center: Point3; width: number; height: number; baseZ: number } }>;
+  /** Slabs contribute their native edge geometry outside the plan view. */
+  slabs: Array<{ handle: bigint; data: SlabData }>;
+  /** Vertical panels contribute their face/edge geometry outside the plan view. */
+  vertslabs: Array<{ handle: bigint; data: VertSlabData }>;
   /** Railings contribute their native block-array fields outside the plan view. */
   rails: Array<{ handle: bigint; data: RailData }>;
   /** Steps contribute their riser band outside the plan view. */
@@ -246,7 +273,20 @@ export interface Model {
   ceilingscreens: Array<{ handle: bigint; data: CeilingScreenData }>;
   /** Pipes and ducts contribute tube/box wireframes outside the plan view. */
   pipes: Array<{ handle: bigint; data: PipeData }>;
+  /** Resolved pipe fitting locations for adjacent-node endpoint trimming. */
+  pipeFittings?: Array<{ handle: bigint; point: Point3 }>;
+  /** Pipe fitting records with their interface directions, used by the spatial 3D tube. */
+  pipeFittingData?: Array<{ handle: bigint; data: PipeFittingData }>;
+  /** All record handles in the model, used to distinguish non-fittings from missing nodes. */
+  knownHandles?: Set<bigint>;
+  /** Document-level pipe config when the host provides it. */
+  pipeConfig?: PipeNativeConfig;
   ducts: Array<{ handle: bigint; data: HvacDuct }>;
+  fittings: Array<{ handle: bigint; data: HvacFitting }>;
+  /** Duct nodes contribute their 3D duct and flange wireframe in `spatial`. */
+  ductNodes: Array<{ handle: bigint; data: DuctNodeData }>;
+  /** Cable trays contribute their world-space tray body in `spatial`. */
+  cabletrays: Array<{ handle: bigint; data: CableTrayData }>;
   roofs: Array<{ handle: bigint; data: RoofData }>;
   beams: Array<{ handle: bigint; data: StruBeamData }>;
   struSlabs: Array<{ handle: bigint; data: StruFloorSlabData }>;
@@ -257,6 +297,7 @@ export interface Model {
   wells: Array<{ handle: bigint; data: WellData }>;
   extinguishers: Array<{ handle: bigint; data: FireExtinguisherData }>;
   rectStairs: Array<{ handle: bigint; data: RectStairData }>;
+  lineStairs: Array<{ handle: bigint; data: LineStairData }>;
   landforms: Array<{ handle: bigint; data: LandformData }>;
   wallPatches: Array<{ handle: bigint; data: WallPatchData }>;
   radiators: Array<{ handle: bigint; data: RadiatorData }>;
@@ -269,6 +310,7 @@ export interface Model {
   ventPipes: Array<{ handle: bigint; data: VentPipeData }>;
   sectionPathSigns: Array<{ handle: bigint; data: SectionPathSignData }>;
   eEquipments: Array<{ handle: bigint; data: EEquipmentData }>;
+  eFittings: Array<{ handle: bigint; data: EFittingData }>;
   fires: Array<{ handle: bigint; data: FireData }>;
   struStirrups: Array<{ handle: bigint; data: StruStirrupData }>;
   struHangers: Array<{ handle: bigint; data: StruHangerData }>;
@@ -297,9 +339,13 @@ const DEG = Math.PI / 180;
 
 /** Build the parameter model from decoded records (one parse per record). */
 export function modelFromRecords(records: readonly VendorRecord[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  model.pipeFittings = [];
+  model.pipeFittingData = [];
+  model.knownHandles = new Set<bigint>();
   for (const record of records) {
     try {
+      model.knownHandles?.add(record.handle);
       switch (record.className) {
         case 'TCH_WALL': {
           const reasons = new Map<string, number>();
@@ -329,7 +375,13 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
               data: {
                 position: column.position,
                 height: column.height,
-                outline: columnOutline(column.position, column.vertices),
+                outline: columnOutlinePoints({ position: column.position, vertices: column.vertices }),
+                vertices: column.vertices.map(vertex => ({ ...vertex })),
+                ...(column.planStyle !== undefined ? { planStyle: column.planStyle } : {}),
+                ...(column.sectionShape !== undefined ? { sectionShape: column.sectionShape } : {}),
+                ...(column.flags !== undefined ? { flags: column.flags } : {}),
+                ...(column.insulationThickness !== undefined
+                  ? { insulationThickness: column.insulationThickness } : {}),
               },
             });
           }
@@ -355,8 +407,8 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
         case 'TCH_SUMPPIT': {
           const reasons = new Map<string, number>();
           const pit = parseSumpPitView(record, reasons);
-          // `ExplodeOrDraw3d` draws the 3D pit body independently of the
-          // persisted 2D fixed-view selector (`ViewTyp` 0/1/2); the plan /
+          // The 3D pit body is independent of the
+          // persisted 2D fixed-view selector (`viewType` 0/1/2); the plan /
           // main-facade / side-elevation switch only belongs to the 2D path.
           if (pit) model.sumppits.push({ handle: record.handle, data: pit });
           break;
@@ -376,10 +428,37 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           if (pipe) model.pipes.push({ handle: record.handle, data: pipe });
           break;
         }
+        case 'TCH_PIPEFITTING': {
+          const reasons = new Map<string, number>();
+          const fitting = parsePipeFitting(record, reasons);
+          if (fitting) {
+            model.pipeFittings?.push({ handle: record.handle, point: fitting.point });
+            model.pipeFittingData?.push({ handle: record.handle, data: fitting });
+          }
+          break;
+        }
         case 'TCH_DBHVACDUCT': {
           const reasons = new Map<string, number>();
           const duct = parseHvacDuct(record, reasons);
           if (duct) model.ducts.push({ handle: record.handle, data: duct });
+          break;
+        }
+        case 'TCH_DBHFITTING': {
+          const reasons = new Map<string, number>();
+          const fitting = parseHvacFitting(record, reasons);
+          if (fitting) model.fittings.push({ handle: record.handle, data: fitting });
+          break;
+        }
+        case 'TCH_DUCTNODE': {
+          const reasons = new Map<string, number>();
+          const node = parseDuctNode(record, reasons);
+          if (node) model.ductNodes.push({ handle: record.handle, data: node });
+          break;
+        }
+        case 'TCH_CABLETRY': {
+          const reasons = new Map<string, number>();
+          const tray = parseCableTray(record, reasons);
+          if (tray) model.cabletrays.push({ handle: record.handle, data: tray });
           break;
         }
         case 'TCH_SLOPEROOF':
@@ -465,6 +544,12 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           if (stair) model.rectStairs.push({ handle: record.handle, data: stair });
           break;
         }
+        case 'TCH_LINESTAIR': {
+          const reasons = new Map<string, number>();
+          const stair = parseLineStair(record, reasons);
+          if (stair) model.lineStairs.push({ handle: record.handle, data: stair });
+          break;
+        }
         case 'TCH_LANDFORM': {
           const reasons = new Map<string, number>();
           const landform = parseLandform(record, reasons);
@@ -536,6 +621,12 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const reasons = new Map<string, number>();
           const equip = parseEEquipment(record, reasons);
           if (equip) model.eEquipments.push({ handle: record.handle, data: equip });
+          break;
+        }
+        case 'TCH_EFITTING': {
+          const reasons = new Map<string, number>();
+          const fitting = parseEFitting(record, reasons);
+          if (fitting) model.eFittings.push({ handle: record.handle, data: fitting });
           break;
         }
         case 'TCH_FIRE': {
@@ -674,19 +765,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const reasons = new Map<string, number>();
           const slab = parseSlab(record, reasons);
           if (slab && slab.boundary.vertices.length >= 3) {
-            model.slabs.push({
-              handle: record.handle,
-              data: {
-                base: slab.boundary.vertices.map(vertex => ({
-                  x: vertex.x, y: vertex.y, z: slab.elevation,
-                })),
-                height: slab.thickness,
-                holes: slab.holes.map(hole => hole.vertices.map(vertex => ({
-                  x: vertex.x, y: vertex.y, z: slab.elevation,
-                }))),
-                normal: slab.normal,
-              },
-            });
+            model.slabs.push({ handle: record.handle, data: slab });
           }
           break;
         }
@@ -744,13 +823,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const reasons = new Map<string, number>();
           const panel = parseVertSlab(record, reasons);
           if (panel && panel.width > 0 && panel.height > 0) {
-            model.vertslabs.push({
-              handle: record.handle,
-              data: {
-                center: panel.center, width: panel.width, height: panel.height,
-                baseZ: panel.base.z,
-              },
-            });
+            model.vertslabs.push({ handle: record.handle, data: panel });
           }
           break;
         }
@@ -777,8 +850,10 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
  * body is skipped, exactly like a refused record on the import path.
  */
 export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: SemanticsRow }[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
+  model.knownHandles = new Set<bigint>();
   for (const entry of rows) {
+    model.knownHandles?.add(entry.sourceHandle);
     const row = entry.row;
     if (row.status !== 'ok' && row.status !== 'partial') continue;
     try {
@@ -825,6 +900,15 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_DBHVACDUCT') {
         const duct = hvacDuctFromRow(row);
         if (duct) model.ducts.push({ handle: entry.sourceHandle, data: duct });
+      } else if (row.class === 'TCH_DBHFITTING') {
+        const fitting = hvacFittingFromRow(row);
+        if (fitting) model.fittings.push({ handle: entry.sourceHandle, data: fitting });
+      } else if (row.class === 'TCH_DUCTNODE') {
+        const node = ductNodeFromRow(row);
+        if (node) model.ductNodes.push({ handle: entry.sourceHandle, data: node });
+      } else if (row.class === 'TCH_CABLETRY') {
+        const tray = cableTrayFromRow(row);
+        if (tray) model.cabletrays.push({ handle: entry.sourceHandle, data: tray });
       } else if (row.class === 'TCH_SLOPEROOF' || row.class === 'TCH_DUALROOF') {
         const roof = roofFromRow(row);
         if (roof) model.roofs.push({ handle: entry.sourceHandle, data: roof });
@@ -870,6 +954,9 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_RECTSTAIR') {
         const stair = rectStairFromRow(row);
         if (stair) model.rectStairs.push({ handle: entry.sourceHandle, data: stair });
+      } else if (row.class === 'TCH_LINESTAIR') {
+        const stair = lineStairFromRow(row);
+        if (stair) model.lineStairs.push({ handle: entry.sourceHandle, data: stair });
       } else if (row.class === 'TCH_LANDFORM') {
         const landform = landformFromRow(row);
         if (landform) model.landforms.push({ handle: entry.sourceHandle, data: landform });
@@ -906,6 +993,9 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_EEQUIPMENT') {
         const equip = eEquipmentFromRow(row);
         if (equip) model.eEquipments.push({ handle: entry.sourceHandle, data: equip });
+      } else if (row.class === 'TCH_EFITTING') {
+        const fitting = eFittingFromRow(row);
+        if (fitting) model.eFittings.push({ handle: entry.sourceHandle, data: fitting });
       } else if (row.class === 'TCH_FIRE') {
         const fire = fireFromRow(row);
         if (fire) model.fires.push({ handle: entry.sourceHandle, data: fire });
@@ -1004,7 +1094,8 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
   const segments = new Map<bigint, Point3[]>();
   const sumppitBlocks = new Map<bigint, Primitive[]>();
   const watertankBlocks = new Map<bigint, Primitive[]>();
-  let sumppitPumpBlockPending = 0;
+  const pumpBlocks = new Map<bigint, Primitive[]>();
+  const pumpPending = new Map<string, number>();
   let watertankCoverPending = 0;
   const push = (handle: bigint, points: Point3[]): void => {
     if (points.length < 2) return;
@@ -1018,54 +1109,76 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     diagnostics.push('vendor.tch.view_section_plane');
     return { entities: [], diagnostics };
   }
+  const wallPending = new Map<string, number>();
+  const openingsByWall = new Map<bigint, OpeningModel[]>();
+  for (const opening of model.openings) {
+    const wallHandle = opening.data.wall ?? 0n;
+    if (wallHandle === 0n) continue;
+    const list = openingsByWall.get(wallHandle);
+    if (list) list.push(opening.data);
+    else openingsByWall.set(wallHandle, [opening.data]);
+  }
+  const accumulatePending = (
+    target: Map<string, number>,
+    source: ReadonlyMap<string, number>,
+  ): void => {
+    for (const [code, count] of source) {
+      target.set(code, (target.get(code) ?? 0) + count);
+    }
+  };
+  let columnFortifiedSkipped = 0;
+  let columnHeightRejected = 0;
 
   for (const wall of model.walls) {
-    emitPrism(wallPrism(wall.data), options, project, wall.handle, push);
+    if (wall.data.kind === 3) {
+      const center = wallCenterlinePrimitive(wall.data);
+      if (center) emitNativeOpeningProjected([center], project, wall.handle, push);
+      continue;
+    }
+    if (options.kind === 'section') {
+      emitPrism(wallPrism(wall.data), options, project, wall.handle, push);
+      continue;
+    }
+    const openings = openingsByWall.get(wall.handle) ?? [];
+    const geometry = wallViewGeometry(wall.data, openings);
+    accumulatePending(wallPending, geometry.pending);
+    emitNativeOpeningProjected(geometry.primitives, project, wall.handle, push);
   }
   for (const wall of model.curvedWalls) {
-    const prism = curvedWallPrism(wall.data);
-    if (prism) emitPrism(prism, options, project, wall.handle, push);
-  }
-  let slabNormalPending = 0;
-  for (const slab of model.slabs) {
-    const normal = slab.data.normal;
-    const normalMagnitude = normal
-      ? Math.hypot(normal.x, normal.y, normal.z) : 0;
-    const pendingNormal = !!normal && normalMagnitude > 1e-9 &&
-      (Math.abs(normal.x) > 1e-6 || Math.abs(normal.y) > 1e-6 || normal.z <= 0);
-    if (pendingNormal) slabNormalPending += 1;
-    const basis = pendingNormal ? slabOcsBasis(normal) : null;
-    if (basis) {
-      emitOrientedPrism(
-        slab.data.base.map(point => slabOcsPoint(point, basis)),
-        slab.data.height,
-        basis.zAxis,
-        options,
-        project,
-        slab.handle,
-        push,
-      );
-    } else {
-      emitPrism(slab.data, options, project, slab.handle, push);
+    if (wall.data.kind === 3) {
+      const center = wallCenterlinePrimitive(wall.data);
+      if (center) emitNativeOpeningProjected([center], project, wall.handle, push);
+      continue;
     }
-    for (const hole of slab.data.holes ?? []) {
-      if (basis) {
-        emitOrientedPrism(
-          hole.map(point => slabOcsPoint(point, basis)),
-          slab.data.height,
-          basis.zAxis,
-          options,
-          project,
-          slab.handle,
-          push,
-        );
-      } else {
-        emitPrism({ base: hole, height: slab.data.height }, options, project, slab.handle, push);
-      }
+    if (options.kind === 'section') {
+      const prism = curvedWallPrism(wall.data);
+      if (prism) emitPrism(prism, options, project, wall.handle, push);
+      continue;
+    }
+    const openings = openingsByWall.get(wall.handle) ?? [];
+    const geometry = wallViewGeometry(wall.data, openings);
+    accumulatePending(wallPending, geometry.pending);
+    emitNativeOpeningProjected(geometry.primitives, project, wall.handle, push);
+  }
+  const slabPending = new Map<string, number>();
+  const vertslabPending = new Map<string, number>();
+  for (const slab of model.slabs) {
+    const result = slabWireframe(slab.data);
+    for (const primitive of result.primitives) {
+      emitWorldPrimitive(primitive, options, project, slab.handle, push);
+    }
+    for (const code of result.pending) {
+      slabPending.set(code, (slabPending.get(code) ?? 0) + 1);
     }
   }
   for (const panel of model.vertslabs) {
-    emitPanel(panel.data, project, panel.handle, push);
+    const result = vertSlabWireframe(panel.data);
+    for (const primitive of result.primitives) {
+      emitWorldPrimitive(primitive, options, project, panel.handle, push);
+    }
+    for (const code of result.pending) {
+      vertslabPending.set(code, (vertslabPending.get(code) ?? 0) + 1);
+    }
   }
   const railBlocks = new Map<bigint, Primitive[]>();
   let railProjectionFallback = 0;
@@ -1074,13 +1187,8 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     const blockArray = railBlockPlacements(rail.data);
     if (blockArray !== null) {
       railProjectionSlopePending += blockArray.slopePending;
-      railBlocks.set(rail.handle, blockArray.placements.map(placement => ({
-        kind: 5,
-        block: rail.data.unitId ?? 0n,
-        origin: placement.origin,
-        scale: { x: placement.scaleX, y: 1, z: 1 },
-        rotation: placement.rotation,
-      })));
+      railBlocks.set(rail.handle, blockArray.placements.map(placement =>
+        railPlacementPrimitive(rail.data.unitId ?? 0n, placement)));
       continue;
     }
     railProjectionFallback += 1;
@@ -1121,6 +1229,14 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     }
   }
   for (const column of model.columns) {
+    if (((column.data.flags ?? 0) & 1) !== 0) {
+      columnFortifiedSkipped += 1;
+      continue;
+    }
+    if (!(column.data.height > 1e-9) || !Number.isFinite(column.data.height)) {
+      columnHeightRejected += 1;
+      continue;
+    }
     emitPrism(
       { base: column.data.outline.map(point => ({ ...point })), height: column.data.height },
       options, project, column.handle, push,
@@ -1156,7 +1272,12 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
           },
         ]);
       } else if (tank.data.shapeType === 2) {
-        watertankCoverPending += 2;
+        const covers = waterTankShape2CoverBlocks(tank.data);
+        if (covers.length > 0) {
+          watertankBlocks.set(tank.handle, covers);
+        } else {
+          watertankCoverPending += 2;
+        }
       }
     }
   }
@@ -1175,17 +1296,17 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
         for (let index = 0; index < count; index += 1) {
           const point = pit.data.pumpPositions[index];
           if (![point.x, point.y, point.z].every(Number.isFinite)) continue;
-          blocks.push({
-            kind: 5,
+          const primitive = blockFitPrimitive({
             block: pit.data.pump3dHandle ?? 0n,
             origin: { x: point.x, y: point.y, z: point.z },
-            scale: { x: pumpLength, y: pumpWidth, z: pumpHeight },
+            targetSize: { x: pumpLength, y: pumpWidth, z: pumpHeight },
             rotation: pit.data.angle,
+            anchor: BLOCK_FIT_ANCHOR_CENTER_XY,
           });
+          if (primitive) blocks.push(primitive);
         }
         if (blocks.length > 0) {
           sumppitBlocks.set(pit.handle, blocks);
-          sumppitPumpBlockPending += blocks.length;
         }
       }
     }
@@ -1194,8 +1315,15 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     const prism = ceilingScreenViewPrism(screen.data);
     if (prism) emitPrism(prism, options, project, screen.handle, push);
   }
+  let pipeFittingsUnresolved = 0;
+  let pipeConfigFallback = 0;
+  const pipeContext = pipeViewContext(model);
+  const flangeContext = flangeViewContext(model);
   for (const pipe of model.pipes ?? []) {
-    emitProjectedSegments(pipeViewSegments(pipe.data), options, project, pipe.handle, push);
+    const geometry = pipe3dSegments(pipe.data, pipeContext);
+    pipeFittingsUnresolved += geometry.unresolvedFittings;
+    pipeConfigFallback += geometry.configFallback;
+    emitProjectedSegments(geometry.segments, options, project, pipe.handle, push);
   }
   for (const duct of model.ducts ?? []) {
     emitProjectedSegments(ductViewSegments(duct.data), options, project, duct.handle, push);
@@ -1227,8 +1355,10 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     );
   }
   for (const stair of model.rectStairs ?? []) {
-    const prism = rectStairViewPrism(stair.data);
-    if (prism) emitPrism(prism, options, project, stair.handle, push);
+    emitProjectedSegments(rectStairViewSegments(stair.data), options, project, stair.handle, push);
+  }
+  for (const stair of model.lineStairs ?? []) {
+    emitProjectedSegments(lineStairViewSegments(stair.data), options, project, stair.handle, push);
   }
   for (const landform of model.landforms ?? []) {
     emitProjectedSegments(landformViewSegments(landform.data), options, project, landform.handle, push);
@@ -1243,10 +1373,18 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     emitProjectedSegments(slopeViewSegments(slope.data), options, project, slope.handle, push);
   }
   for (const pump of model.pumps ?? []) {
-    emitProjectedSegments(pumpViewSegments(pump.data), options, project, pump.handle, push);
+    const result = pumpSpatialPrimitive(pump.data);
+    if (result.primitive) {
+      const list = pumpBlocks.get(pump.handle);
+      if (list) list.push(result.primitive);
+      else pumpBlocks.set(pump.handle, [result.primitive]);
+    }
+    if (result.pending) {
+      pumpPending.set(result.pending, (pumpPending.get(result.pending) ?? 0) + 1);
+    }
   }
   for (const flange of model.flanges ?? []) {
-    emitProjectedSegments(flangeViewSegments(flange.data), options, project, flange.handle, push);
+    emitProjectedSegments(flangeViewSegments(flange.data, flangeContext), options, project, flange.handle, push);
   }
   for (const fitting of model.trenchFittings ?? []) {
     emitProjectedSegments(trenchFittingViewSegments(fitting.data), options, project, fitting.handle, push);
@@ -1266,8 +1404,21 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     );
   }
   for (const equip of model.eEquipments ?? []) {
-    const prism = eEquipmentViewPrism(equip.data);
-    if (prism) emitPrism(prism, options, project, equip.handle, push);
+    if (equip.data.native) {
+      const reasons = new Map<string, number>();
+      const faces = eEquipment3dPrimitives(equip.data, reasons);
+      const segments: Array<[Point3, Point3]> = [];
+      for (const face of faces) {
+        if (face.kind !== 0) continue;
+        for (let index = 0; index + 1 < face.points.length; index += 1) {
+          segments.push([face.points[index], face.points[index + 1]]);
+        }
+      }
+      emitProjectedSegments(segments, options, project, equip.handle, push);
+    } else {
+      const prism = eEquipmentViewPrism(equip.data);
+      if (prism) emitPrism(prism, options, project, equip.handle, push);
+    }
   }
   for (const fire of model.fires ?? []) {
     emitProjectedSegments(fireViewSegments(fire.data), options, project, fire.handle, push);
@@ -1346,11 +1497,6 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
       areaRedLineViewSegments(item.data), options, project, item.handle, push,
     );
   }
-  for (const item of model.verticalSections ?? []) {
-    emitProjectedSegments(
-      verticalSectionViewSegments(item.data), options, project, item.handle, push,
-    );
-  }
   for (const item of model.verticalSectionFeeds ?? []) {
     emitProjectedSegments(
       verticalSectionFeedViewSegments(item.data), options, project, item.handle, push,
@@ -1360,10 +1506,25 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
   // elevation/axon views where they are visible on the wall face.
   let openingSourceBlockPending = 0;
   const openingBlocks = new Map<bigint, Primitive[]>();
+  const openingPending = new Map<string, number>();
+  const wallByHandle = new Map<bigint, WallData>();
+  for (const wall of model.walls) wallByHandle.set(wall.handle, wall.data);
+  for (const wall of model.curvedWalls) wallByHandle.set(wall.handle, wall.data);
   if (options.kind !== 'section') {
     for (const opening of model.openings) {
       if ((opening.data.block2d ?? 0n) !== 0n || (opening.data.block3d ?? 0n) !== 0n) {
         openingSourceBlockPending += 1;
+      }
+      if (opening.data.kind >= 3 && opening.data.kind <= 7) {
+        const native = openingNative3d(
+          opening.data,
+          wallByHandle.get(opening.data.wall ?? 0n),
+        );
+        for (const code of native.pending) {
+          openingPending.set(code, (openingPending.get(code) ?? 0) + 1);
+        }
+        emitNativeOpeningProjected(native.primitives, project, opening.handle, push);
+        continue;
       }
       const blocks = openingSourceBlockPrimitives(opening.data);
       if (blocks.length > 0) openingBlocks.set(opening.handle, blocks);
@@ -1396,6 +1557,12 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
   for (const [handle, primitives] of watertankBlocks) {
     if (primitives.length > 0) entities.push({ handle, primitives });
   }
+  for (const [handle, primitives] of pumpBlocks) {
+    if (primitives.length > 0) entities.push({ handle, primitives });
+  }
+  for (const [code, count] of [...pumpPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.view_${code}: ${count}`);
+  }
   if (railProjectionFallback > 0) {
     diagnostics.push(`vendor.tch.view_rail_fallback: ${railProjectionFallback}`);
   }
@@ -1408,14 +1575,32 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
   if (openingSourceBlockPending > 0) {
     diagnostics.push(`vendor.tch.view_opening_source_block_pending: ${openingSourceBlockPending}`);
   }
-  if (sumppitPumpBlockPending > 0) {
-    diagnostics.push(`vendor.tch.view_sumppit_pump_block_pending: ${sumppitPumpBlockPending}`);
+  for (const [code, count] of [...openingPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.${code}: ${count}`);
   }
   if (watertankCoverPending > 0) {
     diagnostics.push(`vendor.tch.view_watertank_cover_3d_pending: ${watertankCoverPending}`);
   }
-  if (slabNormalPending > 0) {
-    diagnostics.push(`vendor.tch.view_slab_normal_orientation_pending: ${slabNormalPending}`);
+  for (const [code, count] of [...slabPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.view_slab_${code}: ${count}`);
+  }
+  for (const [code, count] of [...vertslabPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.view_vertslab_${code}: ${count}`);
+  }
+  for (const [code, count] of [...wallPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.wall_view: ${code}=${count}`);
+  }
+  if (columnFortifiedSkipped > 0) {
+    diagnostics.push(`vendor.tch.column_view: fortified_skipped=${columnFortifiedSkipped}`);
+  }
+  if (columnHeightRejected > 0) {
+    diagnostics.push(`vendor.tch.column_view: height_rejected=${columnHeightRejected}`);
+  }
+  if (pipeFittingsUnresolved > 0) {
+    diagnostics.push(`vendor.tch.pipe_view: fitting_unresolved=${pipeFittingsUnresolved}`);
+  }
+  if (pipeConfigFallback > 0) {
+    diagnostics.push(`vendor.tch.pipe_view: config_fallback=${pipeConfigFallback}`);
   }
   diagnostics.push(`vendor.tch.view_${options.kind}: ${entities.length}`);
   return { entities, diagnostics };
@@ -1434,6 +1619,20 @@ function openingModel(opening: OpeningData): OpeningModel {
     thickness: opening.thickness,
     mirror: opening.mirror,
     kind: opening.kind,
+    wall: opening.wall,
+    flags: opening.flags,
+    panelWidth: opening.panelWidth,
+    topOffset: opening.topOffset,
+    versionExtra: opening.versionExtra,
+    modeFlags: opening.modeFlags,
+    bayStyle: opening.bayStyle,
+    bayDepth: opening.bayDepth,
+    bayWidth: opening.bayWidth,
+    bayAux: opening.bayAux,
+    bayRadius: opening.bayRadius,
+    slabThickness: opening.slabThickness,
+    frameSizeX: opening.frameSizeX,
+    frameSizeY: opening.frameSizeY,
     block2d: opening.block2d,
     block3d: opening.block3d,
   };
@@ -1451,24 +1650,9 @@ function columnOutline(
   position: Point3,
   vertices: ReadonlyArray<{ x: number; y: number; bulge: number }>,
 ): Point3[] {
-  // `TCH_COLUMN` stores absolute world vertices; `position` is the insertion
-  // point only (the plan builder draws the vertices unchanged).
-  const points: Point3[] = [];
-  for (let index = 0; index < vertices.length; index += 1) {
-    const vertex = vertices[index];
-    points.push({ x: vertex.x, y: vertex.y, z: position.z });
-    // Bulges are flattened to their chord midpoint so the view outline keeps
-    // the same silhouette without inventing a tessellation density.
-    const next = vertices[(index + 1) % vertices.length];
-    if (vertex.bulge !== 0) {
-      points.push({
-        x: (vertex.x + next.x) / 2,
-        y: (vertex.y + next.y) / 2,
-        z: position.z,
-      });
-    }
-  }
-  return points;
+  // Stored vertices are absolute world coordinates; bulged edges are sampled
+  // for projected outlines so the silhouette follows the arc.
+  return columnOutlinePoints({ position, vertices });
 }
 
 /** Wall footprint from the same centreline/thickness the plan builder uses. */
@@ -1599,15 +1783,7 @@ function ceilingScreenViewPrism(data: CeilingScreenData): { base: Point3[]; heig
   return base.length >= 3 ? { base, height: data.height } : null;
 }
 
-function pipeViewRadius(data: PipeData): number {
-  const scale = data.scale > 0 && Number.isFinite(data.scale) ? data.scale : 1;
-  if (data.diameter > 0) return data.diameter * scale / 2;
-  if (data.width > 0) return data.width * scale / 2;
-  if (data.riserRadius > 0) return data.riserRadius * scale;
-  return 0;
-}
-
-/** Tube/box wireframe segments for a straight pipe run. */
+/** Tube wireframe segments used by the generic round-section view helpers. */
 function tubeSegments(start: Point3, end: Point3, radius: number): Array<[Point3, Point3]> {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
@@ -1647,149 +1823,72 @@ function tubeSegments(start: Point3, end: Point3, radius: number): Array<[Point3
   return segments;
 }
 
-export function pipeViewSegments(data: PipeData): Array<[Point3, Point3]> {
-  const radius = pipeViewRadius(data);
-  if (Math.abs(data.sweep) > 1e-9) {
-    const dx = data.end.x - data.start.x;
-    const dy = data.end.y - data.start.y;
-    const chord = Math.hypot(dx, dy);
-    const half = Math.abs(data.sweep) / 2;
-    if (chord >= 1e-9 && half > 1e-9) {
-      const arcRadius = chord / 2 / Math.sin(half);
-      const toCentre = (chord / 2 / Math.tan(half)) * (data.sweep > 0 ? 1 : -1);
-      const cx = (data.start.x + data.end.x) / 2 - (dy / chord) * toCentre;
-      const cy = (data.start.y + data.end.y) / 2 + (dx / chord) * toCentre;
-      const startAngle = Math.atan2(data.start.y - cy, data.start.x - cx);
-      const samples = Math.max(4, Math.ceil(Math.abs(data.sweep) / (Math.PI / 18)));
-      const points: Point3[] = [];
-      for (let index = 0; index <= samples; index += 1) {
-        const ratio = index / samples;
-        const angle = startAngle + data.sweep * ratio;
-        points.push({
-          x: cx + Math.cos(angle) * arcRadius,
-          y: cy + Math.sin(angle) * arcRadius,
-          z: data.start.z + (data.end.z - data.start.z) * ratio,
-        });
-      }
-      const segments: Array<[Point3, Point3]> = [];
-      for (let index = 0; index + 1 < points.length; index += 1) {
-        segments.push(...tubeSegments(points[index], points[index + 1], radius));
-      }
-      return segments;
-    }
+export function pipeViewContext(model: Model): PipeViewContext {
+  const widths = new Map<bigint, number>();
+  for (const pipe of model.pipes ?? []) {
+    const width = pipe.data.width;
+    if (pipe.data.doubleLine && width > 0 && Number.isFinite(width)) widths.set(pipe.handle, width);
   }
-  return tubeSegments(data.start, data.end, radius);
+  const flangeNodes = new Map<bigint, { anchor: Point3; armLength: number }>();
+  for (const flange of model.flanges ?? []) {
+    const interfaces = flange.data.interfaces ?? [];
+    if (interfaces.length < 2) continue;
+    let maxWidth = 0;
+    for (const item of interfaces) {
+      const width = widths.get(item.handle) ?? 0;
+      if (width > maxWidth) maxWidth = width;
+    }
+    if (!(maxWidth > 0)) continue;
+    const armLength = interfaces.length === 2 ? maxWidth : maxWidth * 1.2;
+    flangeNodes.set(flange.handle, { anchor: flange.data.point, armLength });
+  }
+  return {
+    fittings: new Map((model.pipeFittings ?? []).map(item => [item.handle, item.point])),
+    knownHandles: model.knownHandles,
+    config: model.pipeConfig,
+    flangeNodes,
+  };
+}
+
+/** Adjacent double-line pipe fields used by the native flange 2D/3D branches. */
+export function flangeViewContext(model: Model): FlangeViewContext {
+  const pipes = new Map<bigint, FlangePipeInfo>();
+  for (const pipe of model.pipes ?? []) {
+    const data = pipe.data;
+    if (!data.doubleLine) continue;
+    if (!(data.width > 0) || !(data.flangeOuter !== undefined && data.flangeOuter > 0) ||
+        !(data.flangeThickness !== undefined && data.flangeThickness > 0)) continue;
+    if (![data.width, data.flangeOuter, data.flangeThickness].every(Number.isFinite)) continue;
+    pipes.set(pipe.handle, {
+      width: data.width,
+      outerDiameter: data.flangeOuter,
+      thickness: data.flangeThickness,
+    });
+  }
+  return { pipes };
+}
+
+/** Adjacent pipe diameters used by the native 3D pipe-fitting tubes. */
+export function pipeFittingViewContext(model: Model): PipeFittingContext {
+  const diameters = new Map<bigint, number>();
+  for (const pipe of model.pipes ?? []) {
+    const data = pipe.data;
+    const raw = data.doubleLine ? data.width : data.diameter;
+    if (!(raw > 0) || !Number.isFinite(raw)) continue;
+    diameters.set(pipe.handle, raw);
+  }
+  return { diameters };
+}
+
+export function pipeViewSegments(
+  data: PipeData,
+  context?: PipeViewContext,
+): Array<[Point3, Point3]> {
+  return pipe3dSegments(data, context).segments;
 }
 
 export function ductViewSegments(data: HvacDuct): Array<[Point3, Point3]> {
-  const dx = data.end.x - data.start.x;
-  const dy = data.end.y - data.start.y;
-  const dz = data.end.z - data.start.z;
-  const chord = Math.hypot(dx, dy, dz);
-  if (!(chord > 1e-9)) return [];
-  const dir = { x: dx / chord, y: dy / chord, z: dz / chord };
-  const rawNormal = data.normal ?? { x: 0, y: 0, z: 1 };
-  const cross = (a: Point3, b: Point3): Point3 => ({
-    x: a.y * b.z - a.z * b.y,
-    y: a.z * b.x - a.x * b.z,
-    z: a.x * b.y - a.y * b.x,
-  });
-  const norm = (value: Point3): Point3 => {
-    const length = Math.hypot(value.x, value.y, value.z) || 1;
-    return { x: value.x / length, y: value.y / length, z: value.z / length };
-  };
-  let normal = norm(rawNormal);
-  if (Math.hypot(cross(dir, normal).x, cross(dir, normal).y, cross(dir, normal).z) < 1e-6) {
-    normal = norm(Math.abs(dir.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 });
-  }
-  const side = norm(cross(normal, dir));
-  const height = data.height !== undefined && data.height > 0 ? data.height : data.width;
-  const bulge = data.bulge ?? 0;
-  const arcAngle = Math.abs(bulge) > 1e-6 ? 4 * Math.atan(bulge) : 0;
-  const round = (data.sectionType ?? 0) === 1;
-  const isArc = (data.ductType ?? 1) === 2 || arcAngle !== 0;
-  const ring = (center: Point3, radial: Point3): Point3[] => {
-    if (round) {
-      const sides = 24;
-      const radius = data.width / 2;
-      const points: Point3[] = [];
-      for (let index = 0; index < sides; index += 1) {
-        const angle = index * (Math.PI * 2 / sides);
-        const cosine = Math.cos(angle) * radius;
-        const sine = Math.sin(angle) * radius;
-        points.push({
-          x: center.x + radial.x * cosine + normal.x * sine,
-          y: center.y + radial.y * cosine + normal.y * sine,
-          z: center.z + radial.z * cosine + normal.z * sine,
-        });
-      }
-      return points;
-    }
-    const halfWidth = data.width / 2;
-    const halfHeight = height / 2;
-    const corner = (sx: number, sy: number): Point3 => ({
-      x: center.x + radial.x * halfWidth * sx + normal.x * halfHeight * sy,
-      y: center.y + radial.y * halfWidth * sx + normal.y * halfHeight * sy,
-      z: center.z + radial.z * halfWidth * sx + normal.z * halfHeight * sy,
-    });
-    return [corner(1, 1), corner(-1, 1), corner(-1, -1), corner(1, -1)];
-  };
-  const rings: Point3[][] = [];
-  if (!isArc || arcAngle === 0) {
-    rings.push(ring(data.start, side));
-    rings.push(ring(data.end, side));
-  } else {
-    const half = Math.abs(arcAngle) / 2;
-    const radius = chord / 2 / Math.sin(half);
-    const toCentre = (chord / 2 / Math.tan(half)) * (arcAngle > 0 ? 1 : -1);
-    const mid = {
-      x: (data.start.x + data.end.x) / 2,
-      y: (data.start.y + data.end.y) / 2,
-      z: (data.start.z + data.end.z) / 2,
-    };
-    const center = {
-      x: mid.x + side.x * toCentre,
-      y: mid.y + side.y * toCentre,
-      z: mid.z + side.z * toCentre,
-    };
-    const radialStart = norm({
-      x: data.start.x - center.x,
-      y: data.start.y - center.y,
-      z: data.start.z - center.z,
-    });
-    const rotate = (value: Point3, angle: number): Point3 => {
-      const cosine = Math.cos(angle);
-      const sine = Math.sin(angle);
-      return {
-        x: value.x * cosine + cross(normal, value).x * sine +
-          normal.x * (normal.x * value.x + normal.y * value.y + normal.z * value.z) * (1 - cosine),
-        y: value.y * cosine + cross(normal, value).y * sine +
-          normal.y * (normal.x * value.x + normal.y * value.y + normal.z * value.z) * (1 - cosine),
-        z: value.z * cosine + cross(normal, value).z * sine +
-          normal.z * (normal.x * value.x + normal.y * value.y + normal.z * value.z) * (1 - cosine),
-      };
-    };
-    const segments = Math.max(2, Math.floor(Math.abs(arcAngle) / 0.261799) + 1);
-    for (let index = 0; index <= segments; index += 1) {
-      const angle = arcAngle * index / segments;
-      const radial = norm(rotate(radialStart, angle));
-      const centerPoint = {
-        x: center.x + radial.x * Math.abs(radius),
-        y: center.y + radial.y * Math.abs(radius),
-        z: center.z + radial.z * Math.abs(radius),
-      };
-      rings.push(ring(centerPoint, radial));
-    }
-  }
-  const segments: Array<[Point3, Point3]> = [];
-  for (let row = 0; row < rings.length; row += 1) {
-    const current = rings[row];
-    for (let column = 0; column < current.length; column += 1) {
-      segments.push([current[column], current[(column + 1) % current.length]]);
-      if (row + 1 < rings.length) segments.push([current[column], rings[row + 1][column]]);
-    }
-  }
-  return segments;
+  return hvacDuctWireSegments(data);
 }
 
 export function roofViewSegments(data: RoofData): Array<[Point3, Point3]> {
@@ -1929,7 +2028,37 @@ export function wallPatchViewSegments(data: WallPatchData): Array<[Point3, Point
 }
 
 export function radiatorViewSegments(data: RadiatorData): Array<[Point3, Point3]> {
-  return tubeSegments(data.start, data.end, data.width / 2);
+  const dx = data.end.x - data.start.x;
+  const dy = data.end.y - data.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 1e-9) || ![dx, dy, data.width].every(Number.isFinite)) return [];
+  const ux = dx / length;
+  const uy = dy / length;
+  const nx = -uy * data.width * 0.5;
+  const ny = ux * data.width * 0.5;
+  const z0 = data.start.z;
+  const height = data.height ?? 0;
+  if (!(height >= 0) || !Number.isFinite(height)) return [];
+  const ring = (z: number): Point3[] => [
+    { x: data.start.x + nx, y: data.start.y + ny, z },
+    { x: data.end.x + nx, y: data.end.y + ny, z },
+    { x: data.end.x - nx, y: data.end.y - ny, z },
+    { x: data.start.x - nx, y: data.start.y - ny, z },
+  ];
+  const bottom = ring(z0);
+  const segments: Array<[Point3, Point3]> = [];
+  for (let index = 0; index < 4; index += 1) {
+    const next = (index + 1) % 4;
+    segments.push([bottom[index], bottom[next]]);
+  }
+  if (height > 0) {
+    const top = ring(z0 + height);
+    for (let index = 0; index < 4; index += 1) {
+      const next = (index + 1) % 4;
+      segments.push([top[index], top[next]], [bottom[index], top[index]]);
+    }
+  }
+  return segments;
 }
 
 function slopeNodeSegments(node: SlopeNode): Array<[Point3, Point3]> {
@@ -1940,20 +2069,6 @@ function slopeNodeSegments(node: SlopeNode): Array<[Point3, Point3]> {
 
 export function slopeViewSegments(data: SlopeData): Array<[Point3, Point3]> {
   return slopeNodeSegments(data.root);
-}
-
-export function pumpViewSegments(data: PumpData): Array<[Point3, Point3]> {
-  return tubeSegments(data.start, data.end, data.width / 2);
-}
-
-export function flangeViewSegments(data: FlangeData): Array<[Point3, Point3]> {
-  const size = 60;
-  const p = data.point;
-  return [
-    [{ x: p.x - size, y: p.y, z: p.z }, { x: p.x + size, y: p.y, z: p.z }],
-    [{ x: p.x, y: p.y - size, z: p.z }, { x: p.x, y: p.y + size, z: p.z }],
-    [{ x: p.x, y: p.y, z: p.z - size }, { x: p.x, y: p.y, z: p.z + size }],
-  ];
 }
 
 export function trenchFittingViewSegments(data: TrenchFittingData): Array<[Point3, Point3]> {
@@ -1977,7 +2092,7 @@ export function airletsViewSegments(data: AirLetsData): Array<[Point3, Point3]> 
 }
 
 export function ventPipeViewSegments(data: VentPipeData): Array<[Point3, Point3]> {
-  return tubeSegments(data.start, data.end, data.width / 2);
+  return ventPipeWireSegments(data);
 }
 
 export function sectionPathSignViewSegments(data: SectionPathSignData): Array<[Point3, Point3]> {
@@ -2225,6 +2340,38 @@ function emitProjectedSegments(
   }
 }
 
+function emitWorldPrimitive(
+  primitive: Primitive,
+  options: TchViewOptions,
+  project: Projector,
+  handle: bigint,
+  push: (handle: bigint, points: Point3[]) => void,
+): void {
+  const segments: Array<[Point3, Point3]> = [];
+  if (primitive.kind === 0 || primitive.kind === 1) {
+    const stride = primitive.kind === 0 ? 1 : 2;
+    for (let index = 0; index + 1 < primitive.points.length; index += stride) {
+      segments.push([primitive.points[index], primitive.points[index + 1]]);
+    }
+  } else if (primitive.kind === 2) {
+    const samples = 32;
+    let previous: Point3 | null = null;
+    for (let step = 0; step <= samples; step += 1) {
+      const angle = primitive.startAngle + primitive.sweep * (step / samples);
+      const point: Point3 = {
+        x: primitive.cx + Math.cos(angle) * primitive.radius,
+        y: primitive.cy + Math.sin(angle) * primitive.radius,
+        z: primitive.cz,
+      };
+      if (previous) segments.push([previous, point]);
+      previous = point;
+    }
+  }
+  if (segments.length > 0) {
+    emitProjectedSegments(segments, options, project, handle, push);
+  }
+}
+
 interface Projector {
   (point: Point3): { x: number; y: number };
 }
@@ -2348,6 +2495,46 @@ function emitOpening(
   }
 }
 
+function emitNativeOpeningProjected(
+  primitives: readonly Primitive[],
+  project: Projector,
+  handle: bigint,
+  push: (handle: bigint, points: Point3[]) => void,
+): void {
+  const emitSegment = (from: Point3, to: Point3): void => {
+    const a = project(from);
+    const b = project(to);
+    push(handle, [
+      { x: a.x, y: a.y, z: 0 },
+      { x: b.x, y: b.y, z: 0 },
+    ]);
+  };
+  for (const primitive of primitives) {
+    if (primitive.kind === 1) {
+      for (let index = 0; index + 1 < primitive.points.length; index += 2) {
+        emitSegment(primitive.points[index], primitive.points[index + 1]);
+      }
+    } else if (primitive.kind === 0) {
+      for (let index = 0; index + 1 < primitive.points.length; index += 1) {
+        emitSegment(primitive.points[index], primitive.points[index + 1]);
+      }
+    } else if (primitive.kind === 2) {
+      const samples = 24;
+      let previous: Point3 | null = null;
+      for (let step = 0; step <= samples; step += 1) {
+        const angle = primitive.startAngle + primitive.sweep * (step / samples);
+        const point: Point3 = {
+          x: primitive.cx + Math.cos(angle) * primitive.radius,
+          y: primitive.cy + Math.sin(angle) * primitive.radius,
+          z: primitive.cz,
+        };
+        if (previous) emitSegment(previous, point);
+        previous = point;
+      }
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Semantics-row parameter readers
 // ---------------------------------------------------------------------------
@@ -2411,84 +2598,68 @@ function emitRail(
   push(handle, points);
 }
 
-function emitPanel(
-  panel: { center: Point3; width: number; height: number; baseZ: number },
-  project: Projector,
-  handle: bigint,
-  push: (handle: bigint, points: Point3[]) => void,
-): void {
-  const half = panel.width / 2;
-  const left = project({ x: panel.center.x - half, y: panel.center.y, z: panel.baseZ });
-  const right = project({ x: panel.center.x + half, y: panel.center.y, z: panel.baseZ });
-  if (!Number.isFinite(left.x) || !Number.isFinite(right.x)) return;
-  const z0 = panel.baseZ;
-  const z1 = panel.baseZ + panel.height;
-  const x0 = left.x;
-  const x1 = right.x;
-  push(handle, [{ x: x0, y: z0, z: 0 }, { x: x1, y: z0, z: 0 }]);
-  push(handle, [{ x: x0, y: z1, z: 0 }, { x: x1, y: z1, z: 0 }]);
-  push(handle, [{ x: x0, y: z0, z: 0 }, { x: x0, y: z1, z: 0 }]);
-  push(handle, [{ x: x1, y: z0, z: 0 }, { x: x1, y: z1, z: 0 }]);
+function pointLikeParam(value: unknown): Point3 | null {
+  const array = pointParam(value);
+  if (array) return array;
+  if (!value || typeof value !== 'object') return null;
+  const point = value as { x?: unknown; y?: unknown; z?: unknown };
+  if (typeof point.x !== 'number' || typeof point.y !== 'number' ||
+      typeof point.z !== 'number') return null;
+  if (![point.x, point.y, point.z].every(Number.isFinite)) return null;
+  return { x: point.x, y: point.y, z: point.z };
 }
 
-function vertSlabFromParams(
-  params: Record<string, unknown>,
-): { center: Point3; width: number; height: number; baseZ: number } | null {
-  const centerRaw = params.center;
-  const baseRaw = params.base;
-  const width = params.width;
-  const height = params.height;
-  if (!centerRaw || typeof centerRaw !== 'object' || !baseRaw || typeof baseRaw !== 'object') return null;
-  if (typeof width !== 'number' || !(width > 0) || typeof height !== 'number' || !(height > 0)) return null;
-  const center = centerRaw as { x?: unknown; y?: unknown; z?: unknown };
-  const base = baseRaw as { z?: unknown };
-  if (typeof center.x !== 'number' || typeof center.y !== 'number' ||
-      typeof center.z !== 'number' || typeof base.z !== 'number') return null;
+function vertSlabFromParams(params: Record<string, unknown>): VertSlabData | null {
+  const base = pointLikeParam(params.base);
+  const center = pointLikeParam(params.center);
+  const width = numberParam(params.width);
+  const height = numberParam(params.height);
+  const floorHeight = numberParam(params.floorHeight) ?? 0;
+  const flags = numberParam(params.flags) ?? 0;
+  if (!base || !center || width === null || !(width > 0) ||
+      height === null || !(height > 0)) return null;
   return {
-    center: { x: center.x, y: center.y, z: center.z },
-    width, height, baseZ: base.z,
+    version: 0, base, center, width, height, floorHeight, flags,
+    scale: 1, holes: [],
   };
 }
 
-function slabFromParams(
-  params: Record<string, unknown>,
-): { base: Point3[]; height: number; holes: Point3[][]; normal?: Point3 } | null {
-  const boundary = params.boundary;
-  const thickness = params.thickness;
-  const elevation = params.elevation;
-  if (!boundary || typeof boundary !== 'object') return null;
-  if (typeof thickness !== 'number' || !Number.isFinite(thickness) || thickness <= 0) return null;
-  if (typeof elevation !== 'number' || !Number.isFinite(elevation)) return null;
-  const vertices = (boundary as { vertices?: unknown }).vertices;
-  if (!Array.isArray(vertices) || vertices.length < 3) return null;
-  const base: Point3[] = [];
-  for (const item of vertices) {
+function slabPolyFromParams(raw: unknown): SlabData['boundary'] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const record = raw as { closed?: unknown; vertices?: unknown };
+  if (!Array.isArray(record.vertices) || record.vertices.length < 3) return null;
+  const vertices: SlabData['boundary']['vertices'] = [];
+  for (const item of record.vertices) {
     if (!item || typeof item !== 'object') return null;
-    const vertex = item as { x?: unknown; y?: unknown };
-    if (typeof vertex.x !== 'number' || typeof vertex.y !== 'number') return null;
-    if (!Number.isFinite(vertex.x) || !Number.isFinite(vertex.y)) return null;
-    base.push({ x: vertex.x, y: vertex.y, z: elevation });
+    const vertex = item as { x?: unknown; y?: unknown; bulge?: unknown };
+    if (typeof vertex.x !== 'number' || typeof vertex.y !== 'number' ||
+        !Number.isFinite(vertex.x) || !Number.isFinite(vertex.y)) return null;
+    const bulge = typeof vertex.bulge === 'number' && Number.isFinite(vertex.bulge)
+      ? vertex.bulge : 0;
+    vertices.push({ x: vertex.x, y: vertex.y, bulge });
   }
-  const holes: Point3[][] = [];
+  return { closed: record.closed !== false, vertices };
+}
+
+function slabFromParams(params: Record<string, unknown>): SlabData | null {
+  const boundary = slabPolyFromParams(params.boundary);
+  const thickness = numberParam(params.thickness);
+  const elevation = numberParam(params.elevation);
+  if (!boundary || thickness === null || elevation === null) return null;
+  const holes: SlabData['holes'] = [];
   if (params.holes !== undefined) {
     if (!Array.isArray(params.holes)) return null;
     for (const raw of params.holes) {
-      if (!raw || typeof raw !== 'object') return null;
-      const rawVertices = (raw as { vertices?: unknown }).vertices;
-      if (!Array.isArray(rawVertices) || rawVertices.length < 3) return null;
-      const hole: Point3[] = [];
-      for (const item of rawVertices) {
-        if (!item || typeof item !== 'object') return null;
-        const vertex = item as { x?: unknown; y?: unknown };
-        if (typeof vertex.x !== 'number' || typeof vertex.y !== 'number') return null;
-        if (!Number.isFinite(vertex.x) || !Number.isFinite(vertex.y)) return null;
-        hole.push({ x: vertex.x, y: vertex.y, z: elevation });
-      }
+      const hole = slabPolyFromParams(raw);
+      if (!hole) return null;
       holes.push(hole);
     }
   }
-  const normal = pointParam(params.normal) ?? undefined;
-  return { base, height: thickness, holes, normal };
+  const normal = pointLikeParam(params.normal) ?? { x: 0, y: 0, z: 1 };
+  return {
+    version: 0, thickness, material: numberParam(params.material) ?? 0,
+    elevation, boundary, holes, normal, scale: 1,
+  };
 }
 
 function wallFromParams(params: Record<string, unknown>): WallData | null {
@@ -2508,6 +2679,8 @@ function wallFromParams(params: Record<string, unknown>): WallData | null {
     angle: numberParam(params.angle) ?? 0,
     material: numberParam(params.material) ?? 0,
     insulation: numberParam(params.insulation) ?? 0,
+    ...(numberParam(params.kind) !== null ? { kind: numberParam(params.kind) ?? 0 } : {}),
+    ...(numberParam(params.flags) !== null ? { flags: numberParam(params.flags) ?? 0 } : {}),
     scale: 100,
   };
 }
@@ -2527,7 +2700,18 @@ function columnFromParams(params: Record<string, unknown>): ColumnModel | null {
     vertices.push({ x, y, bulge: numberParam(record.bulge) ?? 0 });
   }
   if (vertices.length < 3) return null;
-  return { position, height, outline: columnOutline(position, vertices) };
+  return {
+    position,
+    height,
+    outline: columnOutlinePoints({ position, vertices }),
+    vertices: vertices.map(vertex => ({ ...vertex })),
+    ...(numberParam(params.planStyle) !== null ? { planStyle: numberParam(params.planStyle) ?? 0 } : {}),
+    ...(numberParam(params.sectionShape) !== null
+      ? { sectionShape: numberParam(params.sectionShape) ?? 0 } : {}),
+    ...(numberParam(params.flags) !== null ? { flags: numberParam(params.flags) ?? 0 } : {}),
+    ...(numberParam(params.insulationThickness) !== null
+      ? { insulationThickness: numberParam(params.insulationThickness) ?? 0 } : {}),
+  };
 }
 
 function openingFromParams(
@@ -2539,11 +2723,39 @@ function openingFromParams(
   const height = numberParam(params.height);
   if (!position || width === null || height === null) return null;
   if (!(width > 0) || !(height > 0)) return null;
+  const bayRaw = params.bay;
+  let bayStyle: number | undefined;
+  let bayDepth: number | undefined;
+  let bayWidth: number | undefined;
+  let bayAux: number | undefined;
+  let bayRadius: number | undefined;
+  if (bayRaw !== null && typeof bayRaw === 'object' && !Array.isArray(bayRaw)) {
+    const bay = bayRaw as Record<string, unknown>;
+    bayStyle = numberParam(bay.style) ?? undefined;
+    bayDepth = numberParam(bay.depth) ?? undefined;
+    bayWidth = numberParam(bay.width) ?? undefined;
+    bayAux = numberParam(bay.aux) ?? undefined;
+    bayRadius = numberParam(bay.radius) ?? undefined;
+  }
   return {
     position, width, height, angle: numberParam(params.angle) ?? 0,
     thickness: numberParam(params.thickness) ?? 0,
     mirror: numberParam(params.mirror) ?? 0,
     kind: numberParam(params.kind) ?? 0,
+    wall: refHandle(refs, 'wall'),
+    flags: numberParam(params.flags) ?? 0,
+    panelWidth: numberParam(params.panelWidth) ?? 0,
+    topOffset: numberParam(params.topOffset) ?? 0,
+    versionExtra: numberParam(params.versionExtra) ?? 0,
+    modeFlags: numberParam(params.modeFlags) ?? 0,
+    bayStyle,
+    bayDepth,
+    bayWidth,
+    bayAux,
+    bayRadius,
+    slabThickness: numberParam(params.slabThickness) ?? 0,
+    frameSizeX: numberParam(params.frameSizeX) ?? 0,
+    frameSizeY: numberParam(params.frameSizeY) ?? 0,
     block2d: refHandle(refs, 'block2d'),
     block3d: refHandle(refs, 'block3d'),
   };

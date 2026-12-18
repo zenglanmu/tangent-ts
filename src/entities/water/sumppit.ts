@@ -1,7 +1,6 @@
-// `TCH_SUMPPIT` (TDbSumpPit, tch_pipewire): only the persisted fixed-view
-// selector and its anchor are read for now. The class is still a pending
-// geometry decoder; `ExplodeOrDraw2d` dispatches its fixed views by
-// `GetViewTyp()` (0 plan / 1 main facade / 2 side elevation).
+// `TCH_SUMPPIT` fixed-view geometry: plan (0), main facade (1) and side
+// elevation (2). The stored anchor, dimensions, cover settings, holes,
+// pumps and water-level metadata drive the three exact fixed views.
 //
 // Base 6 (class version 0): point3d in main then one raw view byte.
 // Base 14 (class version 1): save-version byte, main point3d, then the
@@ -13,9 +12,17 @@ import type { Primitive } from '../../abi/types.ts';
 import { openRecord, readBase6 } from '../../core/base6.ts';
 import { isBase14Record, openBase14, readBase14Point3d } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
-import { SUMP_PUMP_BUILTIN_POINTS } from '../../blocks/sumppit-pump.ts';
 import { text } from '../../core/geometry.ts';
 import type { VendorRecord } from '../../abi/types.ts';
+import {
+  buildElevationSymbolPrimitives,
+  elevationSymbolUnitHeight,
+} from '../annotation/annotation.ts';
+import {
+  BLOCK_FIT_ANCHOR_BOTTOM_CENTER,
+  BLOCK_FIT_ANCHOR_CENTER_XY,
+  blockFitPrimitive,
+} from '../../view/block-fit.ts';
 
 export const SUMP_PIT_VIEWS = ['plan', 'main-facade', 'side-elevation'] as const;
 export type SumpPitView = (typeof SUMP_PIT_VIEWS)[number];
@@ -298,381 +305,522 @@ export function parseSumpPitView(
   }
 }
 
-/** Plan-view pump blocks. DrawPumpBlock scales the referenced block to the
- * pump/plan dimensions, so the natural block extents need to be known. The
- * primitive protocol has no extents lookup; this uses the recorded dimensions
- * as scale factors and flags the assumption. When the source handle is 0 the
- * built-in unit-pump symbol is emitted inline instead. */
-function sumpPitPumpPrimitives(data: SumpPitViewData, reasons: Map<string, number>): Primitive[] {
-  if (!data.pumpVisible || data.pumpCount <= 0) return [];
-  const scaleX = data.pumpDisplayAlone ? data.pumpPlanLength : data.pumpLength;
-  const scaleY = data.pumpDisplayAlone ? data.pumpPlanWidth : data.pumpWidth;
-  if (!(scaleX > 0) || !(scaleY > 0) || !Number.isFinite(data.angle)) return [];
-  const count = Math.min(data.pumpCount, data.pumpPositions.length);
-  const primitives: Primitive[] = [];
-  if (data.pumpPlanHandle === 0n) {
-    const cosine = Math.cos(data.angle);
-    const sine = Math.sin(data.angle);
-    for (let index = 0; index < count; index += 1) {
-      const origin = data.pumpPositions[index];
-      const points: Point3[] = SUMP_PUMP_BUILTIN_POINTS.map(([localX, localY]) => ({
-        x: origin.x + localX * scaleX * cosine - localY * scaleY * sine,
-        y: origin.y + localX * scaleX * sine + localY * scaleY * cosine,
-        z: origin.z,
-      }));
-      points.push({ ...points[0] });
-      primitives.push({ kind: 0, points });
-    }
-    if (primitives.length > 0) bump(reasons, 'vendor.tch.sumppit_pump_builtin_fallback');
-    return primitives;
-  }
-  for (let index = 0; index < count; index += 1) {
-    primitives.push({
-      kind: 5, block: data.pumpPlanHandle,
-      origin: data.pumpPositions[index],
-      scale: { x: scaleX, y: scaleY, z: 1 },
-      rotation: data.angle,
-    });
-  }
-  if (primitives.length > 0) bump(reasons, 'vendor.tch.sumppit_pump_scale_assumed_unit');
-  return primitives;
+function finitePoint(point: Point3): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
 }
 
-/** Main-facade / side-elevation pump projections. The real draw code projects
- * pump positions onto a facade edge and sorts them; this keeps that projection
- * but uses the built-in symbol when the view handle is missing and assumes
- * unit extents for a source block. */
-function sumpPitProjectedPumpPrimitives(
-  data: SumpPitViewData,
-  reasons: Map<string, number>,
-  view: 1 | 2,
-): Primitive[] {
-  if (!data.pumpVisible || data.pumpCount <= 0) return [];
-  const handle = view === 1 ? data.pumpMainHandle : data.pumpSideHandle;
-  const scaleX = view === 1 ? data.pumpLength : data.pumpWidth;
-  const scaleY = data.pumpHeight;
-  if (!(scaleX > 0) || !(scaleY > 0)) return [];
-  const cos = Math.cos(data.angle), sin = Math.sin(data.angle);
-  const xdir = { x: cos, y: sin };
-  const perp = { x: -sin, y: cos };
-  const origin = view === 1
-    ? { x: data.position.x - data.length * 0.5 * xdir.x - (data.width + data.coverOffset) * perp.x,
-        y: data.position.y - data.length * 0.5 * xdir.y - (data.width + data.coverOffset) * perp.y }
-    : { x: data.position.x + data.length * 0.5 * xdir.x - (data.width + data.coverOffset) * perp.x,
-        y: data.position.y + data.length * 0.5 * xdir.y - (data.width + data.coverOffset) * perp.y };
-  const direction = view === 1 ? xdir : perp;
-  const span = view === 1 ? data.length : data.width;
-  const count = Math.min(data.pumpCount, data.pumpPositions.length);
-  const primitives: Primitive[] = [];
-  const seen: number[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const pump = data.pumpPositions[index];
-    let distance = (pump.x - origin.x) * direction.x + (pump.y - origin.y) * direction.y;
-    distance = Math.max(0, Math.min(span, distance));
-    if (seen.some(value => Math.abs(value - distance) < 1e-8)) continue;
-    seen.push(distance);
-    const point = {
-      x: origin.x + direction.x * distance,
-      y: origin.y + direction.y * distance,
-      z: pump.z,
-    };
-    if (handle === 0n) {
-      const points: Point3[] = SUMP_PUMP_BUILTIN_POINTS.map(([lx, ly]) => ({
-        x: point.x + lx * scaleX * cos - ly * scaleY * sin,
-        y: point.y + lx * scaleX * sin + ly * scaleY * cos,
-        z: point.z,
-      }));
-      points.push({ ...points[0] });
-      primitives.push({ kind: 0, points });
-    } else {
-      primitives.push({
-        kind: 5, block: handle, origin: point,
-        scale: { x: scaleX, y: scaleY, z: 1 }, rotation: data.angle,
-      });
-    }
-  }
-  if (primitives.length > 0) {
-    bump(reasons, handle === 0n ? 'vendor.tch.sumppit_pump_builtin_fallback'
-      : 'vendor.tch.sumppit_pump_scale_assumed_unit');
-    bump(reasons, 'vendor.tch.sumppit_pump_projection_assumed');
-  }
-  return primitives;
+interface PitBasis {
+  xdir: Point3;
+  perp: Point3;
 }
 
-/** Simplified water-level dimension lines for main/side views. The real
- * DrawWaterLevelDim also computes text-metric extents and leader offsets; this
- * keeps the four labels, level ticks and the vertical dimension line. */
-function sumpPitWaterLevelPrimitives(
-  data: SumpPitViewData,
-  reasons: Map<string, number>,
-  view: 1 | 2,
-): Primitive[] {
-  if (!data.waterLevelDimVisible) return [];
-  const cos = Math.cos(data.angle), sin = Math.sin(data.angle);
-  const xdir = { x: cos, y: sin };
-  const perp = { x: -sin, y: cos };
-  const halfX = view === 1 ? data.length * 0.5 : data.width * 0.5;
-  const center = data.position;
-  const base = {
-    x: center.x + halfX * xdir.x - data.height * perp.x,
-    y: center.y + halfX * xdir.y - data.height * perp.y,
-    z: center.z,
+function pitBasis(angle: number): PitBasis {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  return {
+    xdir: { x: cos, y: sin, z: 0 },
+    perp: { x: -sin, y: cos, z: 0 },
   };
-  const origin = {
-    x: base.x + data.waterLevelDimDist * xdir.x,
-    y: base.y + data.waterLevelDimDist * xdir.y,
-    z: base.z,
+}
+
+function offsetPoint(point: Point3, direction: Point3, distance: number): Point3 {
+  return {
+    x: point.x + direction.x * distance,
+    y: point.y + direction.y * distance,
+    z: point.z + direction.z * distance,
   };
-  const levels = [data.pitBottom, data.stopPumpWaterLevel, data.pumpWaterLevel, data.alarmWaterLevel];
-  const labels = ['集水坑底', '停泵水位', '启泵水位', '报警水位'];
-  if (!levels.every(Number.isFinite)) return [];
-  const height = data.textHeight > 0 && Number.isFinite(data.textHeight) ? data.textHeight : 3.5;
-  const points = levels.map(level => {
-    const delta = level - data.pitBottom;
-    return { x: origin.x + perp.x * delta, y: origin.y + perp.y * delta, z: origin.z };
+}
+
+function linePrimitive(from: Point3, to: Point3): Primitive {
+  return { kind: 0, points: [from, to] };
+}
+
+/** Closed rectangle laid out from its center, local X size and local Y size. */
+function rectPrimitive(
+  center: Point3,
+  basis: PitBasis,
+  sizeX: number,
+  sizeY: number,
+): Primitive | null {
+  if (!(sizeX >= 0.001) || !(sizeY >= 0.001)) return null;
+  const halfX = sizeX * 0.5;
+  const halfY = sizeY * 0.5;
+  const corner = (sx: number, sy: number): Point3 => ({
+    x: center.x + sx * halfX * basis.xdir.x + sy * halfY * basis.perp.x,
+    y: center.y + sx * halfX * basis.xdir.y + sy * halfY * basis.perp.y,
+    z: center.z + sx * halfX * basis.xdir.z + sy * halfY * basis.perp.z,
   });
-  const primitives: Primitive[] = [{ kind: 0, points: [points[0], points[3]] }];
-  for (let index = 0; index < points.length; index += 1) {
-    const point = points[index];
-    primitives.push({ kind: 0, points: [
-      { x: point.x - xdir.x * 50, y: point.y - xdir.y * 50, z: point.z },
-      { x: point.x + xdir.x * 50, y: point.y + xdir.y * 50, z: point.z },
-    ] });
-    primitives.push(text(
-      point.x + xdir.x * 100, point.y + xdir.y * 100, point.z,
-      height, data.angle, labels[index], 7, 0,
-    ));
-  }
-  bump(reasons, 'vendor.tch.sumppit_water_level_dim_approx');
-  return primitives;
+  const lowLeft = corner(-1, -1);
+  const lowRight = corner(1, -1);
+  const upRight = corner(1, 1);
+  const upLeft = corner(-1, 1);
+  return { kind: 0, points: [lowLeft, lowRight, upRight, upLeft, lowLeft] };
 }
 
-/** Simplified elevation dimension for main/side views. Uses the elevation
- * dimension offset and prefixes each level label with elePrefix; the real
- * DrawWaterLevelEleDim also aligns text metrics/leader lines. */
-function sumpPitElevationDimPrimitives(
-  data: SumpPitViewData,
-  reasons: Map<string, number>,
-  view: 1 | 2,
-): Primitive[] {
-  if (!data.waterLevelEleDimVisible) return [];
-  const cos = Math.cos(data.angle), sin = Math.sin(data.angle);
-  const xdir = { x: cos, y: sin };
-  const perp = { x: -sin, y: cos };
-  const halfX = view === 1 ? data.length * 0.5 : data.width * 0.5;
-  const center = data.position;
-  const base = {
-    x: center.x + halfX * xdir.x - data.height * perp.x,
-    y: center.y + halfX * xdir.y - data.height * perp.y,
-    z: center.z,
-  };
-  const origin = {
-    x: base.x + data.waterLevelEleDimDist * xdir.x,
-    y: base.y + data.waterLevelEleDimDist * xdir.y,
-    z: base.z,
-  };
-  const levels = [data.pitBottom, data.stopPumpWaterLevel, data.pumpWaterLevel, data.alarmWaterLevel];
-  if (!levels.every(Number.isFinite)) return [];
-  const height = data.textHeight > 0 && Number.isFinite(data.textHeight) ? data.textHeight : 3.5;
-  const prefix = data.elePrefix ? `${data.elePrefix}` : '';
-  const points = levels.map(level => {
-    const delta = level - data.pitBottom;
-    return { x: origin.x + perp.x * delta, y: origin.y + perp.y * delta, z: origin.z };
-  });
-  const primitives: Primitive[] = [{ kind: 0, points: [points[0], points[3]] }];
-  for (let index = 0; index < points.length; index += 1) {
-    const point = points[index];
-    primitives.push({ kind: 0, points: [
-      { x: point.x - xdir.x * 50, y: point.y - xdir.y * 50, z: point.z },
-      { x: point.x + xdir.x * 50, y: point.y + xdir.y * 50, z: point.z },
-    ] });
-    primitives.push(text(
-      point.x + xdir.x * 100, point.y + xdir.y * 100, point.z,
-      height, data.angle, `${prefix}${levels[index]}`, 7, 0,
-    ));
-  }
-  bump(reasons, 'vendor.tch.sumppit_water_level_ele_dim_approx');
-  return primitives;
+/** Closest point on a line segment; `extend` treats the line as infinite. */
+function projectToLine(point: Point3, from: Point3, to: Point3, extend: boolean): Point3 | null {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const dz = to.z - from.z;
+  const lengthSq = dx * dx + dy * dy + dz * dz;
+  if (!(lengthSq > 1e-18)) return null;
+  let t = ((point.x - from.x) * dx + (point.y - from.y) * dy + (point.z - from.z) * dz) / lengthSq;
+  if (!extend) t = Math.max(0, Math.min(1, t));
+  return { x: from.x + dx * t, y: from.y + dy * t, z: from.z + dz * t };
 }
 
-/** Main-facade / side-elevation holes. After projection the source code draws
- * a hole rectangle of width holeSize (along xdir) and height holeHeight (along
- * perp) on a centerline through the location. */
-function sumpPitProjectedHolePrimitives(
-  data: SumpPitViewData,
-  reasons: Map<string, number>,
-  view: 1 | 2,
-): Primitive[] {
-  if (!data.showHole || data.holeCount <= 0 || !(data.holeSize > 0) || !(data.holeHeight > 0)) return [];
-  const cos = Math.cos(data.angle), sin = Math.sin(data.angle);
-  const xdir = { x: cos, y: sin };
-  const perp = { x: -sin, y: cos };
-  const count = Math.min(data.holeCount, data.holePositions.length);
+function distance3(a: Point3, b: Point3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function holePolyline(base: Point3, basis: PitBasis, size: number, height: number): Primitive {
+  const half = size * 0.5;
+  const v0 = offsetPoint(base, basis.xdir, -half);
+  const v1 = offsetPoint(v0, basis.perp, height);
+  const v2 = offsetPoint(offsetPoint(base, basis.xdir, half), basis.perp, height);
+  const v3 = offsetPoint(base, basis.xdir, half);
+  return { kind: 0, points: [v0, v1, v2, v3] };
+}
+
+function sumpPitPlanHolePrimitives(data: SumpPitViewData, basis: PitBasis): Primitive[] {
   const primitives: Primitive[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const hole = data.holePositions[index];
-    const t = view === 1
-      ? (hole.x - data.position.x) * xdir.x + (hole.y - data.position.y) * xdir.y
-      : (hole.x - data.position.x) * perp.x + (hole.y - data.position.y) * perp.y;
-    const base = view === 1
-      ? { x: data.position.x + t * xdir.x, y: data.position.y + t * xdir.y, z: hole.z }
-      : { x: data.position.x + t * perp.x, y: data.position.y + t * perp.y, z: hole.z };
-    const half = data.holeSize * 0.5;
-    const corner = (sx: number, sy: number): Point3 => ({
-      x: base.x + sx * xdir.x - sy * perp.x,
-      y: base.y + sx * xdir.y - sy * perp.y,
-      z: base.z,
-    });
-    primitives.push({ kind: 0, points: [
-      corner(-half, 0), corner(-half, -data.holeHeight),
-      corner(half, -data.holeHeight), corner(half, 0), corner(-half, 0),
-    ] });
-  }
-  if (primitives.length > 0) bump(reasons, 'vendor.tch.sumppit_view_holes_assumed');
-  return primitives;
-}
-
-/** Plan-view hole markers (circles or rotated squares) from the fixed fields. */
-function sumpPitHolePrimitives(data: SumpPitViewData): Primitive[] {
-  if (!data.showHole || data.holeCount <= 0 || !(data.holeSize > 0)) return [];
+  if (!data.showHole || data.holeCount <= 0) return primitives;
   const count = Math.min(data.holeCount, data.holePositions.length);
   const half = data.holeSize * 0.5;
-  const sine = Math.sin(data.angle);
-  const cosine = Math.cos(data.angle);
-  const primitives: Primitive[] = [];
   for (let index = 0; index < count; index += 1) {
-    const point = data.holePositions[index];
+    const hole = data.holePositions[index];
+    if (!finitePoint(hole)) continue;
     if (data.holeShape === 0) {
-      primitives.push({ kind: 3, cx: point.x, cy: point.y, cz: point.z, radius: half });
+      primitives.push({ kind: 3, cx: hole.x, cy: hole.y, cz: hole.z, radius: half });
       continue;
     }
-    const corner = (x: number, y: number): Point3 => ({
-      x: point.x + x * half * cosine - y * half * sine,
-      y: point.y + x * half * sine + y * half * cosine,
-      z: point.z,
-    });
-    primitives.push({ kind: 0, points: [
-      corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1),
-    ] });
+    const c1 = offsetPoint(offsetPoint(hole, basis.perp, half), basis.xdir, -half);
+    const c2 = offsetPoint(offsetPoint(hole, basis.perp, half), basis.xdir, half);
+    const c3 = offsetPoint(offsetPoint(hole, basis.perp, -half), basis.xdir, half);
+    const c4 = offsetPoint(offsetPoint(hole, basis.perp, -half), basis.xdir, -half);
+    primitives.push({ kind: 0, points: [c1, c2, c3, c4, c1] });
   }
   return primitives;
 }
 
-/**
- * Fixed-view outer pit outlines. DrawPlanView/DrawMainFacadeView/
- * DrawSideElevationView build a 2D symbol in the object plane:
- *   plan: center = point - leftNormal*(width/2 + coverOffset), length x width
- *   main facade: center = point, length x height
- *   side elevation: center = point, width x height
- * The rectangle is rotated by `angle`; plan holes are emitted from `hole*` fields.
- * Pumps, covers and labels are not emitted yet.
- */
+function sumpPitPlanPumpPrimitives(
+  data: SumpPitViewData,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.pumpVisible || data.pumpCount <= 0 || data.pumpPlanHandle === 0n) return primitives;
+  const sizeX = data.pumpDisplayAlone ? data.pumpPlanLength : data.pumpLength;
+  const sizeY = data.pumpDisplayAlone ? data.pumpPlanWidth : data.pumpWidth;
+  if (!Number.isFinite(sizeX) || !Number.isFinite(sizeY)) return primitives;
+  const count = Math.min(data.pumpCount, data.pumpPositions.length);
+  for (let index = 0; index < count; index += 1) {
+    const position = data.pumpPositions[index];
+    if (!finitePoint(position)) continue;
+    const primitive = blockFitPrimitive({
+      block: data.pumpPlanHandle,
+      origin: position,
+      targetSize: { x: sizeX, y: sizeY, z: -1 },
+      rotation: data.angle,
+      anchor: BLOCK_FIT_ANCHOR_CENTER_XY,
+    });
+    if (primitive) primitives.push(primitive);
+    else bump(reasons, 'vendor.tch.sumppit_pump_block_invalid');
+  }
+  return primitives;
+}
+
+function sumpPitProjectedPumpPrimitives(
+  data: SumpPitViewData,
+  basis: PitBasis,
+  reasons: Map<string, number>,
+  view: 1 | 2,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.pumpVisible || data.pumpCount <= 0) return primitives;
+  const handle = view === 1 ? data.pumpMainHandle : data.pumpSideHandle;
+  if (handle === 0n) return primitives;
+  const targetX = view === 1 ? data.pumpLength : data.pumpWidth;
+  const targetY = data.pumpHeight;
+  if (!Number.isFinite(targetX) || !Number.isFinite(targetY)) return primitives;
+  const count = Math.min(data.pumpCount, data.pumpPositions.length);
+  if (count <= 0) return primitives;
+  const { position, length, width, height, coverOffset } = data;
+  let from: Point3;
+  let to: Point3;
+  let corner: Point3;
+  if (view === 1) {
+    from = offsetPoint(offsetPoint(position, basis.xdir, -length * 0.5), basis.perp, -(width + coverOffset));
+    to = offsetPoint(offsetPoint(position, basis.xdir, length * 0.5), basis.perp, -(width + coverOffset));
+    corner = offsetPoint(offsetPoint(position, basis.xdir, -length * 0.5), basis.perp, -height);
+  } else {
+    from = offsetPoint(offsetPoint(position, basis.xdir, length * 0.5), basis.perp, -(width + coverOffset));
+    to = offsetPoint(offsetPoint(position, basis.xdir, length * 0.5), basis.perp, -coverOffset);
+    corner = offsetPoint(offsetPoint(position, basis.xdir, width * 0.5), basis.perp, -height);
+  }
+  const distances = new Set<number>();
+  for (let index = 0; index < count; index += 1) {
+    const pump = data.pumpPositions[index];
+    if (!finitePoint(pump)) continue;
+    const closest = projectToLine(pump, from, to, true);
+    if (!closest) continue;
+    const distance = distance3(closest, from);
+    if (Number.isFinite(distance)) distances.add(distance);
+  }
+  for (const distance of [...distances].sort((left, right) => left - right)) {
+    const base = view === 1
+      ? offsetPoint(corner, basis.xdir, distance)
+      : offsetPoint(corner, basis.xdir, -distance);
+    const primitive = blockFitPrimitive({
+      block: handle,
+      origin: base,
+      targetSize: { x: targetX, y: targetY, z: -1 },
+      rotation: data.angle,
+      anchor: BLOCK_FIT_ANCHOR_BOTTOM_CENTER,
+    });
+    if (primitive) primitives.push(primitive);
+    else bump(reasons, 'vendor.tch.sumppit_pump_block_invalid');
+  }
+  return primitives;
+}
+
+function sumpPitPumpSymbolLines(data: SumpPitViewData, basis: PitBasis): Primitive[] {
+  const primitives: Primitive[] = [];
+  const pumpActive = data.pumpVisible && data.pumpCount > 0;
+  const adjustment = pumpActive
+    ? data.pumpWaterLevel - (data.pitBottom + data.height)
+    : 0;
+  let center = offsetPoint(
+    offsetPoint(data.position, basis.perp, -50),
+    basis.perp,
+    adjustment,
+  );
+  const lengths = [200, 120, 60];
+  const offsets = [0, 25, 25];
+  for (let index = 0; index < lengths.length; index += 1) {
+    center = offsetPoint(center, basis.perp, -offsets[index]);
+    const half = lengths[index] * 0.5;
+    primitives.push(linePrimitive(
+      offsetPoint(center, basis.xdir, -half),
+      offsetPoint(center, basis.xdir, half),
+    ));
+  }
+  return primitives;
+}
+
+function sumpPitWaterLinePrimitives(
+  data: SumpPitViewData,
+  basis: PitBasis,
+  halfSpan: number,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.pumpVisible || data.pumpCount <= 0) return primitives;
+  const topReference = data.pitBottom + data.height;
+  const levels = [data.alarmWaterLevel, data.pumpWaterLevel, data.stopPumpWaterLevel];
+  for (const level of levels) {
+    const center = offsetPoint(data.position, basis.perp, level - topReference);
+    primitives.push(linePrimitive(
+      offsetPoint(center, basis.xdir, -halfSpan),
+      offsetPoint(center, basis.xdir, halfSpan),
+    ));
+  }
+  return primitives;
+}
+
+const SUMP_PIT_WATER_LEVEL_LABELS = ['集水坑底', '停泵水位', '启泵水位', '报警水位'] as const;
+
+function sumpPitWaterLevelDimPrimitives(
+  data: SumpPitViewData,
+  basis: PitBasis,
+  basePoint: Point3,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.waterLevelDimVisible || !finitePoint(basePoint)) return primitives;
+  const scale = data.scale > 0 && Number.isFinite(data.scale) ? data.scale : 1;
+  const textHeight = Number.isFinite(data.textHeight) && data.textHeight > 0
+    ? data.textHeight * scale
+    : 0;
+  const widths = SUMP_PIT_WATER_LEVEL_LABELS.map(
+    label => Array.from(label).length * 0.6 * textHeight,
+  );
+  const rowHeights = SUMP_PIT_WATER_LEVEL_LABELS.map(() => textHeight);
+  const maxWidth = Math.max(...widths, 0);
+  const verticalTop = offsetPoint(
+    basePoint,
+    basis.perp,
+    data.height + data.holeHeight + rowHeights[0] + rowHeights[1] + rowHeights[2] + 60 + 100,
+  );
+  primitives.push(linePrimitive(basePoint, verticalTop));
+  let rowBase = offsetPoint(basePoint, basis.perp, data.height + data.holeHeight + 100);
+  const tickLength = maxWidth * 1.1;
+  for (let index = 0; index < SUMP_PIT_WATER_LEVEL_LABELS.length; index += 1) {
+    primitives.push(linePrimitive(rowBase, offsetPoint(rowBase, basis.xdir, tickLength)));
+    const textPoint = offsetPoint(
+      offsetPoint(rowBase, basis.xdir, tickLength * 0.5),
+      basis.perp,
+      10,
+    );
+    primitives.push(text(
+      textPoint.x, textPoint.y, textPoint.z,
+      textHeight, data.angle, SUMP_PIT_WATER_LEVEL_LABELS[index], 8,
+    ));
+    rowBase = offsetPoint(rowBase, basis.perp, rowHeights[index] + 20);
+  }
+  const diagonal = {
+    x: Math.cos(data.angle + Math.PI / 4),
+    y: Math.sin(data.angle + Math.PI / 4),
+    z: 0,
+  };
+  const levels = [data.pitBottom, data.stopPumpWaterLevel, data.pumpWaterLevel, data.alarmWaterLevel];
+  for (const level of levels) {
+    const center = offsetPoint(basePoint, basis.perp, level - data.pitBottom);
+    primitives.push(linePrimitive(
+      offsetPoint(center, diagonal, -10),
+      offsetPoint(center, diagonal, 10),
+    ));
+  }
+  bump(reasons, 'vendor.tch.sumppit_water_level_dim_text_metrics_assumed');
+  return primitives;
+}
+
+function sumpPitWaterLevelEleDimPrimitives(
+  data: SumpPitViewData,
+  basis: PitBasis,
+  basePoint: Point3,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.waterLevelEleDimVisible || !finitePoint(basePoint)) return primitives;
+  const baseScale = data.scale > 0 && Number.isFinite(data.scale) ? data.scale : 1;
+  const textHeight = Number.isFinite(data.textHeight) && data.textHeight > 0
+    ? data.textHeight
+    : 0;
+  const levels = [data.pitBottom, data.stopPumpWaterLevel, data.pumpWaterLevel, data.alarmWaterLevel];
+  const prefix = data.elePrefix ?? '';
+  const labelFor = (level: number): string => prefix + (level * 0.001).toFixed(3);
+  const symbolFlags = 4;
+  // Arch-elevation and up/down-text bits stay set; line-side is cleared.
+  const symbolFlags2 = 4 | 8;
+  const symbolRatio = 0.1;
+  const symbolLineLength = 15;
+  const stopLabel = labelFor(levels[1]);
+  const pumpLabel = labelFor(levels[2]);
+  const stopHeight = baseScale * elevationSymbolUnitHeight({
+    value: stopLabel,
+    textHeight,
+    flags: symbolFlags,
+    flags2: symbolFlags2,
+    lineLength: symbolLineLength,
+    ratio: symbolRatio,
+  });
+  const pumpHeight = baseScale * elevationSymbolUnitHeight({
+    value: pumpLabel,
+    textHeight,
+    flags: symbolFlags,
+    flags2: symbolFlags2,
+    lineLength: symbolLineLength,
+    ratio: symbolRatio,
+  });
+  const measured = stopHeight + pumpHeight + symbolRatio * textHeight * baseScale * 3;
+  const gap = Math.abs(data.pumpWaterLevel - data.stopPumpWaterLevel);
+  let fitScale = measured > 0 && Number.isFinite(gap) ? gap / measured : 1;
+  if (!Number.isFinite(fitScale) || fitScale <= 0) fitScale = 1;
+  if (fitScale > 1) fitScale = 1;
+  const symbolScale = baseScale * fitScale;
+  for (let index = 0; index < levels.length; index += 1) {
+    const location = index === 0
+      ? basePoint
+      : offsetPoint(basePoint, basis.perp, levels[index] - data.pitBottom);
+    const items = buildElevationSymbolPrimitives({
+      x: location.x,
+      y: location.y,
+      scale: symbolScale,
+      textHeight,
+      rotation: data.angle,
+      value: labelFor(levels[index]),
+      flags: symbolFlags,
+      flags2: symbolFlags2,
+      lineLength: symbolLineLength,
+      ratio: symbolRatio,
+    }, reasons);
+    for (const item of items) {
+      if (item.kind === 4) {
+        item.origin.z = location.z;
+      } else if (item.kind === 0 || item.kind === 1) {
+        for (const vertex of item.points) vertex.z = location.z;
+      }
+      primitives.push(item);
+    }
+  }
+  bump(reasons, 'vendor.tch.sumppit_water_level_ele_dim_text_metrics_assumed');
+  return primitives;
+}
+
+function sumpPitProjectedHolePrimitives(
+  data: SumpPitViewData,
+  basis: PitBasis,
+  view: 1 | 2,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  if (!data.showHole || data.holeCount <= 0) return primitives;
+  const count = Math.min(data.holeCount, data.holePositions.length);
+  if (count <= 0) return primitives;
+  const { position, length, width, height, coverOffset } = data;
+  const entries: Array<{ distance: number; base: Point3 }> = [];
+  if (view === 1) {
+    const firstFrom = offsetPoint(
+      offsetPoint(position, basis.xdir, -length * 0.5),
+      basis.perp,
+      -(height + width) * 0.5,
+    );
+    const firstTo = offsetPoint(
+      offsetPoint(position, basis.xdir, length * 0.5),
+      basis.perp,
+      -(height + width) * 0.5,
+    );
+    const topFrom = offsetPoint(position, basis.xdir, -length * 0.5);
+    const topTo = offsetPoint(position, basis.xdir, length * 0.5);
+    for (let index = 0; index < count; index += 1) {
+      const hole = data.holePositions[index];
+      if (!finitePoint(hole)) continue;
+      const projected = projectToLine(hole, firstFrom, firstTo, false);
+      if (!projected) continue;
+      const base = projectToLine(hole, topFrom, topTo, false) ?? topFrom;
+      entries.push({ distance: distance3(projected, hole), base });
+    }
+  } else {
+    const lineFrom = offsetPoint(
+      offsetPoint(position, basis.xdir, length * 0.5),
+      basis.perp,
+      -(width + coverOffset),
+    );
+    const lineTo = offsetPoint(
+      offsetPoint(position, basis.xdir, length * 0.5),
+      basis.perp,
+      -coverOffset,
+    );
+    for (let index = 0; index < count; index += 1) {
+      const hole = data.holePositions[index];
+      if (!finitePoint(hole)) continue;
+      const projected = projectToLine(hole, lineFrom, lineTo, false);
+      if (!projected) continue;
+      const along = distance3(projected, lineFrom);
+      const base = offsetPoint(position, basis.xdir, along - width * 0.5);
+      entries.push({ distance: distance3(projected, hole), base });
+    }
+  }
+  entries.sort((left, right) => left.distance - right.distance);
+  for (const entry of entries) {
+    primitives.push(holePolyline(entry.base, basis, data.holeSize, data.holeHeight));
+  }
+  return primitives;
+}
+
 export function sumpPitPrimitives(
   data: SumpPitViewData,
   reasons: Map<string, number>,
 ): Primitive[] {
   if (data.viewType !== 0 && data.viewType !== 1 && data.viewType !== 2) return [];
-  const sin = Math.sin(data.angle);
-  const cos = Math.cos(data.angle);
-  let halfX: number;
-  let halfY: number;
-  let center: Point3;
-  if (data.viewType === 0) {
-    const shift = data.width * 0.5 + data.coverOffset;
-    center = {
-      x: data.position.x + sin * shift,
-      y: data.position.y - cos * shift,
-      z: data.position.z,
-    };
-    halfX = data.length * 0.5;
-    halfY = data.width * 0.5;
-  } else if (data.viewType === 1) {
-    center = data.position;
-    halfX = data.length * 0.5;
-    halfY = data.height * 0.5;
-  } else {
-    center = data.position;
-    halfX = data.width * 0.5;
-    halfY = data.height * 0.5;
-  }
-  if (
-    !(halfX > 0) || !(halfY > 0) ||
-    ![halfX, halfY, data.angle, center.x, center.y, center.z].every(Number.isFinite)
-  ) {
+  const requiresFinite = [
+    data.length, data.width, data.height, data.angle,
+    data.coverOffset, data.coverFactor, data.coverGap,
+    data.holeSize, data.holeHeight,
+    data.stopPumpWaterLevel, data.pumpWaterLevel, data.alarmWaterLevel, data.pitBottom,
+    data.pumpLength, data.pumpWidth, data.pumpHeight,
+    data.pumpPlanLength, data.pumpPlanWidth,
+    data.textHeight, data.waterLevelDimDist, data.waterLevelEleDimDist,
+    data.position.x, data.position.y, data.position.z,
+  ];
+  if (!requiresFinite.every(Number.isFinite)) {
     bump(reasons, 'vendor.tch.sumppit_geometry_invalid');
     return [];
   }
-  const corner = (x: number, y: number): Point3 => ({
-    x: center.x + x * halfX * cos - y * halfY * sin,
-    y: center.y + x * halfX * sin + y * halfY * cos,
-    z: center.z,
-  });
-  bump(reasons, 'vendor.tch.sumppit_view_outline_only');
-  const primitives: Primitive[] = [{ kind: 0, points: [
-    corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), corner(-1, -1),
-  ] }];
+  const basis = pitBasis(data.angle);
+  const primitives: Primitive[] = [];
+  const { position, length, width, height, coverOffset, coverFactor } = data;
   if (data.viewType === 0) {
-    // DrawPlanView builds a second TDbRect for the pit cover. With the normal
-    // coverFactor=1 it is concentric with the pit and grows by 2*coverOffset.
-    if (data.coverFactor > 0 && Number.isFinite(data.coverOffset) && Number.isFinite(data.coverFactor)) {
-      const coverLength = data.coverFactor * (data.length + 2 * data.coverOffset);
-      const coverWidth = data.width + 2 * data.coverOffset;
-      if (coverLength > 0 && coverWidth > 0) {
-        const shift = (data.length + 2 * data.coverOffset - coverLength) * 0.5;
-        const sign = data.coverFactor <= 0.001 ? 1 : -1;
-        const coverCenter = {
-          x: center.x + sign * shift * cos,
-          y: center.y + sign * shift * sin,
-          z: center.z,
-        };
-        const coverCorner = (x: number, y: number): Point3 => ({
-          x: coverCenter.x + x * coverLength * 0.5 * cos - y * coverWidth * 0.5 * sin,
-          y: coverCenter.y + x * coverLength * 0.5 * sin + y * coverWidth * 0.5 * cos,
-          z: coverCenter.z,
-        });
-        primitives.push({ kind: 0, points: [
-          coverCorner(-1, -1), coverCorner(1, -1), coverCorner(1, 1),
-          coverCorner(-1, 1), coverCorner(-1, -1),
-        ] });
-        if (data.coverType === 1 || data.coverType === 2) {
-          // CoverType 1/2 add a three-point opening polyline offset inside the
-          // cover. Coordinates follow DrawPlanView: (shift, -w/2),
-          // (shift-150, w/2-150), (-shift, w/2), shift=coverLength/2-offset.
-          const shift = coverLength * 0.5 - data.coverOffset;
-          const halfW = data.width * 0.5;
-          const point = (dx: number, dy: number): Point3 => ({
-            x: coverCenter.x + dx * cos - dy * sin,
-            y: coverCenter.y + dx * sin + dy * cos,
-            z: coverCenter.z,
-          });
-          primitives.push({ kind: 0, points: [
-            point(shift, -halfW),
-            point(shift - 150, halfW - 150),
-            point(-shift, halfW),
-          ] });
-          bump(reasons, 'vendor.tch.sumppit_cover_opening');
-          if (data.coverType === 2 && data.coverGap > 0) {
-            // CoverType 2 adds grating lines across the cover, stepping from
-            // the right opening edge by coverGap until the left edge.
-            const span = 2 * shift;
-            for (let step = 1; step * data.coverGap < span - 1e-9; step += 1) {
-              const dx = step * data.coverGap;
-              primitives.push({ kind: 0, points: [
-                point(shift - dx, -halfW), point(shift - dx, halfW),
-              ] });
-            }
-            bump(reasons, 'vendor.tch.sumppit_cover_grating');
-          }
+    const pitCenter = offsetPoint(position, basis.perp, -(width * 0.5 + coverOffset));
+    const pit = rectPrimitive(pitCenter, basis, length, width);
+    if (pit) primitives.push(pit);
+    const coverLength = Math.abs(coverFactor) * (length + 2 * coverOffset);
+    const coverWidth = width + 2 * coverOffset;
+    let coverCenter = pitCenter;
+    if (Math.abs(coverFactor) + 0.001 < 1.0) {
+      const delta = ((length + 2 * coverOffset) - coverLength) * 0.5;
+      coverCenter = coverFactor <= 0.001
+        ? offsetPoint(pitCenter, basis.xdir, -delta)
+        : offsetPoint(pitCenter, basis.xdir, delta);
+    }
+    const cover = rectPrimitive(coverCenter, basis, coverLength, coverWidth);
+    if (cover) primitives.push(cover);
+    if (data.coverType === 1 || data.coverType === 2) {
+      const t = coverLength * 0.5 - coverOffset;
+      const a = offsetPoint(offsetPoint(coverCenter, basis.xdir, -t), basis.perp, width * 0.5);
+      const b = offsetPoint(offsetPoint(coverCenter, basis.xdir, -t), basis.perp, -width * 0.5);
+      const c = offsetPoint(offsetPoint(coverCenter, basis.xdir, t), basis.perp, -width * 0.5);
+      const d = offsetPoint(offsetPoint(b, basis.xdir, 150), basis.perp, 150);
+      primitives.push({ kind: 0, points: [a, d, c] });
+      if (data.coverType === 2 && data.coverGap > 0) {
+        const distance = distance3(b, c);
+        for (let step = 1; step * data.coverGap + 0.001 < distance; step += 1) {
+          const shift = step * data.coverGap;
+          primitives.push(linePrimitive(
+            offsetPoint(a, basis.xdir, shift),
+            offsetPoint(b, basis.xdir, shift),
+          ));
         }
       }
     }
-    primitives.push(...sumpPitHolePrimitives(data));
-    primitives.push(...sumpPitPumpPrimitives(data, reasons));
-  } else if (data.viewType === 1 || data.viewType === 2) {
-    primitives.push(...sumpPitWaterLevelPrimitives(data, reasons, data.viewType));
-    primitives.push(...sumpPitElevationDimPrimitives(data, reasons, data.viewType));
-    primitives.push(...sumpPitProjectedHolePrimitives(data, reasons, data.viewType));
-    primitives.push(...sumpPitProjectedPumpPrimitives(data, reasons, data.viewType));
+    primitives.push(...sumpPitPlanHolePrimitives(data, basis));
+    primitives.push(...sumpPitPlanPumpPrimitives(data, reasons));
+    return primitives;
   }
+  const halfSpan = data.viewType === 1 ? length * 0.5 : width * 0.5;
+  const c1 = offsetPoint(position, basis.xdir, -halfSpan);
+  const c2 = offsetPoint(position, basis.xdir, halfSpan);
+  const c3 = offsetPoint(c2, basis.perp, -height);
+  const c4 = offsetPoint(c1, basis.perp, -height);
+  if (data.viewType === 1) {
+    primitives.push(linePrimitive(c1, c2));
+    primitives.push(linePrimitive(c1, c4));
+    primitives.push(linePrimitive(c3, c4));
+    primitives.push(linePrimitive(c2, c3));
+    const coverLength = Math.abs(coverFactor) * (length + 2 * coverOffset);
+    let coverCenter = position;
+    if (Math.abs(coverFactor) + 0.001 < 1.0) {
+      const delta = ((length + 2 * coverOffset) - coverLength) * 0.5;
+      coverCenter = coverFactor <= 0.001
+        ? offsetPoint(position, basis.xdir, -delta)
+        : offsetPoint(position, basis.xdir, delta);
+    }
+    primitives.push(linePrimitive(
+      offsetPoint(coverCenter, basis.xdir, -coverLength * 0.5),
+      offsetPoint(coverCenter, basis.xdir, coverLength * 0.5),
+    ));
+  } else {
+    primitives.push(linePrimitive(
+      offsetPoint(c1, basis.xdir, -coverOffset),
+      offsetPoint(c2, basis.xdir, coverOffset),
+    ));
+    primitives.push(linePrimitive(c1, c4));
+    primitives.push(linePrimitive(c3, c4));
+    primitives.push(linePrimitive(c2, c3));
+  }
+  primitives.push(...sumpPitPumpSymbolLines(data, basis));
+  if (data.pumpVisible && data.pumpCount > 0) {
+    primitives.push(...sumpPitWaterLinePrimitives(data, basis, halfSpan));
+    primitives.push(...sumpPitProjectedPumpPrimitives(data, basis, reasons, data.viewType));
+    const bottomC3 = offsetPoint(c2, basis.perp, -height);
+    const bottomC4 = offsetPoint(c1, basis.perp, -height);
+    if (data.waterLevelDimVisible) {
+      const anchor = offsetPoint(bottomC3, basis.xdir, data.waterLevelDimDist);
+      primitives.push(...sumpPitWaterLevelDimPrimitives(data, basis, anchor, reasons));
+    }
+    if (data.waterLevelEleDimVisible) {
+      const anchor = offsetPoint(bottomC4, basis.xdir, data.waterLevelEleDimDist);
+      primitives.push(...sumpPitWaterLevelEleDimPrimitives(data, basis, anchor, reasons));
+    }
+  }
+  primitives.push(...sumpPitProjectedHolePrimitives(data, basis, data.viewType));
   return primitives;
 }

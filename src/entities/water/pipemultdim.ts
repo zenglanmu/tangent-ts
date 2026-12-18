@@ -1,4 +1,4 @@
-// `TCH_PIPEMULTDIM`: multi-pipe dimension (TDbPipeMultDim, tch_pipewire ).
+// `TCH_PIPEMULTDIM`: multi-pipe dimension (TDbPipeMultDim).
 //
 // TDbSymbWithText base + version<4: handle list count, double, two point2d,
 // optional BitShort and label string.

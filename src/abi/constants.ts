@@ -22,4 +22,10 @@ export const MAX_DIAGNOSTICS = 16;
 
 export const MAX_DIAGNOSTIC_BYTES = 512;
 
-export const MAX_RESULT_BYTES = 4 * 1024 * 1024;
+/**
+ * Upper bound of one result frame (`YANR`) in bytes.
+ *
+ * Full-drawing spatial results for large drawings can exceed 4 MiB; 32 MiB
+ * matches the semantics-frame bound and stays inside the host's count limits.
+ */
+export const MAX_RESULT_BYTES = 32 * 1024 * 1024;

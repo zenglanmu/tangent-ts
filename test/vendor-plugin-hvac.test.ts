@@ -594,7 +594,7 @@ test('TCH_DBHVACDUCT keeps a vertical duct as no-display', () => {
   assert.equal(result.applied, 0);
   assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.no_display: TCH_DBHVACDUCT=1')));
 });
-test('TCH_PIPEFITTING draws its connection point', () => {
+test('TCH_PIPEFITTING is valid no-display in plan and keeps its connection point', () => {
   const main = new BitWriter();
   writeBase(main, null, 6);
   main.byte(0); main.byte(0); main.byte(0); // node version + byte + count
@@ -603,7 +603,7 @@ test('TCH_PIPEFITTING draws its connection point', () => {
   main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
   const record = makeRecord('TCH_PIPEFITTING', 0x260n, main, { dwgVersion: 1018 });
   const result = decodeOne(record);
-  assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
-  assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.decoded: TCH_PIPEFITTING=1')));
+  assert.equal(result.status, 1);
+  assert.equal(result.applied, 0);
+  assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.no_display: TCH_PIPEFITTING=1')));
 });

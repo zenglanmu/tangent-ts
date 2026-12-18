@@ -1,18 +1,17 @@
 // Shared base-14 `TDbInterfacesObj` and its equipment/fitting/part wrappers.
 //
 // Serialization layout (fixtures) T30:
-//  - `TDbInterfacesObj::dwgInFields` (): TDbCurveEntity base,
-//    BitShort version < 4; version >= 2 reads a data-version byte, two hard
-//    pointers (+0x150/+0x158) and, for version 3, an encrypted int8 + int16.
-//  - `TDbEquipmentBase` / `TDbPartBase` (): the
-//    interfaces base, a BitShort version < 4, a data-version byte and one
-//    soft-pointer handle (+0x150 object reference).
-//  - `TDbFittingBase` (): same, plus a mode-0 encrypted trailing
-//    value after its extra version byte.
+//  - `TDbInterfacesObj`: TDbCurveEntity base, BitShort version < 4;
+//    version >= 2 reads a data-version byte, two hard pointers and, for
+//    version 3, an encrypted int8 + int16.
+//  - `TDbEquipmentBase` / `TDbPartBase`: the interfaces base, a BitShort
+//    version < 4, a data-version byte and one soft-pointer handle.
+//  - `TDbFittingBase`: same, plus a mode-0 encrypted trailing value after
+//    its extra version byte.
 //
-// `ExplodeOrDraw2d` delegates to the referenced entity (+0x150), which is not
-// resolved by the vendor plugin (it only receives the vendor record stream), so
-// the display builder is empty and reports `interface_reference_only`.
+// The 2D draw path delegates to the referenced entity, which is not resolved
+// by the vendor plugin (it only receives the vendor record stream), so the
+// display builder is empty and reports `interface_reference_only`.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import { reader } from '../../core/bit-reader.ts';

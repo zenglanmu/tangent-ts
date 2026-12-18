@@ -1,4 +1,4 @@
-// `TCH_STAKE`: stake marker (TDbStake, tch_pipewire ).
+// `TCH_STAKE`: stake marker (TDbStake).
 //
 // TDbSymbWithText base + stake version<3: two booleans, a BitShort, a point3d,
 // a vector3d, five doubles and two label strings.

@@ -34,8 +34,8 @@ export function parseText(
 ): TextData | null {
   if (isBase14Record(record)) {
     if (record.className !== 'TCH_TEXT') {
-      // TDbMText::dwgInFields appends its own fields after TDbText; there is no
-      // base-14 MTEXT fixture yet, so do not misread the text prefix as the
+      // The MTEXT body appends its own fields after the text fields; there is
+      // no base-14 MTEXT fixture yet, so do not misread the text prefix as the
       // whole body.
       bump(reasons, 'vendor.tch.mtext_base14_unsupported');
       return null;
@@ -159,7 +159,7 @@ function parseTextBase14(
   const height = stream.nextDouble();
   const rotation = stream.nextDouble();
   const attachment = textAttachment(stream.nextInt());
-  stream.nextInt(); // opaque trailing byte at TDbText + 0x18c
+  stream.nextInt(); // opaque trailing byte
   if (main.remaining !== 0) {
     bump(reasons, 'vendor.tch.text_layout');
     return null;

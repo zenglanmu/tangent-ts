@@ -53,6 +53,8 @@ function points(frame: ArrayBuffer, target?: bigint): Array<{ x: number; y: numb
         offset += 49;
         offset += 2 + view.getUint16(offset, true);
       } else if (kind === 5) offset += 64;
+      else if (kind === 6) offset += 104;
+      else if (kind === 7) offset += 66;
       else throw new Error(`unknown primitive kind ${kind}`);
     }
   }
@@ -103,6 +105,8 @@ function entityKinds(frame: ArrayBuffer): Map<bigint, number[]> {
         offset += 49;
         offset += 2 + view.getUint16(offset, true);
       } else if (kind === 5) offset += 64;
+      else if (kind === 6) offset += 104;
+      else if (kind === 7) offset += 66;
       else throw new Error(`unknown primitive kind ${kind}`);
     }
     out.set(handle, kinds);
@@ -188,7 +192,7 @@ test('spatial view uses embedded DOOR3D/WIN3D wireframes for ordinary openings w
   }
 });
 
-test('spatial view marks dedicated opening kinds as pending native dispatch', () => {
+test('spatial view dispatches dedicated opening kinds natively and marks pending branches', () => {
   for (const [index, kind] of [2, 3, 4, 5, 6, 7].entries()) {
     const handles = new BitWriter();
     const opening = makeRecord('TCH_OPENING', 0x930n + BigInt(index), openingWriter({
@@ -197,12 +201,36 @@ test('spatial view marks dedicated opening kinds as pending native dispatch', ()
     }), { handle: handles });
     const frame = buildRecordsFrame(930n + BigInt(index), 940n + BigInt(index), [opening]);
     const result = decodeView(frame, 'spatial');
-    assert.ok(diagnostics(result).some(line =>
-      line.startsWith('vendor.tch.opening_native_dispatch_pending')), `kind ${kind}`);
     const framePoints = points(result, 0x930n + BigInt(index));
-    assert.ok(framePoints.length >= 16, `kind ${kind}`);
-    assert.ok(framePoints.some(point => Math.abs(point.y - 100) < 1e-6), `kind ${kind}`);
-    assert.ok(framePoints.some(point => Math.abs(point.y + 100) < 1e-6), `kind ${kind}`);
+    if (kind === 2) {
+      assert.ok(diagnostics(result).some(line =>
+        line.startsWith('vendor.tch.opening_native_dispatch_pending: 1')));
+      assert.ok(framePoints.some(point => Math.abs(point.y - 100) < 1e-6));
+      assert.ok(framePoints.some(point => Math.abs(point.y + 100) < 1e-6));
+    } else if (kind === 3) {
+      assert.equal(framePoints.length, 8);
+      assert.ok(framePoints.every(point => point.z === 0));
+      assert.ok(framePoints.some(point => Math.abs(point.y - 100) < 1e-6));
+      assert.ok(framePoints.some(point => Math.abs(point.y + 100) < 1e-6));
+      assert.ok(!diagnostics(result).some(line => line.includes('opening_') && line.includes('pending')));
+    } else if (kind === 4) {
+      assert.equal(framePoints.length, 0);
+      assert.ok(diagnostics(result).some(line =>
+        line.startsWith('vendor.tch.opening_bay_wall_missing: 1')));
+    } else if (kind === 5) {
+      assert.equal(framePoints.length, 0);
+      assert.ok(diagnostics(result).some(line =>
+        line.startsWith('vendor.tch.opening_band_wall_missing: 1')));
+    } else if (kind === 6) {
+      assert.equal(framePoints.length, 4);
+      assert.ok(framePoints.some(point => Math.abs(point.y - 200 / 6) < 1e-6));
+      assert.ok(framePoints.some(point => Math.abs(point.y + 200 / 6) < 1e-6));
+      assert.ok(framePoints.every(point => Math.abs(point.z - 2000) < 1e-6));
+    } else {
+      assert.equal(framePoints.length, 0);
+      assert.ok(diagnostics(result).some(line =>
+        line.startsWith('vendor.tch.opening_two_door_block_missing: 1')));
+    }
   }
 });
 
@@ -295,7 +323,7 @@ test('opening source block reference applies mirror signs to scale', () => {
   assert.ok(Math.abs(block.rotation - Math.PI / 4) < 1e-9);
 });
 
-test('kind6 opening with block3d emits a source block reference', () => {
+test('kind6 opening with block3d emits a fit-scaled primary block', () => {
   const model = modelFromSemantics([{
     sourceHandle: 303n,
     row: {
@@ -310,15 +338,24 @@ test('kind6 opening with block3d emits a source block reference', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 303n);
   assert.ok(entity);
-  const block = entity.primitives.find(item => item.kind === 5);
-  assert.ok(block && block.kind === 5);
-  assert.equal(block.block, 0x2b0n);
-  assert.deepEqual(block.scale, { x: 900, y: 180, z: 2100 });
+  const fits = entity.primitives.filter(primitive => primitive.kind === 7);
+  assert.equal(fits.length, 1);
+  const fit = fits[0];
+  if (fit.kind !== 7) return;
+  assert.equal(fit.block, 0x2b0n);
+  assert.ok(Math.abs(fit.origin.x) < 1e-6);
+  assert.ok(Math.abs(fit.origin.y) < 1e-6);
+  assert.ok(Math.abs(fit.origin.z - 2100) < 1e-6);
+  assert.deepEqual(fit.targetSize, { x: 900, y: 0, z: 0 });
+  assert.equal(fit.anchor, 0);
+  assert.equal(fit.flags, 1);
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_3d_block_pending: 1')));
   assert.ok(result.diagnostics.some(item =>
     item.includes('vendor.tch.opening_source_block_pending: 1')));
 });
 
-test('kind7 opening with block3d emits two leaf block references', () => {
+test('kind7 opening with block3d emits the primary leaf fit and reports the missing leaf', () => {
   const model = modelFromSemantics([{
     sourceHandle: 306n,
     row: {
@@ -333,23 +370,28 @@ test('kind7 opening with block3d emits two leaf block references', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 306n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
-  assert.equal(blocks.length, 2);
-  assert.deepEqual(blocks.map(item => item.kind === 5 ? item.origin.x : 0), [-250, 250]);
-  assert.deepEqual(blocks.map(item => item.kind === 5 ? item.scale.x : 0), [500, -500]);
-  assert.ok(blocks.every(item => item.kind === 5 && item.block === 0x2b0n &&
-    item.scale.y === 200 && item.scale.z === 2000));
+  const fits = entity.primitives.filter(primitive => primitive.kind === 7);
+  assert.equal(fits.length, 1);
+  const fit = fits[0];
+  if (fit.kind !== 7) return;
+  assert.equal(fit.block, 0x2b0n);
+  assert.ok(Math.abs(fit.origin.x) < 1e-6);
+  assert.ok(Math.abs(fit.origin.y) < 1e-6);
+  assert.ok(Math.abs(fit.origin.z) < 1e-6);
+  assert.deepEqual(fit.targetSize, { x: 1000, y: 0, z: 2000 });
+  assert.ok(result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_two_door_block_missing: 1')));
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_3d_block_pending: 1')));
   const view = renderView(model, { kind: 'elevation' });
   const projected = view.entities.find(item =>
     item.handle === 306n && item.primitives.some(primitive => primitive.kind === 5));
-  assert.ok(projected);
-  const projectedBlocks = projected.primitives.filter(item => item.kind === 5);
-  assert.equal(projectedBlocks.length, 2);
-  assert.deepEqual(projectedBlocks.map(item => item.kind === 5 ? item.origin.x : 0), [-250, 250]);
-  assert.deepEqual(projectedBlocks.map(item => item.kind === 5 ? item.scale.x : 0), [500, -500]);
+  assert.equal(projected, undefined);
+  assert.ok(!view.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_3d_block_pending: 1')));
 });
 
-test('kind7 opening leaf block origins follow the opening angle', () => {
+test('kind7 opening fit block generation stays available regardless of opening angle', () => {
   const model = modelFromSemantics([{
     sourceHandle: 308n,
     row: {
@@ -364,17 +406,14 @@ test('kind7 opening leaf block origins follow the opening angle', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 308n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
-  assert.equal(blocks.length, 2);
-  assert.ok(blocks.every(item => item.kind === 5));
-  assert.ok(Math.abs((blocks[0].kind === 5 ? blocks[0].origin.x : 0) - 10) < 1e-9);
-  assert.ok(Math.abs((blocks[0].kind === 5 ? blocks[0].origin.y : 0) + 230) < 1e-9);
-  assert.ok(Math.abs((blocks[1].kind === 5 ? blocks[1].origin.x : 0) - 10) < 1e-9);
-  assert.ok(Math.abs((blocks[1].kind === 5 ? blocks[1].origin.y : 0) - 270) < 1e-9);
-  assert.ok(blocks.every(item => item.kind === 5 && Math.abs(item.origin.z - 30) < 1e-9));
+  const fit = entity.primitives.find(primitive => primitive.kind === 7);
+  assert.ok(fit && fit.kind === 7);
+  assert.equal(fit.rotation, Math.PI / 2);
+  assert.ok(result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_two_door_block_missing: 1')));
 });
 
-test('kind7 opening leaf block mirror flips leaf x scales', () => {
+test('kind7 opening fit block origin follows the mirror mode', () => {
   const model = modelFromSemantics([{
     sourceHandle: 309n,
     row: {
@@ -389,13 +428,12 @@ test('kind7 opening leaf block mirror flips leaf x scales', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 309n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
-  assert.equal(blocks.length, 2);
-  assert.deepEqual(blocks.map(item => item.kind === 5 ? item.scale.x : 0), [-500, 500]);
-  assert.ok(blocks.every(item => item.kind === 5 && item.scale.y === -200));
+  const fit = entity.primitives.find(primitive => primitive.kind === 7);
+  assert.ok(fit && fit.kind === 7);
+  assert.deepEqual(fit.origin, { x: 0, y: 0, z: 0 });
 });
 
-test('kind7 opening uses block3d for the first leaf and block2d for the second', () => {
+test('kind7 opening with block3d and block2d emits both leaf fit blocks in native order', () => {
   const model = modelFromSemantics([{
     sourceHandle: 312n,
     row: {
@@ -413,21 +451,20 @@ test('kind7 opening uses block3d for the first leaf and block2d for the second',
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 312n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
-  assert.equal(blocks.length, 2);
-  assert.deepEqual(blocks.map(item => item.kind === 5 ? item.block : 0n), [0x2b0n, 0x2a0n]);
+  const fits = entity.primitives.filter(primitive => primitive.kind === 7);
+  assert.equal(fits.length, 2);
+  if (fits[0].kind !== 7 || fits[1].kind !== 7) return;
+  assert.equal(fits[0].block, 0x2b0n);
+  assert.equal(fits[1].block, 0x2a0n);
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_3d_block_pending: 1')));
   const view = renderView(model, { kind: 'elevation' });
   const projected = view.entities.find(item =>
     item.handle === 312n && item.primitives.some(primitive => primitive.kind === 5));
-  assert.ok(projected);
-  assert.deepEqual(
-    projected.primitives.filter(item => item.kind === 5)
-      .map(item => item.kind === 5 ? item.block : 0n),
-    [0x2b0n, 0x2a0n],
-  );
+  assert.equal(projected, undefined);
 });
 
-test('kind7 opening falls back to block2d for both leaves when block3d is absent', () => {
+test('kind7 opening with only block2d emits the second leaf fit and reports the missing leaf', () => {
   const model = modelFromSemantics([{
     sourceHandle: 313n,
     row: {
@@ -442,9 +479,11 @@ test('kind7 opening falls back to block2d for both leaves when block3d is absent
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 313n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
-  assert.equal(blocks.length, 2);
-  assert.deepEqual(blocks.map(item => item.kind === 5 ? item.block : 0n), [0x2a0n, 0x2a0n]);
+  const fit = entity.primitives.find(primitive => primitive.kind === 7);
+  assert.ok(fit && fit.kind === 7);
+  assert.equal(fit.block, 0x2a0n);
+  assert.ok(result.diagnostics.some(item =>
+    item.includes('vendor.tch.opening_two_door_block_missing: 1')));
 });
 
 test('ordinary opening falls back to block2d when block3d is absent', () => {
@@ -496,7 +535,7 @@ test('opening source block falls back when thickness is unavailable', () => {
     item.includes('vendor.tch.opening_source_block_pending: 1')));
 });
 
-test('kind7 plan uses the built-in two-leaf symbol even when block2d exists', () => {
+test('kind7 plan emits the native two-leaf lines and swing arcs', () => {
   const handles = new BitWriter();
   const opening = makeRecord('TCH_OPENING', 316n, openingWriter({
     position: [0, 0, 0], width: 1000, thickness: 200, height: 2000,
@@ -504,15 +543,14 @@ test('kind7 plan uses the built-in two-leaf symbol even when block2d exists', ()
   }), { handle: handles });
   const result = decodeView(buildRecordsFrame(316n, 317n, [opening]), 'plan');
   const kinds = entityKinds(result).get(316n) ?? [];
-  assert.ok(kinds.includes(1));
+  assert.ok(kinds.includes(0));
+  assert.ok(kinds.includes(2));
   assert.ok(!kinds.includes(5));
   assert.ok(diagnostics(result).some(item =>
-    item.includes('vendor.tch.opening_native_2d_dispatch_pending: 1')));
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('vendor.tch.opening_builtin_symbol: 1')));
+    item.includes('vendor.tch.opening_twodoor_symbols: 1')));
 });
 
-test('kind6 plan uses the built-in door/window symbol even when block2d exists', () => {
+test('kind6 plan emits the native door/window band and swing arc', () => {
   const handles = new BitWriter();
   const opening = makeRecord('TCH_OPENING', 317n, openingWriter({
     position: [0, 0, 0], width: 1000, thickness: 200, height: 2000,
@@ -523,12 +561,10 @@ test('kind6 plan uses the built-in door/window symbol even when block2d exists',
   assert.ok(kinds.includes(1));
   assert.ok(!kinds.includes(5));
   assert.ok(diagnostics(result).some(item =>
-    item.includes('vendor.tch.opening_native_2d_dispatch_pending: 1')));
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('vendor.tch.opening_builtin_symbol: 1')));
+    item.includes('vendor.tch.opening_doorwin_symbols: 1')));
 });
 
-test('kind3 and kind4 plan use built-in window symbols when block2d exists', () => {
+test('kind3 plan draws no symbol and kind4 plan is explicitly pending', () => {
   for (const kind of [3, 4]) {
     const handles = new BitWriter();
     const handle = BigInt(0x3a0 + kind);
@@ -538,14 +574,15 @@ test('kind3 and kind4 plan use built-in window symbols when block2d exists', () 
     }), { handle: handles });
     const result = decodeView(buildRecordsFrame(400n + BigInt(kind), 500n + BigInt(kind), [opening]), 'plan');
     const kinds = entityKinds(result).get(handle) ?? [];
-    assert.ok(kinds.includes(1), `kind ${kind}`);
+    assert.equal(kinds.length, 0, `kind ${kind}`);
     assert.ok(!kinds.includes(5), `kind ${kind}`);
-    assert.ok(diagnostics(result).some(item =>
-      item.includes('vendor.tch.opening_native_2d_dispatch_pending: 1')), `kind ${kind}`);
-    assert.ok(diagnostics(result).some(item =>
-      item.includes('vendor.tch.opening_kind_symbol_approx: 1')), `kind ${kind}`);
-    assert.ok(diagnostics(result).some(item =>
-      item.includes('vendor.tch.opening_builtin_symbol: 1')), `kind ${kind}`);
+    if (kind === 3) {
+      assert.ok(diagnostics(result).some(item =>
+        item.includes('vendor.tch.opening_arc_window_2d_no_geometry: 1')), `kind ${kind}`);
+    } else {
+      assert.ok(diagnostics(result).some(item =>
+        item.includes('vendor.tch.opening_bay_style_unsupported: 1')), `kind ${kind}`);
+    }
   }
 });
 
@@ -613,14 +650,16 @@ test('projected opening frame includes thickness depth in axon', () => {
   assert.ok(points(result, 0x951n).length >= 20);
 });
 
-test('projected kind7 opening splits into two leaf frames in axon', () => {
+test('projected kind7 opening marks missing block extents pending in axon', () => {
   const handles = new BitWriter();
   const opening = makeRecord('TCH_OPENING', 0x953n, openingWriter({
     position: [0, 0, 0], width: 1000, thickness: 200, height: 2000,
     wall: 0n, kind: 7, block2d: 0n, block3d: 0n, handles,
   }), { handle: handles });
   const result = decodeView(buildRecordsFrame(953n, 963n, [opening]), 'axon');
-  assert.ok(points(result, 0x953n).length >= 48);
+  assert.equal(points(result, 0x953n).length, 0);
+  assert.ok(diagnostics(result).some(item =>
+    item.includes('vendor.tch.opening_two_door_block_missing: 1')));
 });
 
 test('openingFrameSegments rotates the depth frame around the opening angle', () => {
@@ -652,17 +691,16 @@ test('openingFrameSegments falls back to one rectangle without thickness', () =>
   assert.deepEqual(zs, [0, 2000]);
 });
 
-test('spatial kind7 falling-back frame splits into two leaves', () => {
+test('spatial kind7 without block handles stays empty and pending', () => {
   const handles = new BitWriter();
   const opening = makeRecord('TCH_OPENING', 0x952n, openingWriter({
     position: [0, 0, 0], width: 1000, thickness: 200, height: 2000,
     wall: 0n, kind: 7, block2d: 0n, block3d: 0n, handles,
   }), { handle: handles });
   const result = decodeView(buildRecordsFrame(952n, 962n, [opening]), 'spatial');
-  const xs = [...new Set(points(result, 0x952n).map(point => Math.round(point.x)))];
-  assert.ok(xs.includes(0));
-  assert.ok(xs.includes(-500));
-  assert.ok(xs.includes(500));
+  assert.equal(points(result, 0x952n).length, 0);
+  assert.ok(diagnostics(result).some(item =>
+    item.includes('vendor.tch.opening_two_door_block_missing: 1')));
 });
 
 test('semantics reopen restores SumpPit, all WaterTank shapes and MVInsert views', () => {
@@ -1107,7 +1145,7 @@ test('rail spatial samples native unit block array along a sweep-angle arc', () 
   assert.ok(blocks.every(item => item.kind === 5 && item.block === 0x270n));
 });
 
-test('rail spatial marks each sloping segment as slope-shear pending', () => {
+test('rail spatial emits affine blocks with slope shear', () => {
   const model = modelFromSemantics([{
     sourceHandle: 286n,
     row: {
@@ -1123,13 +1161,26 @@ test('rail spatial marks each sloping segment as slope-shear pending', () => {
     },
   }] as never);
   const result = renderSpatial(model);
-  assert.ok(result.diagnostics.some(item =>
-    item.includes('vendor.tch.rail_spatial: slope_shear_pending=1')));
+  const entity = result.entities.find(item => item.handle === 286n);
+  assert.ok(entity);
+  const blocks = entity.primitives.filter(item => item.kind === 6);
+  assert.equal(blocks.length, 3);
+  assert.deepEqual(blocks.map(item => item.kind === 6 ? item.origin.x : -1), [50, 150, 250]);
+  for (const block of blocks) {
+    if (block.kind !== 6) continue;
+    assert.equal(block.block, 0x270n);
+    assert.ok(Math.abs(block.xAxis.x - 1) < 1e-9);
+    assert.ok(Math.abs(block.xAxis.y) < 1e-9);
+    assert.ok(Math.abs(block.xAxis.z - 1 / 3) < 1e-9);
+    assert.deepEqual(block.yAxis, { x: 0, y: 1, z: 0 });
+    assert.deepEqual(block.zAxis, { x: 0, y: 0, z: 1 });
+  }
+  assert.ok(!result.diagnostics.some(item => item.includes('slope_shear_pending')));
 });
 
-test('rail plan and projected paths report slope-shear pending', () => {
+test('rail plan and projected views emit affine blocks for sloping runs', () => {
   const reasons = new Map<string, number>();
-  railPrimitives({
+  const primitives = railPrimitives({
     version: 1, closed: false, unitWidth: 100, initDist: 0, flags: 0,
     unitId: 0x270n, scale: 1,
     vertices: [
@@ -1137,7 +1188,11 @@ test('rail plan and projected paths report slope-shear pending', () => {
       { x: 300, y: 0, z: 100, sweepAngle: 0 },
     ],
   }, reasons);
-  assert.equal(reasons.get('vendor.tch.rail_slope_pending'), 1);
+  assert.ok(!reasons.has('vendor.tch.rail_slope_pending'));
+  assert.equal(primitives.length, 3);
+  assert.ok(primitives.every(item => item.kind === 6));
+  assert.ok(primitives.every(item => item.kind === 6 &&
+    Math.abs(item.xAxis.z - 1 / 3) < 1e-9));
   const model = modelFromSemantics([{
     sourceHandle: 300n,
     row: {
@@ -1153,8 +1208,11 @@ test('rail plan and projected paths report slope-shear pending', () => {
     },
   }] as never);
   const view = renderView(model, { kind: 'elevation' });
-  assert.ok(view.diagnostics.some(item =>
-    item.includes('vendor.tch.view_rail_slope_pending: 1')));
+  const projected = view.entities.find(item => item.handle === 300n);
+  assert.ok(projected);
+  assert.equal(projected.primitives.length, 3);
+  assert.ok(projected.primitives.every(item => item.kind === 6));
+  assert.ok(!view.diagnostics.some(item => item.includes('view_rail_slope_pending')));
 });
 
 test('generated native-view fixture inputs remain available for iteration', () => {
@@ -1657,6 +1715,10 @@ test('pumps and flanges contribute non-plan geometry', () => {
       data: {
         start: { x: 0, y: 0, z: 0 }, end: { x: 150, y: 0, z: 0 },
         width: 50, version: 1, scale: 1,
+        block2d: 0x200n, block3d: 0x201n,
+        location: { x: 0, y: 0, z: 0 }, insert: { x: 150, y: 0, z: 0 },
+        direction: { x: 1, y: 0, z: 0 },
+        scaleX: 400, scaleY: 400, scaleZ: 1, rotation: 0,
       },
     }],
     flanges: [{
@@ -2113,7 +2175,7 @@ test('slab holes contribute non-plan hole walls', () => {
   assert.ok(renderView(model, { kind: 'elevation' }).entities.some(entity => entity.handle === 260n));
 });
 
-test('slab with non-horizontal normal marks orientation pending', () => {
+test('slab with non-horizontal normal transforms its boundary and edges', () => {
   const model = modelFromSemantics([{
     sourceHandle: 261n,
     row: {
@@ -2136,12 +2198,12 @@ test('slab with non-horizontal normal marks orientation pending', () => {
     },
   }] as never);
   const result = renderSpatial(model);
-  assert.ok(result.diagnostics.some(item =>
-    item.includes('vendor.tch.slab_spatial: normal_orientation_pending=1')));
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('normal_zero_pending') || item.includes('dispersion_unit_pending')));
   const entity = result.entities.find(item => item.handle === 261n);
   assert.ok(entity);
   const lines = entity.primitives.filter(item => item.kind === 1);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 5);
   const allPoints = lines.flatMap(item => item.kind === 1 ? item.points : []);
   const xs = allPoints.map(point => point.x);
   const ys = allPoints.map(point => point.y);
@@ -2154,8 +2216,8 @@ test('slab with non-horizontal normal marks orientation pending', () => {
   assert.equal(Math.max(...zs), 100);
   assert.equal(allPoints.length, 48);
   const projected = renderView(model, { kind: 'elevation' });
-  assert.ok(projected.diagnostics.some(item =>
-    item.includes('vendor.tch.view_slab_normal_orientation_pending: 1')));
+  assert.ok(!projected.diagnostics.some(item =>
+    item.includes('view_slab_normal_zero_pending')));
   const projectedLines = projected.entities
     .filter(item => item.handle === 261n)
     .flatMap(item => item.primitives)
@@ -2169,7 +2231,7 @@ test('slab with non-horizontal normal marks orientation pending', () => {
   assert.equal(projectedLines.length, 48);
 });
 
-test('slab with zero normal follows the raw boundary path without pending marker', () => {
+test('slab with zero normal falls back to the raw boundary path with a pending marker', () => {
   const model = modelFromSemantics([{
     sourceHandle: 262n,
     row: {
@@ -2187,8 +2249,8 @@ test('slab with zero normal follows the raw boundary path without pending marker
   }] as never);
   const result = renderSpatial(model);
   assert.ok(result.entities.some(entity => entity.handle === 262n));
-  assert.ok(!result.diagnostics.some(item =>
-    item.includes('slab_spatial: normal_orientation_pending')));
+  assert.ok(result.diagnostics.some(item =>
+    item.includes('vendor.tch.slab_spatial: normal_zero_pending=1')));
 });
 
 test('slab normal along +Y maps boundary into the X/Z plane', () => {
@@ -2223,7 +2285,7 @@ test('slab normal along +Y maps boundary into the X/Z plane', () => {
   assert.equal(Math.max(...zs), 100);
 });
 
-test('area redlines and vertical sections contribute non-plan linework', () => {
+test('area redlines contribute non-plan linework while vertical sections stay plan-only', () => {
   const model = modelFromSemantics([
     {
       sourceHandle: 250n,
@@ -2252,11 +2314,15 @@ test('area redlines and vertical sections contribute non-plan linework', () => {
   ] as never);
   assert.equal(model.areaRedLines.length, 1);
   assert.equal(model.verticalSections.length, 1);
-  for (const handle of [250n, 251n]) {
-    assert.ok(renderSpatial(model).entities.some(entity => entity.handle === handle));
-    for (const kind of ['elevation', 'axon'] as const) {
-      assert.ok(renderView(model, { kind }).entities.some(entity => entity.handle === handle), kind);
-    }
+  const spatial = renderSpatial(model);
+  assert.ok(spatial.entities.some(entity => entity.handle === 250n));
+  assert.ok(!spatial.entities.some(entity => entity.handle === 251n));
+  assert.ok(spatial.replaced.has(251n));
+  assert.ok(spatial.diagnostics.some(line => line.startsWith('vendor.tch.verticalsection_spatial:')));
+  assert.ok(renderView(model, { kind: 'elevation' }).entities.some(entity => entity.handle === 250n));
+  assert.ok(renderView(model, { kind: 'axon' }).entities.some(entity => entity.handle === 250n));
+  for (const kind of ['elevation', 'axon'] as const) {
+    assert.ok(!renderView(model, { kind }).entities.some(entity => entity.handle === 251n), kind);
   }
 });
 
@@ -2454,7 +2520,7 @@ test('spatial shapeType 0 WaterTank emits cover block references from the handle
   assert.deepEqual(projectedBlocks.map(item => item.kind === 5 ? item.scale.z : 0), [3000, -3000]);
 });
 
-test('spatial shapeType 2 WaterTank marks horizontal cover rotation pending', () => {
+test('spatial shapeType 2 WaterTank emits axial affine cover blocks', () => {
   const main = new BitWriter();
   writeWaterTankBase(main);
   main.byte(1);
@@ -2471,10 +2537,24 @@ test('spatial shapeType 2 WaterTank marks horizontal cover rotation pending', ()
   writeAbsoluteHandle(handles, 0x270n);
   const handle = 0x90fn;
   const tank = makeRecord('TCH_WATERTANK', handle, main, { dwgVersion: 1015, handle: handles });
-  const result = decodeView(buildRecordsFrame(915n, 916n, [tank]), 'spatial');
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('watertank_spatial: cover_3d_rotation_pending=2')));
-  assert.ok(points(result, handle).length > 0);
+  const frame = buildRecordsFrame(915n, 916n, [tank]);
+  const view = new DataView(frame);
+  const model = modelFromRecords(parseRecords(view, 28, view.getUint32(24, true)));
+  const result = renderSpatial(model);
+  assert.ok(!result.diagnostics.some(item => item.includes('cover_3d_rotation_pending')));
+  const entity = result.entities.find(item => item.handle === handle);
+  assert.ok(entity);
+  const covers = entity.primitives.filter(item => item.kind === 6);
+  assert.equal(covers.length, 2);
+  assert.deepEqual(covers.map(item => item.kind === 6 ? item.origin : null), [
+    { x: 1200, y: 0, z: 6000 },
+    { x: -1200, y: 0, z: 6000 },
+  ]);
+  assert.deepEqual(covers.map(item => item.kind === 6 ? item.zAxis : null), [
+    { x: 3000, y: 0, z: 0 },
+    { x: -3000, y: 0, z: 0 },
+  ]);
+  assert.ok(entity.primitives.some(item => item.kind === 1));
 });
 
 test('spatial rectangular WaterTank sleeper orientation swaps sleeper span', () => {
@@ -2543,7 +2623,7 @@ test('semantics water tank cover refs reach spatial cover block output', () => {
   assert.deepEqual(blocks.map(item => item.kind === 5 ? item.block : 0n), [0x270n, 0x270n]);
 });
 
-test('projected shapeType 2 WaterTank reports horizontal cover pending', () => {
+test('projected shapeType 2 WaterTank emits axial affine cover blocks', () => {
   const model = modelFromSemantics([{
     sourceHandle: 307n,
     row: {
@@ -2563,12 +2643,17 @@ test('projected shapeType 2 WaterTank reports horizontal cover pending', () => {
     },
   }] as never);
   const view = renderView(model, { kind: 'elevation' });
-  assert.ok(view.entities.some(item => item.handle === 307n));
-  assert.ok(view.diagnostics.some(item =>
-    item.includes('vendor.tch.view_watertank_cover_3d_pending: 2')));
+  const entity = view.entities.find(item => item.handle === 307n &&
+    item.primitives.some(primitive => primitive.kind === 6));
+  assert.ok(entity);
+  const covers = entity.primitives.filter(item => item.kind === 6);
+  assert.equal(covers.length, 2);
+  assert.ok(covers.every(item => item.kind === 6 && item.block === 0x270n));
+  assert.ok(!view.diagnostics.some(item =>
+    item.includes('view_watertank_cover_3d_pending')));
 });
 
-test('spatial view emits an approximate box for SumpPit plan records', () => {
+test('spatial view emits the native SumpPit 3D wireframe for plan records', () => {
   const text = fs.readFileSync(new URL('../fixtures/generated/base14_sumppit.frames.txt', import.meta.url), 'utf8');
   const line = text.split('\n').find(item => item.startsWith('SYMFRAME TCH_SUMPPIT '));
   assert.ok(line);
@@ -2580,16 +2665,9 @@ test('spatial view emits an approximate box for SumpPit plan records', () => {
   const pitPoints = points(result, handle);
   assert.ok(pitPoints.length > 0);
   const zs = [...new Set(pitPoints.map(point => point.z))].sort((a, b) => a - b);
-  assert.equal(zs[0], 0);
-  assert.ok(zs.includes(1200));
-  assert.ok(zs.some(z => Math.abs(z - 350) < 1e-6));
-  assert.ok(zs.some(z => Math.abs(z - 450) < 1e-6));
-  assert.ok(zs.some(z => Math.abs(z - 600) < 1e-6));
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('sumppit_spatial: hole_approximations=1')));
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('sumppit_spatial: pump_approximations=1')));
-  assert.ok(diagnostics(result).some(item => item.includes('sumppit_spatial: box_approximations=')));
+  assert.deepEqual(zs, [-1200, 350, 0, 450].sort((a, b) => a - b));
+  assert.ok(!diagnostics(result).some(item => item.includes('sumppit_spatial: box_approximations')));
+  assert.ok(!diagnostics(result).some(item => item.includes('sumppit_spatial: pump_approximations')));
 });
 
 test('spatial view keeps rotated SumpPit plan boxes', () => {
@@ -2604,8 +2682,7 @@ test('spatial view keeps rotated SumpPit plan boxes', () => {
   const pitPoints = points(result, handle);
   assert.ok(pitPoints.length > 0);
   const zs = [...new Set(pitPoints.map(point => point.z))].sort((a, b) => a - b);
-  assert.equal(zs[0], 0);
-  assert.ok(zs.includes(1200));
+  assert.deepEqual(zs, [-1200, 0, 350, 450]);
 });
 
 test('spatial SumpPit emits hole and pump wireframes from stored fields', () => {
@@ -2626,15 +2703,13 @@ test('spatial SumpPit emits hole and pump wireframes from stored fields', () => 
   assert.equal(model.sumppits.length, 1);
   const result = renderSpatial(model);
   assert.ok(result.diagnostics.some(item =>
-    item.includes('sumppit_spatial: box_approximations=1')));
-  assert.ok(result.diagnostics.some(item =>
     item.includes('sumppit_spatial: hole_approximations=2')));
-  assert.ok(result.diagnostics.some(item =>
-    item.includes('sumppit_spatial: pump_approximations=1')));
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('sumppit_spatial: pump_approximations')));
   assert.ok(result.entities.some(entity => entity.handle === 270n));
 });
 
-test('spatial SumpPit pump fixture keeps block extents pending', () => {
+test('spatial SumpPit pump fixture emits a fit-scaled block reference', () => {
   const text = fs.readFileSync(new URL('../fixtures/generated/base14_sumppit_pump.frames.txt', import.meta.url), 'utf8');
   const line = text.split('\n').find(item => item.startsWith('SYMFRAME TCH_SUMPPIT '));
   assert.ok(line);
@@ -2644,12 +2719,12 @@ test('spatial SumpPit pump fixture keeps block extents pending', () => {
   const handle = BigInt('0x' + parts[2]);
   const result = decodeView(frame, 'spatial');
   assert.ok(points(result, handle).length > 0);
-  assert.ok(entityKinds(result).get(handle)?.includes(5), 'pump block reference');
-  assert.ok(diagnostics(result).some(item =>
-    item.includes('sumppit_spatial: pump_block_extent_pending=1')));
+  assert.ok(entityKinds(result).get(handle)?.includes(7), 'pump block reference');
+  assert.ok(!diagnostics(result).some(item =>
+    item.includes('sumppit_spatial: pump_block_extent_pending')));
 });
 
-test('spatial SumpPit emits a pump block reference with assumed unit scale', () => {
+test('spatial SumpPit emits a fit-scaled pump block reference', () => {
   const model = modelFromSemantics([{
     sourceHandle: 301n,
     row: {
@@ -2666,19 +2741,20 @@ test('spatial SumpPit emits a pump block reference with assumed unit scale', () 
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 301n);
   assert.ok(entity);
-  const blocks = entity.primitives.filter(item => item.kind === 5);
+  const blocks = entity.primitives.filter(item => item.kind === 7);
   assert.equal(blocks.length, 1);
-  assert.equal(blocks[0].kind === 5 ? blocks[0].block : 0n, 0x2a0n);
-  assert.deepEqual(blocks[0].kind === 5 ? blocks[0].scale : null,
+  assert.equal(blocks[0].kind === 7 ? blocks[0].block : 0n, 0x2a0n);
+  assert.deepEqual(blocks[0].kind === 7 ? blocks[0].targetSize : null,
     { x: 30, y: 20, z: 80 });
-  assert.deepEqual(blocks[0].kind === 5 ? blocks[0].origin : null,
+  assert.deepEqual(blocks[0].kind === 7 ? blocks[0].origin : null,
     { x: 100, y: 50, z: 0 });
-  assert.ok(Math.abs((blocks[0].kind === 5 ? blocks[0].rotation : 0) - Math.PI / 6) < 1e-9);
-  assert.ok(result.diagnostics.some(item =>
-    item.includes('sumppit_spatial: pump_block_extent_pending=1')));
+  assert.ok(Math.abs((blocks[0].kind === 7 ? blocks[0].rotation : 0) - Math.PI / 6) < 1e-9);
+  assert.equal(blocks[0].kind === 7 ? blocks[0].anchor : -1, 1);
+  assert.ok(!result.diagnostics.some(item =>
+    item.includes('sumppit_spatial: pump_block_extent_pending')));
 });
 
-test('projected SumpPit emits pump block references with pending diagnostics', () => {
+test('projected SumpPit emits fit-scaled pump block references', () => {
   const model = modelFromSemantics([{
     sourceHandle: 305n,
     row: {
@@ -2694,16 +2770,17 @@ test('projected SumpPit emits pump block references with pending diagnostics', (
   }] as never);
   const view = renderView(model, { kind: 'elevation' });
   const entity = view.entities.find(item =>
-    item.handle === 305n && item.primitives.some(primitive => primitive.kind === 5));
+    item.handle === 305n && item.primitives.some(primitive => primitive.kind === 7));
   assert.ok(entity);
-  const block = entity.primitives.find(item => item.kind === 5);
-  assert.ok(block && block.kind === 5);
+  const block = entity.primitives.find(item => item.kind === 7);
+  assert.ok(block && block.kind === 7);
   assert.equal(block.block, 0x2a0n);
-  assert.deepEqual(block.scale, { x: 30, y: 20, z: 80 });
+  assert.deepEqual(block.targetSize, { x: 30, y: 20, z: 80 });
   assert.deepEqual(block.origin, { x: 100, y: 50, z: 0 });
   assert.ok(Math.abs(block.rotation - Math.PI / 6) < 1e-9);
-  assert.ok(view.diagnostics.some(item =>
-    item.includes('vendor.tch.view_sumppit_pump_block_pending: 1')));
+  assert.equal(block.anchor, 1);
+  assert.ok(!view.diagnostics.some(item =>
+    item.includes('vendor.tch.view_sumppit_pump_block_pending')));
 });
 
 test('projected SumpPit pump fixture emits a pump block reference', () => {
@@ -2718,10 +2795,10 @@ test('projected SumpPit pump fixture emits a pump block reference', () => {
   const view = renderView(model, { kind: 'elevation' });
   const handle = BigInt('0x' + parts[2]);
   const entity = view.entities.find(item =>
-    item.handle === handle && item.primitives.some(primitive => primitive.kind === 5));
+    item.handle === handle && item.primitives.some(primitive => primitive.kind === 7));
   assert.ok(entity);
-  assert.ok(view.diagnostics.some(item =>
-    item.includes('vendor.tch.view_sumppit_pump_block_pending: 1')));
+  assert.ok(!view.diagnostics.some(item =>
+    item.includes('vendor.tch.view_sumppit_pump_block_pending')));
 });
 
 test('SumpPit pump block pending is not counted when dimensions are invalid', () => {
@@ -2742,17 +2819,17 @@ test('SumpPit pump block pending is not counted when dimensions are invalid', ()
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 310n);
   assert.ok(entity);
-  assert.ok(!entity.primitives.some(item => item.kind === 5));
+  assert.ok(!entity.primitives.some(item => item.kind === 5 || item.kind === 7));
   assert.ok(!result.diagnostics.some(item =>
     item.includes('sumppit_spatial: pump_block_extent_pending')));
   const view = renderView(model, { kind: 'elevation' });
   assert.ok(!view.entities.some(item =>
-    item.handle === 310n && item.primitives.some(primitive => primitive.kind === 5)));
+    item.handle === 310n && item.primitives.some(primitive => primitive.kind === 5 || primitive.kind === 7)));
   assert.ok(!view.diagnostics.some(item =>
     item.includes('vendor.tch.view_sumppit_pump_block_pending')));
 });
 
-test('spatial SumpPit pump-view fixture keeps pump block pending across all views', () => {
+test('spatial SumpPit pump-view fixture emits fit-scaled blocks across all views', () => {
   const text = fs.readFileSync(new URL('../fixtures/generated/base14_sumppit_pump_views.frames.txt', import.meta.url), 'utf8');
   const lines = text.split('\n').filter(item => item.startsWith('SYMFRAME TCH_SUMPPIT '));
   assert.equal(lines.length, 3);
@@ -2763,9 +2840,9 @@ test('spatial SumpPit pump-view fixture keeps pump block pending across all view
     const handle = BigInt('0x' + parts[2]);
     const result = decodeView(frame, 'spatial');
     assert.ok(points(result, handle).length > 0, parts[2]);
-    assert.ok(entityKinds(result).get(handle)?.includes(5), parts[2]);
-    assert.ok(diagnostics(result).some(item =>
-      item.includes('sumppit_spatial: pump_block_extent_pending=1')), parts[2]);
+    assert.ok(entityKinds(result).get(handle)?.includes(7), parts[2]);
+    assert.ok(!diagnostics(result).some(item =>
+      item.includes('sumppit_spatial: pump_block_extent_pending')), parts[2]);
   }
 });
 
@@ -2783,10 +2860,10 @@ test('legacy base6 SumpPit fixtures keep native hole and pump spatial levels', (
     const handle = BigInt('0x' + parts[2]);
     const result = decodeView(frame, 'spatial');
     const zs = [...new Set(points(result, handle).map(point => point.z))].sort((a, b) => a - b);
-    assert.deepEqual(zs, file.includes('pump') ? [0, 350, 450, 1200] : [0, 350, 450, 600, 1200], file);
+    assert.deepEqual(zs, [-1200, 0, 350, 450], file);
     if (file.includes('pump')) {
-      assert.ok(diagnostics(result).some(item =>
-        item.includes('sumppit_spatial: pump_block_extent_pending=1')), file);
+      assert.ok(!diagnostics(result).some(item =>
+        item.includes('sumppit_spatial: pump_block_extent_pending')), file);
     }
   }
 });
@@ -2802,7 +2879,7 @@ test('generated rotated SumpPit fixture keeps native spatial levels across views
     const handle = BigInt('0x' + parts[2]);
     const result = decodeView(frame, 'spatial');
     const zs = [...new Set(points(result, handle).map(point => point.z))].sort((a, b) => a - b);
-    assert.deepEqual(zs, [0, 350, 450, 600, 1200], parts[2]);
+    assert.deepEqual(zs, [-1200, 0, 350, 450], parts[2]);
   }
 });
 
@@ -2822,7 +2899,7 @@ test('generated SumpPit cover and water fixtures keep native spatial levels', ()
       const handle = BigInt('0x' + parts[2]);
       const result = decodeView(frame, 'spatial');
       const zs = [...new Set(points(result, handle).map(point => point.z))].sort((a, b) => a - b);
-      assert.deepEqual(zs, [0, 350, 450, 600, 1200], `${file} ${parts[2]}`);
+      assert.deepEqual(zs, [-1200, 0, 350, 450], `${file} ${parts[2]}`);
     }
   }
 });
@@ -2840,8 +2917,8 @@ test('spatial view emits the SumpPit body for main-facade and side-elevation fix
     const pitPoints = points(result, handle);
     assert.ok(pitPoints.length > 0, `no spatial body for ${parts[2]}`);
     const zs = [...new Set(pitPoints.map(point => point.z))].sort((a, b) => a - b);
-    assert.equal(zs[0], 0, `3D body base z for ${parts[2]}`);
-    assert.ok(zs.includes(1200), `3D body top z for ${parts[2]}`);
+    assert.equal(zs[0], -1200, `3D body base z for ${parts[2]}`);
+    assert.ok(zs.includes(0), `3D body top z for ${parts[2]}`);
   }
 });
 
@@ -2857,9 +2934,10 @@ test('spatial view decodes a real base14 shapeType 2 WaterTank fixture', () => {
   const tankPoints = points(result, handle);
   assert.ok(tankPoints.length > 0);
   const zs = [...new Set(tankPoints.map(point => point.z))].sort((a, b) => a - b);
-  assert.ok(zs.length >= 2);
-  assert.ok(Math.abs(zs[0] - 2000) < 1e-6);
-  assert.ok(Math.abs(zs[zs.length - 1] - 5000) < 1e-6);
+  assert.equal(zs[0], 0);
+  assert.equal(zs[zs.length - 1], 5000);
+  assert.ok(zs.includes(2000));
+  assert.ok(zs.includes(4000));
   assert.ok(diagnostics(result).some(item => item.includes('cylinder_approximations=')));
 });
 
@@ -2876,7 +2954,7 @@ test('spatial view decodes a real base14 shapeType 0 WaterTank fixture', () => {
   const tankPoints = points(result, handle);
   assert.ok(tankPoints.length > 0);
   const zs = [...new Set(tankPoints.map(point => point.z))].sort((a, b) => a - b);
-  assert.deepEqual(zs, [2000, 4500]);
+  assert.deepEqual(zs, [0, 2000, 4500]);
   assert.ok(diagnostics(result).some(item => item.includes('cylinder_approximations=')));
 });
 
@@ -2895,7 +2973,7 @@ test('spatial rectangular WaterTank fixture emits native sleeper and top-hole le
     const handle = BigInt('0x' + parts[2]);
     const result = decodeView(frame, 'spatial');
     const tankPoints = points(result, handle);
-    assert.equal(tankPoints.length, file.includes('holerect') ? 240 : 120, file);
+    assert.equal(tankPoints.length, file.includes('holerect') ? 160 : 140, file);
     const zs = [...new Set(tankPoints.map(point => point.z))].sort((a, b) => a - b);
     assert.deepEqual(zs, [0, 100, 2600, 2700], file);
     assert.ok(diagnostics(result).some(item =>
@@ -2927,7 +3005,7 @@ test('generated rotated WaterTank fixtures keep all shape spatial bands', () => 
     [0, 100, 2600, 2700],
     [0, 100, 2600, 2700],
     [0, 100, 2600, 2700],
-    [2000, 4500],
+    [0, 2000, 4500],
   ];
   lines.forEach((line, index) => {
     const parts = line.split(' ');

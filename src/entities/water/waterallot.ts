@@ -1,4 +1,4 @@
-// `TCH_WATERALLOT` (TDbWaterAllot, tch_pipewire ).
+// `TCH_WATERALLOT` (TDbWaterAllot).
 //
 // THDbEquipment base then class version 2. The T30 version>=2 branch reads
 // the class field byte, the class-version selector byte, the global

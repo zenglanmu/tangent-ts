@@ -180,6 +180,8 @@ test('TCH_WALL extraction yields one YANE row of source parameters', () => {
     material: 10,
     insulation: 80.080000001,
     openings: 0,
+    kind: 1,
+    flags: 2,
   });
 });
 

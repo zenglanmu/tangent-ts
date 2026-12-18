@@ -1,10 +1,10 @@
 // `TCH_EQURELATIVEDIM` (TDbEquRelativeDim, T30).
 //
-// The class does not override dwgInFields; its persisted layout is the shared
+// The class has no own persisted class body; its layout is the shared
 // TDbEntity base-14 header only (the fixture consumes the whole main/text
-// stream in openBase14). The TEntitySet at +0x150 and label at +0x1c8 are
-// runtime/derived fields; GetDimContent returns empty for the fixture, so the
-// display builder reports no fields and emits no geometry.
+// stream in openBase14). The TEntitySet and label are runtime/derived fields;
+// the fixture's text content is empty, so the display builder reports no
+// fields and emits no geometry.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';

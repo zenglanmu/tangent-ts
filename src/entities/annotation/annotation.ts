@@ -162,6 +162,12 @@ export interface ElevationData {
   y: number;
   lineLength: number;
   value: string;
+  flags2?: number;
+  ratio?: number;
+  baseLen?: number;
+  leaderLen?: number;
+  lowValue?: string;
+  flags3?: number;
 }
 
 export function parseElevation(
@@ -184,18 +190,27 @@ export function parseElevation(
   const y = main.readRawDouble();
   const value = classText.next();
   const lineLength = main.readBitDouble();
-  if ((flags & 4) !== 0) main.readBitDouble();
-  if ((flags & 8) !== 0) main.readBitDouble();
+  let baseLen: number | undefined;
+  let leaderLen: number | undefined;
+  if ((flags & 4) !== 0) baseLen = main.readBitDouble();
+  if ((flags & 8) !== 0) leaderLen = main.readBitDouble();
+  let ratio: number | undefined;
+  let flags2: number | undefined;
+  let lowValue: string | undefined;
+  let flags3: number | undefined;
   if (version > 1) {
-    main.readBitDouble();
-    main.readByte();
+    ratio = main.readBitDouble();
+    flags2 = main.readByte();
     main.readRawDouble();
     main.readRawDouble();
     main.readRawDouble();
     main.readRawDouble();
-    classText.next();
+    lowValue = classText.next();
+  } else {
+    // Legacy v1 layout seeds these flags during load.
+    flags2 = 2 | 8 | (((flags & 0x20) !== 0) ? 0 : 4);
   }
-  if (version > 3) main.readByte();
+  if (version > 3) flags3 = main.readByte();
 
   if (main.remaining !== 0) {
     bump(reasons, 'vendor.tch.elevation_layout');
@@ -205,42 +220,196 @@ export function parseElevation(
     bump(reasons, 'vendor.tch.elevation_layout');
     return null;
   }
-  return { scale: base.scale, textHeight: base.textHeight, flags, x, y, lineLength, value };
+  return {
+    scale: base.scale, textHeight: base.textHeight, flags, x, y, lineLength, value,
+    flags2, ratio, baseLen, leaderLen, lowValue, flags3,
+  };
+}
+
+export interface ElevationSymbolOptions {
+  x: number;
+  y: number;
+  scale: number;
+  textHeight: number;
+  rotation: number;
+  value: string;
+  flags: number;
+  lineLength?: number;
+  baseLen?: number;
+  leaderLen?: number;
+  ratio?: number;
+  flags2?: number;
+}
+
+const ELEVATION_TRIANGLE_SIZE = 3;
+const ELEVATION_LINE_LENGTH = 15;
+const ELEVATION_BASE_LEN_FACTOR = 1.2;
+const ELEVATION_TEXT_WIDTH_FACTOR = 0.6;
+
+function elevationBaseLengthUnit(value: string, textHeight: number): number {
+  const width = Array.from(value).length * ELEVATION_TEXT_WIDTH_FACTOR * textHeight;
+  return Math.max(width * ELEVATION_BASE_LEN_FACTOR, ELEVATION_TRIANGLE_SIZE);
+}
+
+/**
+ * Native elevation-symbol draw geometry (triangle, baseline/leader lines and
+ * main text) in world coordinates. Text width is approximated from a fixed
+ * per-character factor because the host has no font metrics.
+ */
+export function buildElevationSymbolPrimitives(
+  options: ElevationSymbolOptions,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const primitives: Primitive[] = [];
+  const scale = options.scale;
+  const flags = options.flags;
+  const flags2 = options.flags2 ?? 0;
+  const textHeight = options.textHeight;
+  const rotation = options.rotation;
+  const triangle = ELEVATION_TRIANGLE_SIZE * scale;
+  const lineLength = (options.lineLength ?? ELEVATION_LINE_LENGTH) * scale;
+  const baseLen = (options.baseLen ?? elevationBaseLengthUnit(options.value, textHeight))
+    * scale;
+  const leaderLen = (options.leaderLen ?? 7) * scale;
+  const rawRatio = options.ratio;
+  const ratio = rawRatio === undefined || Math.abs(rawRatio + 1000) < 1e-5
+    ? 0.1
+    : rawRatio;
+  const horizontalSpan = (flags & 0x20) !== 0 ? triangle : lineLength;
+  const leaderOffset = (flags & 8) !== 0 ? leaderLen : triangle;
+
+  let p1x = -triangle;
+  let p2x = triangle;
+  let p3x = horizontalSpan;
+  let p4x = -baseLen;
+  let p5x = triangle;
+  if ((flags & 2) !== 0) {
+    p1x = triangle;
+    p2x = -triangle;
+    p3x = -horizontalSpan;
+    p4x = baseLen;
+    p5x = -triangle;
+  }
+  const sign = (flags & 1) !== 0 ? -1 : 1;
+  const p1y = sign * triangle;
+  const p2y = sign * triangle;
+  const p3y = sign * leaderOffset;
+  const p6y = sign * leaderOffset;
+  const cos = Math.cos(rotation);
+  const sin = Math.sin(rotation);
+  const at = (dx: number, dy: number): Point3 => point(
+    options.x + dx * cos - dy * sin,
+    options.y + dx * sin + dy * cos,
+  );
+  const p0 = at(0, 0);
+  const p1 = at(p1x, p1y);
+  const p2 = at(p2x, p2y);
+  const p3 = at(p3x, p3y);
+  const p4 = at(p4x, 0);
+  const p5 = at(p5x, 0);
+  const p6 = at(0, p6y);
+
+  const segments: (readonly [Point3, Point3])[] = [[p0, p1], [p0, p2]];
+  if ((flags & 4) !== 0) segments.push([p4, p5]);
+  if ((flags & 8) === 0) {
+    segments.push([p1, p3]);
+  } else {
+    segments.push([p1, p2], [p0, p6], [p6, p3]);
+  }
+  const lines = linePairs(segments);
+  if (lines) primitives.push(lines);
+
+  if ((flags & 0x20) !== 0) {
+    primitives.push(triangleOutline(p0, p1, p2, reasons));
+  }
+
+  const clean = stripToggles(options.value);
+  if (!hasVisibleText(clean)) return primitives;
+  const atLineSide = (flags2 & 2) !== 0;
+  const upDownText = (flags2 & 8) !== 0;
+  const rightText = atLineSide !== ((flags & 2) !== 0);
+  const ux = cos;
+  const uy = sin;
+  const nx = sign > 0 ? -sin : sin;
+  const ny = sign > 0 ? cos : -cos;
+  const textWorldHeight = textHeight * scale;
+  const widthWorld = Array.from(clean).length * ELEVATION_TEXT_WIDTH_FACTOR * textWorldHeight;
+  const baseWorld = widthWorld * ELEVATION_BASE_LEN_FACTOR;
+  let anchorX = p1.x + nx * ratio * textWorldHeight;
+  let anchorY = p1.y + ny * ratio * textWorldHeight;
+  const shift = (uxValue: number): void => {
+    anchorX += ux * uxValue;
+    anchorY += uy * uxValue;
+  };
+  if (rightText) {
+    shift(-baseWorld);
+  } else {
+    if ((flags & 0x20) !== 0) {
+      if (upDownText) shift(-0.5 * baseWorld);
+      else if ((flags & 2) === 0) shift(-baseWorld);
+    }
+    shift(-0.3 * scale);
+    shift(0.3 * scale - baseWorld / 6);
+  }
+  if ((flags & 1) === 0) {
+    anchorX += nx * textWorldHeight;
+    anchorY += ny * textWorldHeight;
+  }
+  const attachment = rightText ? 9 : 7;
+  primitives.push(text(
+    anchorX, anchorY, 0, textWorldHeight, rotation, clean, attachment,
+  ));
+  return primitives;
+}
+
+/** Unit-scale (PScale = 1) height of the elevation symbol draw geometry. */
+export function elevationSymbolUnitHeight(options: {
+  value: string;
+  textHeight: number;
+  flags: number;
+  flags2?: number;
+  lineLength?: number;
+  baseLen?: number;
+  leaderLen?: number;
+  ratio?: number;
+}): number {
+  const primitives = buildElevationSymbolPrimitives({
+    ...options, x: 0, y: 0, scale: 1, rotation: 0,
+  }, new Map());
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const primitive of primitives) {
+    if (primitive.kind === 0 || primitive.kind === 1) {
+      for (const p of primitive.points) {
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+    } else if (primitive.kind === 4) {
+      const top = primitive.attachment <= 3 ? primitive.origin.y : primitive.origin.y + primitive.height;
+      const bottom = primitive.attachment <= 3 ? primitive.origin.y - primitive.height : primitive.origin.y;
+      minY = Math.min(minY, bottom);
+      maxY = Math.max(maxY, top);
+    }
+  }
+  return Number.isFinite(minY) && Number.isFinite(maxY) ? maxY - minY : 0;
 }
 
 export function buildElevation(data: ElevationData, reasons: Map<string, number>): Primitive[] {
-  const primitives: Primitive[] = [];
-  const scale = data.scale;
-  const height = 3 * scale;
-  const nominal = data.textHeight * scale;
-  const up = (data.flags & 1) !== 0 ? -1 : 1;
-  const side = (data.flags & 2) !== 0 ? -1 : 1;
-  const y = data.y + up * height;
-  const tip = point(data.x, data.y);
-  const left = point(data.x - height, y);
-  const right = point(data.x + height, y);
-  if ((data.flags & 32) !== 0) {
-    // MiniCAD pushes the triangle before the lines; geometry order is cosmetic.
-    primitives.push(triangleOutline(tip, left, right, reasons));
-  }
-  const far = data.x + side * data.lineLength * scale;
-  const lines = linePairs([
-    [tip, left],
-    [tip, right],
-    [point(data.x - side * height, y), point(far, y)],
-  ]);
-  if (lines) primitives.push(lines);
-
   const value = formatValue(data.value, (data.flags & 16) !== 0 ? 2 : 3);
-  if ((data.flags & 32) !== 0) {
-    const item = runText(nominal, far + side * 1.35 * scale, data.y - 0.25 * scale, 0, value, side > 0 ? 0 : 2);
-    if (item) primitives.push(item);
-  } else {
-    const baseline = up > 0 ? y + 0.3 * nominal : y - 1.3 * nominal;
-    const item = runText(nominal, far - side * 0.3 * scale, baseline, 0, value, side > 0 ? 2 : 0);
-    if (item) primitives.push(item);
-  }
-  return primitives;
+  return buildElevationSymbolPrimitives({
+    x: data.x,
+    y: data.y,
+    scale: data.scale,
+    textHeight: data.textHeight,
+    rotation: 0,
+    value,
+    flags: data.flags,
+    lineLength: data.lineLength,
+    baseLen: data.baseLen,
+    leaderLen: data.leaderLen,
+    ratio: data.ratio,
+    flags2: data.flags2,
+  }, reasons);
 }
 
 export function decodeElevation(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {

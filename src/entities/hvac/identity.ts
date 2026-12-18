@@ -4,7 +4,7 @@
 // one double, eight ushorts, four doubles, six booleans, handle, plain label
 // and (version > 3) a trailing double scale factor.
 //
-// `ExplodeOrDraw2d` draws a frame (24000 x 24250 model units, scaled by the
+// The native 2D draw renders a frame (24000 x 24250 model units, scaled by the
 // trailing factor), optional RH100/HR/D/RH/E/HW lines and the title text. This
 // decoder exposes all persisted fields and emits the scaled frame rectangle;
 // the remaining per-line/title builders stay flagged as approximation.

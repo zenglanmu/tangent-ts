@@ -1,11 +1,11 @@
-// `TCH_EQUIPDIM2` (TDbEquipDimNew, tch_pipewire ).
+// `TCH_EQUIPDIM2` (TDbEquipDimNew).
 //
 // TDbSymbWithText base, class version 2/3. Version >= 2 stores two point3d
 // fields, a boolean, two int16 values, seven label strings and (version > 2)
 // one trailing encrypted integer. The generated `base14_missing` fixture is
 // the T30 save-version-21 save of the class-version-3 branch.
 //
-// `ExplodeOrDraw2d` sets a line between the two stored points and additionally
+// The native 2D draw sets a line between the two stored points and additionally
 // builds dimension text/leaders from the label fields. This decoder emits the
 // exact base line and reports the text/leader part with
 // `vendor.tch.equipdim2_dimension_line_only`.

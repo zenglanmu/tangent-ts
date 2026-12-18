@@ -1,172 +1,95 @@
-# 天正 T30 多视图机制（结构分析记录，2026-12-16）
+# 天正 T30 多视图机制（行为说明，2026-12-16）
 
 结论：天正不是用一个通用“投影/多视图引擎”对所有类统一生成立面/剖面/轴测，而是
-**每个类自己实现视图绘制**。大量类只有 `ExplodeOrDraw2d` 和 `ExplodeOrDraw3d`
-两个入口；少数设备类在对象里持久化一个固定视图编号，再由自己的
-`ExplodeOrDraw2d` 分派到 `DrawPlanView` / `DrawMainFacadeView` /
-`DrawSideElevationView` 等专用方法。`TCH_MVINSERT` 也只是 2D/3D 一对块句柄。
+**每个类自己实现视图绘制**。多数类只有两个 2D/3D 绘制入口；少数设备类在对象里持久化一个固定视图编号，再由自己的 2D 绘制入口
+分派到平面/正立面/侧立面或主剖/左剖的专用方法。`TCH_MVINSERT` 也只携带 2D/3D 一对块句柄。
 
-## 1. 基类：逐类 2D/3D 绘制槽
+## 1. 逐类 2D/3D 绘制
 
-`TEntityBase` 的 vtable 槽 0/1 就是两个虚函数：
+实体基类提供两个绘制入口：一条 2D 路径与一条 3D 路径。共享绘制分派层根据图纸的绘制模式
+（2D/3D 开关）与实体自身的绘制类型选择路径：
 
-- slot 0 (`+0x00`): `TEntityBase::ExplodeOrDraw2d(TGGiExplodeDrawBase&)`
-- slot 1 (`+0x08`): `TEntityBase::ExplodeOrDraw3d(TGGiExplodeDrawBase&)`
+- 仅支持 2D 的类会声明自己的绘制类型只走 2D，从而抑制 3D 路径；
+- 其它类各自实现自己的 2D/3D 绘制；没有通用的“平面/正立面/侧立面/剖面/轴测”枚举；
+- 图纸级的全局配置对象保存绘制模式，实体也可以读取该模式；
+- 暖通/管线类中不少 2D/3D 变体是按几何方向/类型在类内部拆分的（例如水平管、立管、
+  弯头、三通的不同方向绘制），不是宿主提供的视图枚举。
 
-例（T30，image base `address`）：
+按导出类统计：大量类只有 2D 实现或共享简单的 3D 桩，真正自定义 3D 的类更少；
+仅 2D 的类不应被“统一 3D 投影”凭空补出 3D 体。
 
-- `??_7TDbWall@@6BTEntityBase@@@` 的 slot 0/1 = `address` / `address`
-  (`TDbWall::ExplodeOrDraw2d/3d`)；
-- `??_7TDbColumn@@6BTEntityBase@@@` = `0xe60d0` / `0xe74f0`；
-- `TDbText` slot 1 是共享桩 `0x36e9d0`（返回 1），本身没有真正的 3D 绘制。
+## 2. 少数类的固定视图：对象字段 + 专用绘制方法
 
-`TEntityBase::WorldDraw`（`0x4bf8a0`，由 `subWorldDraw@TDbEntity` 的 thunk 调）负责
-选哪一个：
+### SumpPit（`TCH_SUMPPIT`）
 
-- 读取 `TDbConfig::GetDrawMode()`（`0x24100` 返回 config+0x30 的 16 位值；代码用
-  位 1/2 分别判断 2D/3D 路径）；
-- 读取实体的虚函数 `GetDrawType()`（TEntityBase vtable slot 14 / `+0x70`）；
-  `TDbText` 等仅 2D 类返回 1，会抑制 3D 路径；`TDbWall` 有自己的实现；
-- 同时读取 `AcGiWorldDraw` 的上下文/重绘类型；受 `TDbConfig` 中若干全局开关影响。
+- 对象持久化一个 `viewType` 字段：`0` = 平面，`1` = 正立面，`2` = 侧立面；
+- 2D 绘制按 `viewType` 分派到平面/正立面/侧立面专用绘制；
+- 另有独立的 3D 绘制入口，绘制完整坑体；
+- 对象还保存平面/正立面/侧立面各自的泵块句柄（`PlanViewPumpId` /
+  `MainFacadeViewPumpId` / `SideElevationViewPumpId`），说明三个固定视图各引用一个泵块。
 
-`TDbConfig` 是每个图纸的全局对象（`GetDwgGlobal` 读取）；`TEntityBase::GetDrawMode`
-也是读它。没有看到“平面/正立面/侧立面/剖面/轴测”统一枚举。
+### WaterTank（`TCH_WATERTANK`）
 
-## 2. 少数类的固定视图：对象里的视图字段 + 专用 Draw 方法
+- 对象持久化罐型 `shapeType`（`0`/`1`/`2`，全部为有效）与视图选择 `showType`（`0`/`1`/`2`）；
+- 2D 绘制由这两个字段联合分派：
+  - `shapeType=1`：`showType` `0`/`1`/`2` → 平面 / 主剖 / 左剖绘制；
+  - `shapeType=2`：`showType` `0`/`1`/`2` → 圆罐平面 / 主剖 / 左剖绘制；
+  - `shapeType=0`：平面分支直接画圆；`showType != 0` 时走圆罐剖面绘制；
+- 另有独立的 3D 绘制入口，绘制完整罐体。
 
-### TDbSumpPit（`TCH_SUMPPIT`，在 T30）
+因此在 `TCH_SUMPPIT` / `TCH_WATERTANK` 里，“视图”是**实体参数的一部分**，不是宿主相机或
+统一投影参数；解析时必须把这个字段读出来，再按类分派到对应绘制方法。
 
-- `GetViewTyp()`（`0x106e60`）读对象 byte `+0x168`，`SetViewType()` 写该字段；
-- `dwgInFields`（`0x108c30`）会把这个 byte 序列化（base6 直接 `filer+0x150`；base14
-  走 `TgDataEncrypt::TDReadItem(..., uchar*)`）；
-- `ExplodeOrDraw2d`（`0x104f60`）按该字段（受 0x18 子对象偏移影响，代码里读
-  `this[0x150]`）分派：
-  - `0` → `DrawPlanView`（`0x1005c0`）
-  - `1` → `DrawMainFacadeView`（`0xfe7a0`）
-  - `2` → `DrawSideElevationView`（`0x101930`）
-- 另有 `ExplodeOrDraw3d`（`0x105020`）绘制真正的 3D 体；
-- 三个视图还各有 `PlanViewPumpId` / `MainFacadeViewPumpId` /
-  `SideElevationViewPumpId` 句柄，说明平面、正立面、侧立面各引用一个泵块。
+### 其它“固定视图”
 
-### TDbWaterTank（`TCH_WATERTANK`，在 T30）
+目前确认的专用立面/剖面绘制方法只有 `SumpPit`、`WaterTank`；`TCH_VERTICALSECTION` 和
+`TCH_VERTICALSECTION_FEED` 本身是**独立实体类**（管线模块用于画竖向剖面/系统剖面），
+不是所有实体共用的“剖面视图”，也不等于通用 `sectionY` 切面。
 
-- `GetShowType()`（`0x1583f0`）读对象 byte `+0x201`；`dwgInFields`（`0x158d90`）同时
-  序列化 `+0x200`（罐型/排列选择，0/1/2）和 `+0x201`（视图选择）；
-- `ExplodeOrDraw2d`（`0x156d80`）由 `+0x200`/`+0x201` 两个字段分派：
-  - 罐型 1：`ShowType` 0/1/2 → `DrawPlan`（`0x154e50`）/ `DrawMainSect`
-    （`0x151c60`）/ `DrawLeftSect`（`0x14e7e0`）
-  - 罐型 2：0/1/2 → `DrawCirclePlan2` / `DrawCircleMainSect2` /
-    `DrawCircleLeftSect2`
-  - 罐型 0：平面分支直接画圆；`ShowType != 0` → `DrawCircleSect0`
-- 另有 `ExplodeOrDraw3d`（`0x157040`）绘制真实 3D 体。
+## 3. `TCH_MVINSERT` 只有 2D/3D 块
 
-因此在 `TCH_SUMPPIT` / `TCH_WATERTANK` 里，“视图”是**实体参数的一部分**，不是
-宿主相机或统一投影参数；解析时必须把这个字段读出来，再按类分派到对应绘图方法。
+- 2D 绘制取对象的 2D 块句柄（`block2d`）；
+- 3D 绘制取对象的 3D 块句柄（`block3d`）；
+- 两个入口最终共用同一套单视图绘制逻辑；绘制上下文区分“实际视口绘制”与“提取/explode 绘制”，
+  不存在第三个视图；
+- 持久化数据就是 2D/3D 两个块句柄，不能当成立面/剖面/轴测多块表。
 
-### 其它“固定视图”方法
+## 4. 绘制上下文
 
-目前扫到的专用立面/剖面绘图方法只有 `TDbWaterTank`、`TDbSumpPit`；`TDbVerticalSection`
-和 `TDbVerticalSectionFeed` 本身是**独立实体类**（管线模块用于画竖向剖面/系统剖面），
-不是所有实体共用的“剖面视图”。这不等于通用 `sectionY` 切面。
+统一绘制接口提供画线、圆弧、曲线、体、壳、实体、三维面、块引用与文字等能力。相关实现包括
+extract/explode 绘制与真实视口绘制；视口绘制由真实视口上下文驱动，坐标绘制流分为
+WCS/UCS/屏幕坐标。也就是说，天正的“视图”是**类自己的 2D/3D 绘制代码 + 绘制上下文**，
+不是一套通用的相机投影/剖切管线。
 
-## 3. 基类 2D/3D 覆盖情况（符号统计）
+## 5. 对当前插件的含义
 
-按导出符号统计 `ExplodeOrDraw2d` / `ExplodeOrDraw3d`：
-
-- T30：2D 99 个类，3D 88 个类；其中 19 个共享同一个 3D 桩
-  `0x366d50`、7 个共享 `0x36e9d0`（多返回 1）；真正自定义 3D 的类更少。
-- T30：2D 13，3D 12（11 个两者都有，1 个仅 3D）。
-- T30：2D 43，3D 23（20 个仅 2D，包括 `TCH_EQUIPMENTDIM`、
-  `TCH_EQUIPDIM2`、`TCH_FLOORPIPE`、`TCH_VERTICALSECTION`、`TCH_WELLDIM`、
-  `TCH_WIREDIM2`、`TCH_PIPEMULTDIM` 等）。
-
-`TCH_KERNAL` 中仅 2D 的类包括 `TDbMText`、`TDbDimension`、`TDbDimension2`、
-`TDbRadiusDim`、`TDbInSight`、`TDbBandWin`、`TDbArcStair`、`TDbPolyPathArray`、
-`TDbPromptMark`、`TDbReinIndexDim`、`TDbStruSectStair`、`TDbStruSelfBase` 等。
-这些类不应被“统一 3D 投影”凭空补出 3D 体。
-
-管线/暖通类中，很多 `2D/3D` 变体其实是按**几何方向/类型**拆的（例如
-`TDbDuctNode::Draw3Corner2D` / `Draw4T3D`、`TDbPipe::DrawHorPipe2d` /
-`DrawVerPipe2d` / `Draw3dArcPipe`、`TDbDuctNode::DrawYZElbow2D/3D`
-等），由类内部判断，不是宿主提供视图枚举。
-
-## 4. `TCH_MVINSERT` 只有 2D/3D 块
-
-- `TDbMultiViewInsert::ExplodeOrDraw2d`（`0x2c9ab0`）执行
-  `add rcx,-0x18; xor r8d,r8d; jmp DrawOneView`；
-- `ExplodeOrDraw3d`（`0x2c9ac0`）则为 `r8d=1` 后跳同一 `DrawOneView`（`0x2c9930`）；
-- `GetBlockId(int)`（`0x7a220`）直接：`r8d==0` → 对象 `+0x158` 的块，否则 `+0x160`
-  的块；
-- `DrawOneView` 用 `Desc()` 与 `"TGGiWorldViewportDraw"` 比较，只是区分实际视口
-  绘制与 explode 绘制上下文，不是第三个视图。
-
-所以 `TCH_MVINSERT` 的持久化数据是 2D/3D 两个块句柄，不能当成立面/剖面/轴测多块表。
-
-## 5. 绘制上下文
-
-`TGGiExplodeDrawBase` 是统一的绘制接口（`DrawLine`/`DrawArc`/`DrawCurve`/
-`DrawBody`/`DrawShell`/`DrawSolid`/`DrawX3DFace`/`DrawBlock`/`DrawTextW` 等）。相关实现：
-
-- `TGGiExplodeDraw`（explode/提取绘制，描述符 `"TGGiExplodeDraw"`）
-- `TGGiWorldViewportDraw`（真实视口绘制，构造参数为 `AcGiWorldDraw*` +
-  `AcGiViewportDraw*`，描述符 `"TGGiWorldViewportDraw"`）
-- `TGGiDrawStreamBase` 及 `TGGiWcsDrawStream` / `TGGiUcsDrawStream` /
-  `TGGiScreenDrawStream`（WCS/UCS/屏幕坐标绘制流）
-
-也就是说，天正的“视图”是**类自己的 2D/3D 绘制代码 + 绘制上下文**，不是一套通用的
-相机投影/剖切管线。
-
-## 6. 对当前插件的含义
-
-- 当前 `plugins/tch/src/view/view.ts` 的通用
-  `elevation`/`section`/`axon` 参数投影只是宿主侧的解析近似，不能冒充天正原生
-  `ExplodeOrDraw2d/3d` 语义；`sectionY` 切面尤其不是天正的做法。
+- 当前 `plugins/tch/src/view/view.ts` 的通用 `elevation`/`section`/`axon` 参数投影只是
+  宿主侧的解析近似，不能冒充天正原生 2D/3D 绘制语义；`sectionY` 切面尤其不是天正的做法。
 - 不应使用 solidcore 做通用“按平面剖切”；本轮已停止该方向。
 - 与天正对齐的实现应是：
-  1. 逐类保留 `plan`（`ExplodeOrDraw2d`）与 `3d`（`ExplodeOrDraw3d`）输出，只有
-     类确实实现了 3D 才生成 3D；
-  2. 解析对象持久化的固定视图字段（`TDbSumpPit::ViewTyp`、`TDbWaterTank::ShowType`
-     及罐型字段等），按类分派到类自己的 `DrawPlanView`/`DrawMainFacadeView`/
-     `DrawSideElevationView` 或 `DrawPlan`/`DrawMainSect`/`DrawLeftSect`；
-  3. `TCH_MVINSERT` 只按 2D/3D 块切换。
-  4. 如果需要真实“剖面图”，按天正的独立类/命令（如 `TDbVerticalSection` /
-     `TDbVerticalSectionFeed`）建模，而不是给所有实体加通用剖切投影。
+  1. 逐类保留 `plan`（2D 绘制）与 `3d`（3D 绘制）输出，只有类确实实现了 3D 才生成 3D；
+  2. 解析对象持久化的固定视图字段（`SumpPit` 的 `viewType`、`WaterTank` 的 `shapeType`/
+     `showType` 等），按类分派到类自己的平面/正立面/侧立面或主剖/左剖绘制；
+  3. `TCH_MVINSERT` 只按 2D/3D 块切换；
+  4. 如果需要真实“剖面图”，按天正的独立类/命令（如 `TCH_VERTICALSECTION` /
+     `TCH_VERTICALSECTION_FEED`）建模，而不是给所有实体加通用剖切投影。
+- 当前工作树中的 `spatial` 视图（世界坐标 3D）和宿主 2D/3D 快照切换，方向上只对应
+  2D/3D 二分，不等同于上述对象视图字段；后续应按本说明逐类改造，不继续扩展通用
+  `elevation`/`section`/`axon`。
 
-当前工作树中本轮试做的 `spatial` 视图（世界坐标 3D）和宿主 2D/3D 快照切换，
-方向上只对应 `ExplodeOrDraw2d`/`ExplodeOrDraw3d` 的 2D/3D 二分，不等同于上面
-的对象视图字段；后续应按本记录逐类改造，不继续扩展通用 `elevation/section/axon`。
+## 6. 当前落地状态（2026-12-18）
 
-## 7. 本轮已落地的部分（2026-12-16）
-
-- `TCH_WATERTANK`：`watertank.ts` 已支持 base-14（class version 3）读取，并在
-  `WaterTankData` 中暴露对象 `+0x200` `shapeType` / `+0x201` `showType` 和
-  `+0x208…+0x260` 12 个尺寸字段；base-6 也保留这些字节。`waterTankView(showType)`
-  映射 `plan`/`main-section`/`left-section`。矩形罐（`shapeType=1`）的
-  `ExplodeOrDraw2d` 外框已按 `TDbRect` 几何实现：中心为 location，平面
-  Length×Width、主剖 Length×Height、左剖 Width×Height（×1000，按 rotation 旋转），
-  诊断 `vendor.tch.watertank_view_outline_only`；`shapeType=0` 的 plan 视图
-  按 `DrawCircle` 分支绘制外圆与可选孔圆（`vendor.tch.watertank_circle_plan`）；
-  `shapeType=0` 的非 plan 视图由 `DrawCircleSect0` 输出 Length×Height 外框、上下两条 300 矢高圆弧和三个底部支承矩形（`watertank_circle_section_outline_only`）；`shapeType=2` 的 `DrawCirclePlan2`/`DrawCircleMainSect2`/`DrawCircleLeftSect2` 目前输出外框/外圆（`watertank_circle_*_outline_only`），内部构造线仍 pending；其它 `DrawCircle*` 视图显式报
-  `vendor.tch.watertank_view_unsupported`。
-- `TCH_SUMPPIT`：`entities/water/sumppit.ts` 解析 `ViewTyp`（base-14 版本 1、
-  base-6 版本 0）、`length/width/height/angle/coverType/coverOffset/coverFactor/coverGap`；
-  `sumpPitSemantics` 暴露这些字段以及 `holeSize`/`holeHeight`/`holeCount`/
-  `showHole`/`holeShape`/`holePositions`，并读取泵元数据
-  `pumpVisible`/`stopPumpWaterLevel`/`pumpWaterLevel`/`pumpLength`/`pumpWidth`/
-  `pumpHeight`/`pumpCount`/`pumpPositions`/`pumpDisplayAlone`/`pumpPlanLength`/
-  `pumpPlanWidth`，以及四个泵块引用（plan/main/side/3d 的 handle 角色）；
-  plan/main-facade/side-elevation 三个固定
-  视图按各类 `ExplodeOrDraw2d` 的外框公式输出外框
-  （`vendor.tch.sumppit_view_outline_only`）；plan 视图还会按 `showHole`/`holeCount`
-  输出圆孔（holeShape=0）或旋转方孔（holeShape≠0）；同时按 `DrawPlanView` 的第二个 TDbRect 生成盖板外框（默认 coverFactor=1 时外扩 2×coverOffset）；plan 泵按 `pumpPlanLength`/`pumpPlanWidth` 输出 kind-5 块引用（`sumppit_pump_scale_assumed_unit`，未读取源块 extents）；handle 为 0 时使用内置 `SUMP_PUMP_BUILTIN_POINTS` 单位符号内联绘制（`sumppit_pump_builtin_fallback`）；main/side 视图把泵位置投影到立面边并输出 block/内置泵符号（`sumppit_pump_projection_assumed`），并把孔位置投影到中心线输出 holeSize×holeHeight 矩形（`sumppit_view_holes_assumed`）。盖板内部线、标注、main/side 泵块等细节仍 pending。
-- 新增生成 fixture `fixtures/generated/base14_watertank.frames.txt`（class version 3，
-  shapeType=1，showType=0）。
-- `TCH_WATERTANK` 的 `spatial` 视图（矩形罐 shapeType=1）新增世界坐标 3D 盒体：
-  `view.ts` 收集 WaterTank，`spatial.ts` 用 location/rotation/length/width/height
-  生成底面 + 顶面 + 竖边；这是该类的 `ExplodeOrDraw3d` 近似，仍不代表全部细节。
-- `TCH_SUMPPIT` 的 `spatial` 视图不再受 `ViewTyp` 固定视图选择器限制：三种
-  `ViewTyp`（平面/正立面/侧立面）都收集进 `model.sumppits` 并输出 3D 坑体外框，
-  对应 `TDbSumpPit::ExplodeOrDraw3d` 与 2D 固定视图分派相互独立。
-- 仍待做：WaterTank 主剖/左剖/圆罐的内部细节与 SumpPit 三个固定视图的实际绘制；
-  其它设备的 `ExplodeOrDraw3d` 逐类实现；宿主侧按 2D/3D 模式切换的 Rust 编译验证。
-  通用 `elevation`/`section`/`axon` 不再扩展，不使用 solidcore 剖切。
+- `TCH_WATERTANK`：固定 2D 视图（矩形平面/主剖/左剖、圆罐平面与剖面、卧式圆罐三视图）
+  已与原生几何对照对齐，包含孔、入口、水位刻度、sleeper 与 `SLEEPER_LEN` 覆盖；
+  `shapeType=2` 两端盖使用 kind-6 仿射块表达水平轴旋转。3D 视图使用原生 8 边圆筒、
+  支腿/支承与矩形箱体/孔/sleeper 边线；矩形 `3DFACE` 封盖的三角化对角线属于
+  wireframe 表示边界。
+- `TCH_SUMPPIT`：`viewType` 三个固定视图与空间 3D 已按原生 dump 对齐（坑体、盖板、
+  孔、泵符号线、水位尺寸文字）；泵块 extents 缩放、高程符号内部几何与文字度量仍保留
+  显式 pending 诊断。
+- `TCH_OPENING`：kind 3–7 使用专用 2D/3D 分支（kind6/7 线+弧，kind5 带形窗），
+  kind3 直墙弧窗与 kind4 飘窗样式几何仍为显式 pending；MVInsert 继续只按 2D/3D 块切换。
+- `TCH_VENTPIPE` / `TCH_DBHVACDUCT`：按原生截面/圆弧/高度字段生成网格 wireframe；
+  base-14/cipher 风管体仍显式拒绝。
+- 通用 `elevation`/`section`/`axon` 仍只是宿主侧参数投影，不扩展为天正原生语义；
+  `spatial` 提供逐类世界坐标 3D，不使用 solidcore 通用剖切。

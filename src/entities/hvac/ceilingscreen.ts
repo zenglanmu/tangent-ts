@@ -1,4 +1,4 @@
-// `TCH_CEILINGSCREEN`: TDbCeilingScreen (tch_PipeBase).
+// `TCH_CEILINGSCREEN`: TDbCeilingScreen.
 //
 // Base-14 (`save version 21`) layout after the shared TEntityBase header:
 //   class version (BitShort, 1), save version byte, install-way byte (encrypted),

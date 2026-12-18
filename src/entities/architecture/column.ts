@@ -1,4 +1,4 @@
-// `TCH_COLUMN`: base-6 outline, closed polyline and bulge arcs.
+// `TCH_COLUMN`: column outline, section style/options and view geometry.
 import { MAX_BULGE, MAX_POINT_ABS } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
@@ -16,6 +16,14 @@ export interface ColumnData {
   position: Point3;
   vertices: ColumnVertex[];
   height: number;
+  /** Stored plan style byte (1/2 select the built-in plan block branch). */
+  planStyle?: number;
+  /** Stored section shape code (60 rectangular, 70 circular, 40 other). */
+  sectionShape?: number;
+  /** Column option bits: bit0 fortified, bit1 top shell, bit2 bottom shell, bit4 short. */
+  flags?: number;
+  /** Stored insulation thickness field. */
+  insulationThickness?: number;
   /** TCH base version: 6 for the plain layout, 14 for the T30 v21 layout. */
   base?: number;
   /** TCH class version of the parsed body. */
@@ -69,11 +77,13 @@ export function parseColumn(
     vertices.push({ x, y, bulge });
   }
   const height = main.readBitDouble();
-  main.readByte(); // opaque byte
+  const planStyle = main.readByte();
   main.readByte(); // handle count (handles live in the handle stream)
-  if (version >= 2) main.readByte(); // material
+  let sectionShape = 0;
+  if (version >= 2) sectionShape = main.readByte();
+  let flags = 0;
   if (version > 3) {
-    const flags = main.readBitShort();
+    flags = main.readBitShort();
     if ((flags & 8) !== 0) {
       main.readRawDouble();
       main.readRawDouble();
@@ -81,7 +91,11 @@ export function parseColumn(
     }
   }
   if (version > 4) main.readByte();
-  if (version > 5) main.readBitDouble();
+  let insulationThickness = 0;
+  if (version > 5) {
+    const value = main.readBitDouble();
+    if (Number.isFinite(value)) insulationThickness = value;
+  }
 
   if (main.remaining !== 0) {
     bump(reasons, 'vendor.tch.column_layout_mismatch');
@@ -96,7 +110,9 @@ export function parseColumn(
     bump(reasons, 'vendor.tch.column_geometry_invalid');
     return null;
   }
-  return { position, vertices, height };
+  return {
+    position, vertices, height, planStyle, sectionShape, flags, insulationThickness,
+  };
 }
 
 
@@ -148,6 +164,30 @@ function parseColumnBase14(
     vertices.push({ x, y, bulge });
   }
   const height = stream.nextDouble();
+  let planStyle = 0;
+  let sectionShape = 0;
+  let flags = 0;
+  let insulationThickness = 0;
+  try {
+    planStyle = stream.nextInt();
+    stream.nextInt(); // related handle count
+    sectionShape = stream.nextInt();
+    flags = stream.nextInt();
+    // The fields after the option bits depend on the object's auxiliary
+    // state; the common layout carries a related count and a thickness value.
+    try {
+      stream.nextInt();
+      const value = stream.nextDouble();
+      if (Number.isFinite(value)) insulationThickness = value;
+    } catch {
+      insulationThickness = 0;
+    }
+  } catch {
+    planStyle = 0;
+    sectionShape = 0;
+    flags = 0;
+    insulationThickness = 0;
+  }
   if (
     !Number.isFinite(height) ||
     !Number.isFinite(position.x) ||
@@ -157,7 +197,10 @@ function parseColumnBase14(
     bump(reasons, 'vendor.tch.column_geometry_invalid');
     return null;
   }
-  return { position, vertices, height, base: 14, classVersion };
+  return {
+    position, vertices, height, planStyle, sectionShape, flags,
+    insulationThickness, base: 14, classVersion,
+  };
 }
 
 export function decodeColumn(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
@@ -169,6 +212,58 @@ export function decodeColumn(record: VendorRecord, reasons: Map<string, number>)
 /** Build the display primitives from an already parsed column (semantics path). */
 export function buildColumn(data: ColumnData, reasons: Map<string, number>): Primitive[] | null {
   return columnPrimitives(data.vertices, data.position.z, reasons);
+}
+
+/** Column outline primitives at one Z level (arcs keep their exact bulges). */
+export function columnOutlinePath(
+  vertices: readonly { x: number; y: number; bulge: number }[],
+  z: number,
+  reasons: Map<string, number>,
+): Primitive[] | null {
+  return columnPrimitives(vertices, z, reasons);
+}
+
+/**
+ * Sample a column outline into a closed point loop for projected views.
+ * Straight edges keep their two endpoints; bulged edges are sampled into
+ * short chords so the elevation/axon silhouette follows the arc.
+ */
+export function columnOutlinePoints(
+  data: { position: Point3; vertices: ReadonlyArray<{ x: number; y: number; bulge: number }> },
+  arcSamples = 12,
+): Point3[] {
+  const z = data.position.z;
+  const points: Point3[] = [];
+  const count = data.vertices.length;
+  for (let index = 0; index < count; index += 1) {
+    const vertex = data.vertices[index];
+    const next = data.vertices[(index + 1) % count];
+    const start: Point3 = { x: vertex.x, y: vertex.y, z };
+    const end: Point3 = { x: next.x, y: next.y, z };
+    points.push(start);
+    if (vertex.bulge === 0) continue;
+    const theta = 4 * Math.atan(vertex.bulge);
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const chord = Math.hypot(dx, dy);
+    if (!(chord > 1e-12) || !Number.isFinite(theta) || Math.abs(theta) < 1e-12) continue;
+    const radius = chord / (2 * Math.abs(Math.sin(theta / 2)));
+    if (!Number.isFinite(radius) || radius <= 0) continue;
+    const rise = radius * Math.cos(theta / 2) * Math.sign(theta);
+    const cx = (start.x + end.x) / 2 - (dy / chord) * rise;
+    const cy = (start.y + end.y) / 2 + (dx / chord) * rise;
+    const startAngle = Math.atan2(start.y - cy, start.x - cx);
+    const samples = Math.max(2, Math.min(64, Math.floor(arcSamples)));
+    for (let step = 1; step < samples; step += 1) {
+      const angle = startAngle + theta * (step / samples);
+      points.push({
+        x: cx + Math.cos(angle) * radius,
+        y: cy + Math.sin(angle) * radius,
+        z,
+      });
+    }
+  }
+  return points;
 }
 
 // ---------------------------------------------------------------------------

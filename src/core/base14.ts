@@ -38,7 +38,7 @@ export interface Base14Encryption {
 /**
  * TgDataEncrypt context for save version >= 21.
  *
- * `TgDataEncrypt::Init` derives the base and seed from the version/mode pair;
+ * The encryption context derives the base and seed from the version/mode pair;
  * the key is the high byte of the 16-bit seed. The table below is the version
  * 21 branch (version byte 0x15).
  */
@@ -210,7 +210,7 @@ export class Base14Reader implements Base14Base {
    * Read and decrypt one TgDataEncrypt string with an explicit encryption mode.
    *
    * Nested shared bases (for example `TLabelStyle` inside `THDbEquipment`)
-   * pass mode 0 to `TDReadItem<TgDataEncrypt>`, not the enclosing record mode.
+   * pass explicit mode 0, not the enclosing record mode.
    */
   nextStringForMode(mode: number): string {
     const encryption = base14Encryption(mode);
@@ -289,11 +289,11 @@ export function decodeBase14String(raw: string, base: number, key: number): stri
 /**
  * Open a base-14 record and consume the shared TEntityBase header.
  *
- * The header order mirrors `TEntityBase::dwgInFields`: two main-stream version
- * bytes, the Layout2Wcs GUID text, the random ushort, scale, angle, flags and
- * soft-pointer lists, the main-stream TEntityFields count, the XDataMap block,
- * the soft-mode UUID text and the trailing mode byte. An unknown property or
- * TEntity field payload is refused instead of guessed.
+ * The header order: two main-stream version bytes, the Layout2Wcs GUID text,
+ * the random ushort, scale, angle, flags and soft-pointer lists, the
+ * main-stream TEntityFields count, the XDataMap block, the soft-mode UUID text
+ * and the trailing mode byte. An unknown property or TEntity field payload is
+ * refused instead of guessed.
  */
 export function openBase14(record: VendorRecord): Base14Reader {
   const streams = openT20Streams(record);
@@ -352,7 +352,7 @@ function readCommonHeader(
 }
 
 /**
- * Read a `TEntityFields` table (`TEntityFields::DwgIn`).
+ * Read a `TEntityFields` table.
  *
  * Every entry has a plain text name, a BitShort type code and a type-specific
  * value. Boolean values (type 0) are one bit; doubles are BitDoubles; point2d
@@ -491,23 +491,23 @@ export interface Base14SymbolBase {
   symbolVersion: number;
   /** Per-class data-version byte written before the encrypted fields. */
   dataVersion: number;
-  /** Text height at `TDbSymbWithText` +0x158. */
+  /** Text height. */
   textHeight: number;
-  /** Second double at +0x160 (rotation / leader angle for the symbol classes). */
+  /** Second double (rotation / leader angle for the symbol classes). */
   angle: number;
-  /** Text color short at +0x170. */
+  /** Text color short. */
   textColor: number;
 }
 
 /**
  * Read the shared `TDbSymbWithText` base for a base-14 record.
  *
- * `TDbSymbWithText::dwgInFields` adds the class version (4 in the T30
+ * The `TDbSymbWithText` class body adds the class version (4 in the T30
  * save-version-21 branch), a data-version byte and then encrypted values:
- * two doubles (+0x158 text height, +0x160 second double) and one short
- * (+0x170 text color). The two object-id fields (+0x150 text style and
- * +0x168 text layer) live in the handle stream and are not consumed here.
- * Versions 1…3 use the plain base-6 layout handled by `readSymbolBase6`.
+ * two doubles (text height, second double) and one short (text color). The
+ * text style and text layer object-id fields live in the handle stream and
+ * are not consumed here. Versions 1…3 use the plain base-6 layout handled by
+ * `readSymbolBase6`.
  */
 export function readBase14SymbolBase(stream: Base14Reader): Base14SymbolBase {
   const symbolVersion = stream.main.readByte();

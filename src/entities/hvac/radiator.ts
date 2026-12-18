@@ -1,4 +1,4 @@
-// `TCH_RADIATOR`: radiator (TDbRadiator, tch_pipewire ).
+// `TCH_RADIATOR`: radiator (TDbRadiator).
 //
 // TDbRadiator = TDbPipeNode + TLabelStyle + a versioned radiator body.
 // This port covers the plain base-5 branch (versions <3). The two stored
@@ -14,6 +14,13 @@ export interface RadiatorData {
   start: Point3;
   end: Point3;
   width: number;
+  /** Native rectangle centre (the serialized primary point). */
+  center?: Point3;
+  /** Native long-axis rotation in radians (stored where the old reader took width). */
+  rotation?: number;
+  /** Native long-axis length and extrusion height. */
+  length?: number;
+  height?: number;
   version: number;
   scale: number;
 }
@@ -88,18 +95,25 @@ export function parseRadiator(record: VendorRecord, reasons: Map<string, number>
       bump(reasons, 'vendor.tch.radiator_unsupported_version');
       return null;
     }
-    const start = main.read3BitDouble();
-    const end = main.read3BitDouble();
+    const center = main.read3BitDouble();
+    main.read3BitDouble(); // secondary point (unused by the native rectangle)
+    const rotation = main.readBitDouble();
+    const length = main.readBitDouble();
     const widthCandidate = main.readBitDouble();
-    for (let index = 0; index < 4; index += 1) main.readBitDouble();
+    const height = main.readBitDouble();
+    main.readBitDouble(); // reserved double
     main.readBit(); main.readBit(); // two booleans
     main.readByte();
     main.readBitDouble();
     main.readByte(); main.readByte();
     // hard-pointer handle in the handle stream
     main.readBitDouble();
-    let width = widthCandidate;
-    if (!(width > 0) || !Number.isFinite(width)) width = 100;
+    if (![center.x, center.y, center.z, rotation, length, widthCandidate, height].every(Number.isFinite) ||
+        !(length > 0) || !(widthCandidate > 0) || !(height >= 0)) {
+      bump(reasons, 'vendor.tch.radiator_geometry_invalid');
+      return null;
+    }
+    const width = widthCandidate;
     if (version > 1) {
       main.readBitDouble();
       streams.text.next(); streams.text.next();
@@ -110,11 +124,20 @@ export function parseRadiator(record: VendorRecord, reasons: Map<string, number>
       main.readBitShort(); main.readBitShort();
       streams.text.next(); streams.text.next();
     }
-    if (![start.x, start.y, start.z, end.x, end.y, end.z].every(Number.isFinite)) {
-      bump(reasons, 'vendor.tch.radiator_geometry_invalid');
-      return null;
-    }
-    return { start, end, width, version, scale: base.scale };
+    const cosine = Math.cos(rotation);
+    const sine = Math.sin(rotation);
+    const halfLength = length * 0.5;
+    const start = {
+      x: center.x - cosine * halfLength,
+      y: center.y - sine * halfLength,
+      z: center.z,
+    };
+    const end = {
+      x: center.x + cosine * halfLength,
+      y: center.y + sine * halfLength,
+      z: center.z,
+    };
+    return { start, end, width, center, rotation, length, height, version, scale: base.scale };
   } catch (error) {
     bump(reasons, error instanceof Error && error.message.startsWith('vendor.tch.')
       ? error.message : 'vendor.tch.radiator_layout');
@@ -135,11 +158,11 @@ export function radiatorPrimitives(data: RadiatorData, reasons: Map<string, numb
   const nx = -uy * data.width / 2;
   const ny = ux * data.width / 2;
   const points: Point3[] = [
-    { x: data.start.x + nx, y: data.start.y + ny, z: data.start.z },
-    { x: data.end.x + nx, y: data.end.y + ny, z: data.end.z },
-    { x: data.end.x - nx, y: data.end.y - ny, z: data.end.z },
-    { x: data.start.x - nx, y: data.start.y - ny, z: data.start.z },
-    { x: data.start.x + nx, y: data.start.y + ny, z: data.start.z },
+    { x: data.start.x + nx, y: data.start.y + ny, z: 0 },
+    { x: data.end.x + nx, y: data.end.y + ny, z: 0 },
+    { x: data.end.x - nx, y: data.end.y - ny, z: 0 },
+    { x: data.start.x - nx, y: data.start.y - ny, z: 0 },
+    { x: data.start.x + nx, y: data.start.y + ny, z: 0 },
   ];
   return [{ kind: 0, points }];
 }

@@ -12,7 +12,7 @@ libraries instead of requiring the source DWG.
 Generated files: `plugins/tch/src/blocks/builtin.ts` +
 `whlib2d.ts` + `polyshape.ts` (395 blocks, 39,635 segments); test:
 `vendor-plugin-builtin-blocks.test.ts` (3 tests: library contents, DOOR2D
-and WIN2D insert-transform coordinate checks). Source libraries from `C:\Tangent\TArchT30V1\Dwb\`:
+and WIN2D insert-transform coordinate checks). Source libraries from the T30 `Dwb` directory:
 
 | library | entries | sha256 |
 |---|---|---|
@@ -77,6 +77,6 @@ opening instances referencing these same symbol libraries (`$WINLIB2D$...`,
 
 ## Verification
 
-- `cd plugins/tch && npm test`: 503 passed (includes the 3 built-in-block tests).
+- `cd plugins/tch && npm test`: 655 passed (includes the 3 built-in-block tests).
 - The full Rust workspace remains NOT RUN (solidcore git dependency not
   fetchable here). No host-side TCH block table is added.

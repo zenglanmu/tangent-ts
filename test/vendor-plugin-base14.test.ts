@@ -427,7 +427,7 @@ test('generated WaterTank inlet fixtures emit the shape1 plan inlet circles', ()
       [1, 0], [1, 1], [1, 2], [0, 0],
     ]);
     const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-    assert.deepEqual(applied, [18, 21, 23, 2]);
+    assert.deepEqual(applied, [29, 11, 13, 2]);
   }
 });
 
@@ -458,7 +458,7 @@ test('generated WaterTank sleeper-orientation fixtures decode orientation 1', ()
     assert.ok(rows.every(row => row.params.sleeperOrientation === 1));
     assert.ok(rows.every(row => (row.source.tch_base === 6) === (base === 6)));
     const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-    assert.deepEqual(applied, [8, 13, 11, 2]);
+    assert.deepEqual(applied, [7, 13, 11, 2]);
   }
 });
 
@@ -473,7 +473,7 @@ test('generated WaterTank rotation fixtures decode rotation pi/6', () => {
     assert.ok(rows.every(row => Math.abs((row.params.dimensions as Record<string, number>).rotation - Math.PI / 6) < 1e-9));
     assert.ok(rows.every(row => (row.source.tch_base === 6) === (base === 6)));
     const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-    assert.deepEqual(applied, [8, 11, 13, 2]);
+    assert.deepEqual(applied, [7, 11, 13, 2]);
   }
 });
 
@@ -569,7 +569,7 @@ test('generated TCH_WATERTANK shape0 section fixtures draw the outer frame and a
   ]);
   assert.ok(rows.every(row => row.status === 'ok'));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [6, 6]);
+  assert.deepEqual(applied, [7, 7]);
 });
 
 test('legacy base-6 TCH_WATERTANK type2 fixtures cover the three views', () => {
@@ -582,7 +582,7 @@ test('legacy base-6 TCH_WATERTANK type2 fixtures cover the three views', () => {
   assert.ok(rows.every(row => row.status === 'ok'));
   assert.ok(rows.every(row => row.source.tch_base === 6));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 6, 5]);
+  assert.deepEqual(applied, [4, 7, 5]);
 });
 
 test('legacy base-6 TCH_WATERTANK shape0 section fixtures draw the outer frame and arcs', () => {
@@ -595,7 +595,7 @@ test('legacy base-6 TCH_WATERTANK shape0 section fixtures draw the outer frame a
   assert.ok(rows.every(row => row.status === 'ok'));
   assert.ok(rows.every(row => row.source.tch_base === 6));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [6, 6]);
+  assert.deepEqual(applied, [7, 7]);
 });
 
 test('generated TCH_WATERTANK shapeType2 fixtures cover plan/main/left outlines', () => {
@@ -607,7 +607,7 @@ test('generated TCH_WATERTANK shapeType2 fixtures cover plan/main/left outlines'
   ]);
   assert.ok(rows.every(row => row.status === 'ok'));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 6, 5]);
+  assert.deepEqual(applied, [4, 7, 5]);
 });
 
 test('legacy base-6 TCH_WATERTANK fixtures match the four fixed views', () => {
@@ -621,7 +621,7 @@ test('legacy base-6 TCH_WATERTANK fixtures match the four fixed views', () => {
   assert.ok(rows.every(row => row.source.tch_base === 6));
   assert.equal((rows[0].params.dimensions as Record<string, number>).height, 2.5);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [8, 11, 13, 2]);
+  assert.deepEqual(applied, [7, 11, 13, 2]);
 });
 
 test('generated TCH_WATERTANK fixtures cover rectangular and circular fixed views', () => {
@@ -637,7 +637,7 @@ test('generated TCH_WATERTANK fixtures cover rectangular and circular fixed view
   assert.equal((rows[0].params.dimensions as Record<string, number>).width, 2);
   assert.equal((rows[0].params.dimensions as Record<string, number>).holeWidth, 0.8);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [8, 11, 13, 2]);
+  assert.deepEqual(applied, [7, 11, 13, 2]);
 });
 
 test('legacy base-6 TCH_SUMPPIT version 1 fixtures decode the three fixed views', () => {
@@ -659,7 +659,7 @@ test('legacy base-6 TCH_SUMPPIT version 1 fixtures decode the three fixed views'
   assert.equal(rows[0].params.waterLevelEleDimDist, -100);
   assert.equal(rows[0].params.textColor, 7);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 3, 3]);
+  assert.deepEqual(applied, [3, 12, 11]);
 });
 
 test('generated TCH_SUMPPIT coverType2 fixture draws cover grating lines', () => {
@@ -669,13 +669,13 @@ test('generated TCH_SUMPPIT coverType2 fixture draws cover grating lines', () =>
   assert.deepEqual(rows.map(row => row.params.viewType), [0, 1, 2]);
   assert.ok(rows.every(row => row.params.coverType === 2));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [10, 3, 3]);
+  assert.deepEqual(applied, [9, 12, 11]);
 });
 
 test('legacy base-6 SumpPit coverType1/2 fixtures draw cover geometry', () => {
   for (const [file, expected] of [
-    ['base6_sumppit_cover1.frames.txt', [5, 3, 3]],
-    ['base6_sumppit_cover2.frames.txt', [10, 3, 3]],
+    ['base6_sumppit_cover1.frames.txt', [4, 12, 11]],
+    ['base6_sumppit_cover2.frames.txt', [9, 12, 11]],
   ] as const) {
     const generated = allFrames(file);
     assert.equal(generated.length, 3);
@@ -698,7 +698,7 @@ test('generated SumpPit rotation fixtures decode angle pi/6', () => {
     assert.ok(rows.every(row => Math.abs(row.params.angle - Math.PI / 6) < 1e-9));
     assert.ok(rows.every(row => (row.source.tch_base === 6) === (base === 6)));
     const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-    assert.deepEqual(applied, [4, 3, 3]);
+    assert.deepEqual(applied, [3, 12, 11]);
   }
 });
 
@@ -717,7 +717,7 @@ test('SumpPit water-level metadata fixtures decode flags and distances in both b
     assert.ok(rows.every(row => row.params.waterLevelDimDist === 120));
     assert.ok(rows.every(row => row.params.waterLevelEleDimDist === 80));
     const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-    assert.deepEqual(applied, [4, 21, 21]);
+    assert.deepEqual(applied, [3, 33, 32]);
   }
 });
 
@@ -728,7 +728,7 @@ test('generated TCH_SUMPPIT coverType1 fixture draws the cover opening polyline'
   assert.deepEqual(rows.map(row => row.params.viewType), [0, 1, 2]);
   assert.ok(rows.every(row => row.params.coverType === 1));
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [5, 3, 3]);
+  assert.deepEqual(applied, [4, 12, 11]);
 });
 
 test('base-14 SumpPit parses trailing pump strings and water-level metadata', () => {
@@ -767,7 +767,7 @@ test('generated TCH_SUMPPIT fixtures cover all three fixed views and hole/pump m
   assert.deepEqual(rows[1].params.pumpPositions[0], [2800, 1000, 0]);
   assert.deepEqual(rows[2].params.pumpPositions[0], [5800, 1000, 0]);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 3, 3]);
+  assert.deepEqual(applied, [3, 12, 11]);
 });
 
 test('legacy base-6 TCH_SUMPPIT pump fixture resolves the shared block handle', () => {
@@ -794,7 +794,7 @@ test('generated TCH_SUMPPIT all-view pump fixture resolves handles in main/side 
   assert.ok(rows.every(row => row.refs.every(ref => ref.handle === '15C')));
   assert.deepEqual(rows.map(row => row.params.pumpPositions[0][0]), [800, 5800, 10800]);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 3, 3]);
+  assert.deepEqual(applied, [4, 13, 12]);
 });
 
 test('legacy base-6 TCH_SUMPPIT all-view pump fixture resolves handles in main/side', () => {
@@ -807,7 +807,7 @@ test('legacy base-6 TCH_SUMPPIT all-view pump fixture resolves handles in main/s
   assert.ok(rows.every(row => row.refs.every(ref => ref.handle === '15C')));
   assert.deepEqual(rows.map(row => row.params.pumpPositions[0][0]), [800, 5800, 10800]);
   const applied = generated.map(frame => new DataView(decode(frame)).getUint32(28, true));
-  assert.deepEqual(applied, [4, 3, 3]);
+  assert.deepEqual(applied, [4, 13, 12]);
 });
 
 test('generated TCH_SUMPPIT pump fixture resolves the shared block handle', () => {

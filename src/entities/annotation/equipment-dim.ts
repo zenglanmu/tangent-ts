@@ -1,4 +1,4 @@
-// `TCH_EQUIPMENTDIM` (TDbEquipmentDim, tch_pipewire ).
+// `TCH_EQUIPMENTDIM` (TDbEquipmentDim).
 //
 // TDbSymbWithText base, class version < 3. The version-2 branch used by the
 // T30 save-version-21 fixture encrypts the scalar fields and stores the two
@@ -7,8 +7,8 @@
 //   point1, point2, label1, double1, label2, double2, double3, double4,
 //   byte1, byte2, double5, double6, flag
 //
-// `ExplodeOrDraw2d` dispatches `DrawLeaderCircleDim` (byte `mode == 0`) or
-// `DrawLeaderLineDim` (`mode == 1`). Both build a leader from point1 through
+// The native 2D draw dispatches the leader-circle (byte `mode == 0`) or
+// leader-line (`mode == 1`) branch. Both build a leader from point1 through
 // point2 with an extension `double1 * PScale` along the rotated X axis and
 // place the label text at the end of the leader. Only the polyline and the
 // label are emitted here; the native text metrics/attachment details are

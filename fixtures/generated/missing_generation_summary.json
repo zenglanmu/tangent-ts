@@ -1,6 +1,6 @@
 {
   "format": "yacr tch generated missing-class fixture summary v1",
-  "generator": "YacrTchGen.arx on AutoCAD 2016 + T30 V1.0 TArch30V1 (via Annot; default AcRxClass::create() instances)",
+  "generator": "isolated T30 V1.0 fixture generator on AutoCAD 2016 (default instances)",
   "note": "generated artifacts, not real samples; one global-format-21 save per class, extracted with ONLY_FRAMES=1 dwgdump; TCH_FIRE_EXTINGUISHER/TCH_PARKING/TCH_PARKINGSPACE/TCH_VERTICALSECTION_FEED saved as HIDDEN block definitions because model-space default instances hung or crashed",
   "classes": {
     "TCH_ARCROAD": {

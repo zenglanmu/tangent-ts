@@ -65,6 +65,20 @@ export interface LineStairData {
   x: number;
   y: number;
   rotation: number;
+  /** Stored elevation of the stair start point. */
+  z?: number;
+  /** Height of one riser. */
+  stepHeight?: number;
+  /** Stored slope length (class version 2+). */
+  slopeLength?: number;
+  /** Low bits: on-ground/ascent/slant flags. */
+  groundFlags?: number;
+  /** Handrail/stringer height. */
+  beamHeight?: number;
+  /** Width of a side beam used to inset the flight sides. */
+  sideBeamWidth?: number;
+  /** Thickness of the stair slab below the treads. */
+  stairThickness?: number;
 }
 
 /** `Detail::BreakKind`: only the low nibble selects a break shape. */
@@ -257,7 +271,7 @@ export function parseLineStair(
       return null;
     }
     const steps = main.readBitShort();
-    main.readBitDouble(); // step height (not used by BuildLineStair)
+    const stepHeight = main.readBitDouble();
     const breakMode = main.readByte();
     let breakStart = 0.4;
     let breakEnd = 0.6;
@@ -265,11 +279,15 @@ export function parseLineStair(
       breakStart = main.readBitDouble();
       breakEnd = main.readBitDouble();
     }
+    let groundFlags = 0;
+    let beamHeight = 200;
+    let sideBeamWidth = 120;
+    let stairThickness = 120;
     if (flightVersion > 2) {
-      main.readBitLong();
-      main.readBitDouble();
-      main.readBitDouble();
-      main.readBitDouble();
+      groundFlags = main.readBitLong() >>> 0;
+      beamHeight = main.readBitDouble();
+      sideBeamWidth = main.readBitDouble();
+      stairThickness = main.readBitDouble();
     }
 
     const version = main.readByte();
@@ -281,16 +299,17 @@ export function parseLineStair(
     const width = main.readBitDouble();
     const x = main.readBitDouble();
     const y = main.readBitDouble();
-    main.readBitDouble(); // z of the start point
+    const z = main.readBitDouble();
     const rotation = main.readBitDouble();
-    if (version > 1) main.readBitDouble();
+    const slopeLength = version > 1 ? main.readBitDouble() : 0;
     if (main.remaining !== 0) {
       bump(reasons, 'vendor.tch.linestair_layout');
       return null;
     }
 
     // Detail::CheckLineStair
-    if (![tread, width, x, y, rotation, breakStart, breakEnd].every(finite)) {
+    if (![tread, width, x, y, z, rotation, breakStart, breakEnd, stepHeight,
+      sideBeamWidth, stairThickness].every(finite)) {
       bump(reasons, 'vendor.tch.linestair_layout');
       return null;
     }
@@ -298,7 +317,10 @@ export function parseLineStair(
       bump(reasons, 'vendor.tch.linestair_layout');
       return null;
     }
-    data = { steps, breakMode, breakStart, breakEnd, tread, width, x, y, rotation };
+    data = {
+      steps, breakMode, breakStart, breakEnd, tread, width, x, y, rotation,
+      z, stepHeight, slopeLength, groundFlags, beamHeight, sideBeamWidth, stairThickness,
+    };
   } catch (error) {
     if (isTruncated(error)) throw error;
     bump(reasons, 'vendor.tch.linestair_layout');
@@ -316,43 +338,409 @@ export function decodeLineStair(
 }
 
 export function buildLineStair(data: LineStairData): Primitive[] {
+  const flags = data.breakMode;
+  const mode2d = flags & 0xf;
+  if (mode2d === 0) return [];
+  const flags3d = flags >>> 4;
+  const sideBeam0 = (flags3d & 2) !== 0;
+  const sideBeam1 = (flags3d & 4) !== 0;
+  const ascent = ((data.groundFlags ?? 0) & 2) !== 0;
   const { steps, tread, width, x, y, rotation } = data;
-  const length = (steps - 1) * tread;
-  const at = (localX: number, localY: number): Point3 => local(x, y, rotation, localX, localY);
-  const cosine = Math.cos(rotation);
-  const sine = Math.sin(rotation);
-  const inside = (p: Point3): boolean => {
-    const dx = p.x - x;
-    const dy = p.y - y;
-    const localX = dx * cosine + dy * sine;
-    return localX >= -1e-9 && localX <= width + 1e-9;
-  };
-  const progress = (p: Point3): number => {
-    const dx = p.x - x;
-    const dy = p.y - y;
-    return (-dx * sine + dy * cosine) / length;
-  };
+  const length = (ascent ? steps : steps - 1) * tread;
+  const dir = rotation + Math.PI / 2;
+  const along = (p: Point3, distance: number): Point3 => polar2(p, dir, distance);
+  const widthVector = (distance: number): Point3 => polar2(point(x, y), rotation, distance);
+  const s0 = point(x, y);
+  const e0 = along(s0, length);
+  const s1 = widthVector(width);
+  const e1 = along(s1, length);
+  const beamWidth = data.sideBeamWidth ?? 0;
+  const s0e = sideBeam0 ? polar2(s0, rotation, beamWidth) : s0;
+  const e0e = sideBeam0 ? polar2(e0, rotation, beamWidth) : e0;
+  const s1e = sideBeam1 ? polar2(s1, rotation + Math.PI, beamWidth) : s1;
+  const e1e = sideBeam1 ? polar2(e1, rotation + Math.PI, beamWidth) : e1;
 
-  const state = createFlightBreak(
-    breakKind(data.breakMode),
-    at(0, data.breakStart * length),
-    at(width, data.breakEnd * length),
-    inside,
-    progress,
-    data.breakStart,
-    data.breakEnd,
-  );
-
-  const segments: Array<[Point3, Point3]> = [];
-  addBreakLine(state, segments, at(0, 0), at(0, length));
-  addBreakLine(state, segments, at(width, 0), at(width, length));
-  for (let index = 0; index < steps; index += 1) {
-    addBreakLine(state, segments, at(0, index * tread), at(width, index * tread));
+  const preliminary: Array<[Point3, Point3]> = [];
+  const hidden = data.groundFlags ?? 0;
+  if ((hidden & 0x800) === 0) preliminary.push([s0, e0]);
+  if ((hidden & 0x1000) === 0) preliminary.push([s1, e1]);
+  if (sideBeam0) {
+    preliminary.push([s0, s0e], [e0, e0e], [s0e, e0e]);
   }
-  for (const [a, b] of state.visible) segments.push([a, b]);
+  if (sideBeam1) {
+    preliminary.push([s1, s1e], [e1, e1e], [s1e, e1e]);
+  }
+  const subdivisions = ascent ? steps : steps - 1;
+  for (let index = 0; index <= subdivisions; index += 1) {
+    const distance = index * tread;
+    preliminary.push([along(s0e, distance), along(s1e, distance)]);
+  }
+  if (mode2d === 1) {
+    const primitive = linePairs(preliminary);
+    return primitive ? [primitive] : [];
+  }
 
+  if (mode2d === 3) {
+    // Intermediate-floor display: two break paths 100 apart, clipped by the
+    // cutting chord between breakStart on side 0 and breakEnd on side 1.
+    const wc = Math.cos(rotation); const ws = Math.sin(rotation);
+    const dc = Math.cos(dir); const ds = Math.sin(dir);
+    const localOf = (p: Point3): Point3 => point(
+      (p.x - s0.x) * wc + (p.y - s0.y) * ws,
+      (p.x - s0.x) * dc + (p.y - s0.y) * ds,
+    );
+    const worldOf = (u: number, v: number): Point3 => point(
+      s0.x + u * wc + v * dc, s0.y + u * ws + v * ds,
+    );
+    const v0 = data.breakStart * length; const v1 = data.breakEnd * length;
+    const vc = (v0 + v1) / 2;
+    const angle = Math.atan2(v1 - v0, width);
+    const ca = Math.cos(angle); const sa = Math.sin(angle);
+    const cutLocal = (u: number, n: number): Point3 => point(
+      width / 2 + u * ca - n * sa, vc + u * sa + n * ca,
+    );
+    const vline = (n: number, u: number): number => (
+      vc + (u - width / 2) * Math.tan(angle) + n / ca
+    );
+    const pb = { x: 135 * Math.cos(115 * DEG), y: 135 * Math.sin(115 * DEG) };
+    const pc = { x: 135 * Math.cos(-75 * DEG), y: 135 * Math.sin(-75 * DEG) };
+    const alongCut = (p: { x: number; y: number }, n: number): Point3 => {
+      const t = (n - p.y) / Math.sin(75 * DEG);
+      return point(p.x + t * Math.cos(75 * DEG), n);
+    };
+    const pa = alongCut(pb, -50); const x2l = alongCut(pb, 50);
+    const pd = alongCut(pc, 50); const x2r = alongCut(pc, -50);
+    const crosses = [
+      [point(-1, vline(50, -1)), cutLocal(x2l.x, x2l.y)],
+      [
+        point(-1, vline(-50, -1)), cutLocal(pa.x, pa.y), cutLocal(pb.x, pb.y),
+        cutLocal(pc.x, pc.y), cutLocal(pd.x, pd.y), point(width + 1, vline(50, width + 1)),
+      ],
+      [cutLocal(x2r.x, x2r.y), point(width + 1, vline(-50, width + 1))],
+    ];
+    const inBand = (p: Point3): boolean => (
+      Math.abs(-(p.x - width / 2) * sa + (p.y - vc) * ca) < 50
+    );
+    const out: Array<[Point3, Point3]> = [];
+    for (const [a, b] of preliminary) {
+      const la = localOf(a); const lb = localOf(b);
+      const params: number[] = [];
+      for (const polyline of crosses) crossParams([la, lb], polyline, params, false);
+      if (inBand(la)) params.push(0);
+      if (inBand(lb)) params.push(1);
+      if (params.length === 0) {
+        out.push([a, b]);
+        continue;
+      }
+      const first = Math.min(...params); const last = Math.max(...params);
+      if (first > 1e-9) {
+        const q = lerp([la, lb], first); out.push([a, worldOf(q.x, q.y)]);
+      }
+      if (last < 1 - 1e-9) {
+        const q = lerp([la, lb], last); out.push([worldOf(q.x, q.y), b]);
+      }
+    }
+    const cutWorld = (q: Point3): Point3 => worldOf(q.x, q.y);
+    const breakLines: Array<[Point3, Point3]> = [
+      [cutWorld(point(0, vline(50, 0))), cutWorld(cutLocal(x2l.x, x2l.y))],
+      [cutWorld(point(0, vline(-50, 0))), cutWorld(cutLocal(pa.x, pa.y))],
+      [cutWorld(cutLocal(pa.x, pa.y)), cutWorld(cutLocal(pb.x, pb.y))],
+      [cutWorld(cutLocal(pb.x, pb.y)), cutWorld(cutLocal(pc.x, pc.y))],
+      [cutWorld(cutLocal(pc.x, pc.y)), cutWorld(cutLocal(pd.x, pd.y))],
+      [cutWorld(cutLocal(pd.x, pd.y)), cutWorld(point(width, vline(50, width)))],
+      [cutWorld(cutLocal(x2r.x, x2r.y)), cutWorld(point(width, vline(-50, width)))],
+    ];
+    for (const segment of breakLines) out.push(segment);
+    const primitive = linePairs(out);
+    return primitive ? [primitive] : [];
+  }
+
+  // Break section: endpoints sit on the original side curves at breakStart
+  // and breakEnd, joined by the two-circle cutting symbol.
+  const p0 = along(s0, data.breakStart * length);
+  const p1 = along(s1, data.breakEnd * length);
+  const section = lineStairBreakPath(p0, p1);
+  const polygon = [...section, s0, s1];
+  const segments: Array<[Point3, Point3]> = [];
+  for (const [a, b] of preliminary) {
+    segments.push(...clipSegmentToPolygon(a, b, polygon));
+  }
+  // The native section splitter also cuts outer side lines at the first tread
+  // midpoint and trims the inner end of tread lines next to an open side.
+  const split = tread / 2;
+  const widthDir = rotation;
+  const trimmed: Array<[Point3, Point3]> = [];
+  for (const [a, b] of segments) {
+    if ((sideBeam0 || sideBeam1) && length2d(a, b) > split) {
+      if (same2d(a, s0) && collinearWithSide(a, b, dir)) {
+        const mid = along(s0, split);
+        trimmed.push([a, mid], [mid, b]);
+        continue;
+      }
+      if (same2d(a, s1) && collinearWithSide(a, b, dir)) {
+        const mid = along(s1, split);
+        trimmed.push([a, mid], [mid, b]);
+        continue;
+      }
+    }
+    if (!sideBeam0 && length2d(a, b) > 1e-6 && collinearWithSide(s0, a, dir)) {
+      const alongDir = (a.x - s0.x) * Math.cos(dir) + (a.y - s0.y) * Math.sin(dir);
+      const alongX = (b.x - a.x) * Math.cos(widthDir) + (b.y - a.y) * Math.sin(widthDir);
+      const acrossY = Math.abs((b.x - a.x) * Math.sin(widthDir) - (b.y - a.y) * Math.cos(widthDir));
+      if (alongDir < -1e-6 || alongDir > 1e-6) {
+        const trim = (data.sideBeamWidth ?? 0) / 2;
+        if (trim > 0 && alongX > trim && acrossY < 1e-6) {
+          trimmed.push([polar2(a, widthDir, trim), b]);
+          continue;
+        }
+      }
+    }
+    trimmed.push([a, b]);
+  }
+  segments.length = 0;
+  segments.push(...trimmed);
+  for (let index = 0; index + 1 < section.length; index += 1) {
+    segments.push([section[index], section[index + 1]]);
+  }
   const primitive = linePairs(segments);
   return primitive ? [primitive] : [];
+}
+
+function polar2(p: Point3, angle: number, distance: number): Point3 {
+  return point(p.x + Math.cos(angle) * distance, p.y + Math.sin(angle) * distance);
+}
+
+function lineIntersect(a: Point3, da: number, b: Point3, db: number): Point3 {
+  const ax = Math.cos(da); const ay = Math.sin(da);
+  const bx = Math.cos(db); const by = Math.sin(db);
+  const det = ax * by - ay * bx;
+  if (Math.abs(det) < 1e-12) return point(a.x, a.y);
+  const dx = b.x - a.x; const dy = b.y - a.y;
+  const t = (dx * by - dy * bx) / det;
+  return point(a.x + ax * t, a.y + ay * t);
+}
+
+/** Six-point cutting polyline used by the native 2D section display. */
+function lineStairBreakPath(p0: Point3, p1: Point3): Point3[] {
+  const mx = (p0.x + p1.x) / 2; const my = (p0.y + p1.y) / 2;
+  const angle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+  const center = point(mx, my);
+  const radius = 135;
+  const qc = polar2(center, angle - 75 * DEG, radius);
+  const qd = polar2(center, angle + 115 * DEG, radius);
+  const lineAngle = angle + 75 * DEG;
+  const b = lineIntersect(qc, lineAngle, p0, angle);
+  const e = lineIntersect(qd, lineAngle, p0, angle);
+  return [p1, b, qc, qd, e, p0];
+}
+
+function same2d(a: Point3, b: Point3): boolean {
+  return Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6;
+}
+
+function length2d(a: Point3, b: Point3): number {
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+function collinearWithSide(a: Point3, b: Point3, angle: number): boolean {
+  const dx = b.x - a.x; const dy = b.y - a.y;
+  const cross = Math.abs(dx * Math.sin(angle) - dy * Math.cos(angle));
+  return cross < 1e-6 * Math.max(1, Math.hypot(dx, dy));
+}
+
+function pointOnSegment(p: Point3, a: Point3, b: Point3): boolean {
+  const dx = b.x - a.x; const dy = b.y - a.y;
+  const cross = Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx);
+  if (cross > 1e-7 * Math.max(1, Math.abs(dx) + Math.abs(dy))) return false;
+  const dot = (p.x - a.x) * dx + (p.y - a.y) * dy;
+  return dot >= -1e-7 && dot <= dx * dx + dy * dy + 1e-7;
+}
+
+function pointInPolygon(p: Point3, polygon: readonly Point3[]): boolean {
+  for (let index = 0; index < polygon.length; index += 1) {
+    if (pointOnSegment(p, polygon[index], polygon[(index + 1) % polygon.length])) return true;
+  }
+  let inside = false;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const a = polygon[index]; const b = polygon[(index + 1) % polygon.length];
+    if ((a.y > p.y) !== (b.y > p.y) &&
+      p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function clipSegmentToPolygon(a: Point3, b: Point3, polygon: readonly Point3[]): Array<[Point3, Point3]> {
+  const params = [0, 1];
+  const dx = b.x - a.x; const dy = b.y - a.y;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const c = polygon[index]; const d = polygon[(index + 1) % polygon.length];
+    const ex = d.x - c.x; const ey = d.y - c.y;
+    const denominator = dx * ey - dy * ex;
+    if (Math.abs(denominator) < 1e-12) continue;
+    const ox = c.x - a.x; const oy = c.y - a.y;
+    const t = (ox * ey - oy * ex) / denominator;
+    const u = (ox * dy - oy * dx) / denominator;
+    if (t > 0 && t < 1 && u >= -1e-9 && u <= 1 + 1e-9) params.push(t);
+  }
+  params.sort((left, right) => left - right);
+  const at = (t: number): Point3 => point(a.x + dx * t, a.y + dy * t);
+  const out: Array<[Point3, Point3]> = [];
+  for (let index = 0; index + 1 < params.length; index += 1) {
+    if (params[index + 1] - params[index] <= 1e-9) continue;
+    if (pointInPolygon(at((params[index] + params[index + 1]) / 2), polygon)) {
+      out.push([at(params[index]), at(params[index + 1])]);
+    }
+  }
+  return out;
+}
+
+/** Native 3D stair faces (excluding the handrail children) as world edges. */
+export function lineStairViewSegments(data: LineStairData): Array<[Point3, Point3]> {
+  const flags = data.breakMode;
+  const flags3d = flags >>> 4;
+  const groundFlags = data.groundFlags ?? 0;
+  if ((flags3d & 1) === 0) return [];
+  const { steps, tread, width, x, y, rotation } = data;
+  const z = data.z ?? 0;
+  const stepHeight = data.stepHeight ?? 0;
+  if (!(stepHeight > 0) || !(steps >= 2)) return [];
+  const thickness = data.stairThickness ?? 0;
+  if ((groundFlags & 2) !== 0) {
+    // Ascent ramp: big side triangles, a sloped face per step, and 10-unit
+    // riser markers between segments.
+    const len = steps * tread;
+    const zEnd = steps * stepHeight;
+    const faces: Point3[][] = [];
+    const P = (u: number, s: number, zz: number): Point3 => {
+      const w = polar2(point(x, y), rotation, u);
+      return { x: w.x + Math.cos(rotation + Math.PI / 2) * s,
+        y: w.y + Math.sin(rotation + Math.PI / 2) * s, z: z + zz };
+    };
+    const marker = 10;
+    faces.push(
+      [P(0, 0, 0), P(0, len, zEnd), P(0, len, 0), P(0, 0, 0)],
+      [P(width, 0, 0), P(width, len, 0), P(width, len, zEnd), P(width, 0, 0)],
+    );
+    for (let index = 0; index + 1 < steps; index += 1) {
+      const s0 = index * tread; const s1 = (index + 1) * tread;
+      const z0 = index * stepHeight; const z1 = (index + 1) * stepHeight;
+      faces.push(
+        [P(0, s0, z0), P(width, s0, z0), P(width, s1, z1 + marker), P(0, s1, z1 + marker)],
+        [P(0, s0, z0), P(0, s1, z1), P(0, s1, z1 + marker), P(0, s0, z0)],
+        [P(width, s0, z0), P(width, s1, z1), P(width, s1, z1 + marker), P(width, s0, z0)],
+        [P(0, s1, z1), P(0, s1, z1 + marker), P(width, s1, z1 + marker), P(width, s1, z1)],
+      );
+    }
+    const sLast = (steps - 1) * tread;
+    const zLast = (steps - 1) * stepHeight;
+    faces.push(
+      [P(0, sLast, zLast), P(width, sLast, zLast), P(width, len, zEnd), P(0, len, zEnd)],
+      [P(0, len, 0), P(0, len, zEnd), P(width, len, zEnd), P(width, len, 0)],
+    );
+    return faceEdges(faces);
+  }
+  const sideBeam0 = (flags3d & 2) !== 0;
+  const sideBeam1 = (flags3d & 4) !== 0;
+  const beamWidth = data.sideBeamWidth ?? 0;
+  const length = (steps - 1) * tread;
+  const dir = rotation + Math.PI / 2;
+  const along = (p: Point3, distance: number): Point3 => polar2(p, dir, distance);
+  const base0 = point(x, y);
+  const base1 = polar2(base0, rotation, width);
+  const end0 = along(base0, length);
+  const end1 = along(base1, length);
+  const ins0a = sideBeam0 ? polar2(base0, rotation, beamWidth) : base0;
+  const ins0b = sideBeam0 ? polar2(end0, rotation, beamWidth) : end0;
+  const ins1a = sideBeam1 ? polar2(base1, rotation + Math.PI, beamWidth) : base1;
+  const ins1b = sideBeam1 ? polar2(end1, rotation + Math.PI, beamWidth) : end1;
+  const faces: Point3[][] = [];
+  const at = (p: Point3, level: number): Point3 => ({ x: p.x, y: p.y, z: level });
+  for (let index = 0; index + 1 < steps; index += 1) {
+    const frac0 = index / (steps - 1);
+    const frac1 = (index + 1) / (steps - 1);
+    const l0 = point(ins0a.x + (ins0b.x - ins0a.x) * frac0, ins0a.y + (ins0b.y - ins0a.y) * frac0);
+    const l1 = point(ins0a.x + (ins0b.x - ins0a.x) * frac1, ins0a.y + (ins0b.y - ins0a.y) * frac1);
+    const r0 = point(ins1a.x + (ins1b.x - ins1a.x) * frac0, ins1a.y + (ins1b.y - ins1a.y) * frac0);
+    const r1 = point(ins1a.x + (ins1b.x - ins1a.x) * frac1, ins1a.y + (ins1b.y - ins1a.y) * frac1);
+    const z0 = z + index * stepHeight;
+    const z1 = z0 + stepHeight;
+    const L0 = at(l0, z0); const L1 = at(l1, z1);
+    const R0 = at(r0, z0); const R1 = at(r1, z1);
+    faces.push(
+      [L1, L0, at(l0, z1), L1],
+      [L0, L1, at(l1, z1 - thickness), at(l0, z0 - thickness)],
+      [R1, R0, at(r0, z1), R1],
+      [R0, R1, at(r1, z1 - thickness), at(r0, z0 - thickness)],
+      [at(r0, z0 - thickness), at(l0, z0 - thickness), at(l1, z1 - thickness), at(r1, z1 - thickness)],
+      [L0, at(l0, z1), at(r0, z1), R0],
+      [at(l0, z1), L1, R1, at(r0, z1)],
+    );
+    if (index === 0) {
+      faces.push([at(l0, z0 - thickness), at(r0, z0 - thickness), R0, L0]);
+    }
+  }
+  const zEnd = z + (steps - 1) * stepHeight;
+  const zTop = zEnd + stepHeight;
+  const E0 = at(end0, zEnd); const E1 = at(end1, zEnd);
+  const T0 = at(end0, zTop); const T1 = at(end1, zTop);
+  const extra0 = along(end0, tread); const extra1 = along(end1, tread);
+  const Zt = zTop - thickness; const Zb = zEnd - thickness;
+  faces.push(
+    [E0, E1, T1, T0],
+    [at(end0, Zt), at(extra0, Zt), at(end0, Zb), at(end0, Zt)],
+    [at(end1, Zt), at(end1, Zb), at(extra1, Zt), at(end1, Zt)],
+    [at(end0, Zt), at(end1, Zt), at(extra1, Zt), at(extra0, Zt)],
+    [at(extra0, Zt), at(extra1, Zt), at(end1, Zb), at(end0, Zb)],
+  );
+  const segments = faceEdges(faces);
+  if ((flags3d & 6) !== 0) {
+    // Side-beam handrails: rectangular beams over the flight on each active side.
+    const wdir = rotation;
+    const ddir = rotation + Math.PI / 2;
+    const at = (u: number, s: number, zz: number): Point3 => {
+      const base = polar2(point(x, y), wdir, u);
+      const p = polar2(base, ddir, s);
+      return { x: p.x, y: p.y, z: zz };
+    };
+    const zTopStart = z + stepHeight;
+    const zTopEnd = z + steps * stepHeight;
+    const height = stepHeight + thickness;
+    for (let side = 0; side < 2; side += 1) {
+      if ((flags3d & (side === 0 ? 2 : 4)) === 0) continue;
+      const u0 = side === 0 ? 0 : width - beamWidth;
+      const u1 = side === 0 ? beamWidth : width;
+      const a = at(u0, 0, zTopStart - height);
+      const b = at(u0, 0, zTopStart);
+      const c = at(u1, 0, zTopStart);
+      const d = at(u1, 0, zTopStart - height);
+      const e = at(u0, length, zTopEnd - height);
+      const f = at(u0, length, zTopEnd);
+      const g = at(u1, length, zTopEnd);
+      const h = at(u1, length, zTopEnd - height);
+      const beamFaces: Point3[][] = [
+        [a, b, f, e], [b, c, g, f], [c, d, h, g], [d, a, e, h],
+        [a, b, d], [b, c, d], // start cap split (diagonal b-d)
+        [e, f, h], [f, g, h], // end cap split (diagonal f-h)
+      ];
+      segments.push(...faceEdges(beamFaces));
+    }
+  }
+  return segments;
+}
+
+/** Unique face edges, skipping degenerate closing edges. */
+function faceEdges(faces: readonly (readonly Point3[])[]): Array<[Point3, Point3]> {
+  const segments: Array<[Point3, Point3]> = [];
+  for (const face of faces) {
+    for (let index = 0; index < face.length; index += 1) {
+      const a = face[index]; const b = face[(index + 1) % face.length];
+      if (Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9 && Math.abs(a.z - b.z) < 1e-9) continue;
+      segments.push([a, b]);
+    }
+  }
+  return segments;
 }
 
 // ---------------------------------------------------------------------------
@@ -362,6 +750,8 @@ export function buildLineStair(data: LineStairData): Primitive[] {
 export interface RectStairData {
   x: number;
   y: number;
+  /** Stored elevation of the stair origin. */
+  z?: number;
   rotation: number;
   scale: number;
   stepHeight: number;
@@ -369,6 +759,8 @@ export interface RectStairData {
   flightWidth: number;
   landingWidth: number;
   totalWidth: number;
+  /** Height of the handrail above the stair. */
+  railHeight?: number;
   steps1: number;
   steps2: number;
   floor: number;
@@ -383,11 +775,16 @@ export interface RectStairData {
   showArrows: boolean;
   linkedRails: boolean;
   showLanding: boolean;
+  /** Top landing depths for the first and second flight (version 4+). */
+  platform1?: number;
+  platform2?: number;
+  /** Low flag bit: flight counts the last tread as a full step. */
+  ascent?: boolean;
 }
 
 /** Flags `FinishRectStair` refuses because the display would change. */
 const UNSUPPORTED_RECT_FLAGS =
-  (1 << 1) | (1 << 3) | (1 << 13) | (1 << 20) | (1 << 21) | 0xff000000;
+  (1 << 3) | (1 << 13) | (1 << 20) | (1 << 21) | 0xff000000;
 
 /** Port of MiniCAD `Detail::FinishRectStair`; returns the stable failure name. */
 function finishRectStair(
@@ -468,7 +865,7 @@ export function parseRectStair(
 
     const x = main.readBitDouble();
     const y = main.readBitDouble();
-    main.readBitDouble(); // z
+    const z = main.readBitDouble();
     const rotation = main.readBitDouble();
     const stepHeight = main.readBitDouble();
     const treadWidth = main.readBitDouble();
@@ -477,7 +874,7 @@ export function parseRectStair(
     const steps1 = main.readByte();
     const steps2 = main.readByte();
     const totalWidth = main.readBitDouble();
-    main.readBitDouble(); // rail height
+    const railHeight = main.readBitDouble();
     const floor = main.readByte();
     const mirror = main.readByte();
     main.readByte(); // observed 2; not used by BuildRectStair
@@ -489,6 +886,8 @@ export function parseRectStair(
     let cutHeight: number;
     let cutAngle: number;
     let textHeight: number;
+    let platform1: number;
+    let platform2: number;
     if (version === 3) {
       railExtTop = main.readBitDouble();
       railExtBottom = main.readBitDouble();
@@ -497,8 +896,13 @@ export function parseRectStair(
       main.readBitDouble();
       main.readByte(); // v3 tail flag
       cutHeight = stepHeight * (steps1 / 2);
-      cutAngle = Math.PI / 4;
+      // Version-3 records derive the break angle from the flight geometry.
+      cutAngle = Math.atan(treadWidth / (flightWidth / 2));
       textHeight = 3.5;
+      // Version-3 files carry no platform lengths: both equal the landing depth.
+      platform1 = landingWidth;
+      platform2 = landingWidth;
+      railExtTop = 150;
     } else {
       main.readBitDouble();
       main.readBitDouble();
@@ -511,7 +915,12 @@ export function parseRectStair(
       cutHeight = main.readBitDouble();
       cutAngle = main.readBitDouble();
       textHeight = main.readBitDouble();
-      for (let index = 0; index < 4; index += 1) main.readBitDouble(); // platform lengths
+      platform1 = main.readBitDouble();
+      platform2 = main.readBitDouble();
+      main.readBitDouble();
+      main.readBitDouble();
+      if (!(platform1 > 0)) platform1 = landingWidth;
+      if (!(platform2 > 0)) platform2 = landingWidth;
       if (version >= 5) main.readBitShort(); // version-5 trailer (observed 9)
     }
     if (version !== 3 && main.remaining !== 0) {
@@ -520,10 +929,11 @@ export function parseRectStair(
     }
 
     const parsed: RectStairData = {
-      x, y, rotation, scale: base.scale, stepHeight, treadWidth, flightWidth, landingWidth,
-      totalWidth, steps1, steps2, floor, mirror: false, railWidth, railOffset,
+      x, y, z, rotation, scale: base.scale, stepHeight, treadWidth, flightWidth, landingWidth,
+      totalWidth, railHeight, steps1, steps2, floor, mirror: false, railWidth, railOffset,
       railExtTop, railExtBottom, cutHeight, cutAngle, textHeight,
       showArrows: false, linkedRails: false, showLanding: false,
+      platform1, platform2, ascent: ((flags >> 1) & 1) !== 0,
     };
     const failure = finishRectStair(parsed, flags, mirror);
     if (failure) {
@@ -577,343 +987,359 @@ function lerp(segment: readonly [Point3, Point3], t: number): Point3 {
   );
 }
 
-export function buildRectStair(data: RectStairData, reasons: Map<string, number>): Primitive[] {
+interface RectFlight {
+  xStart: number;
+  inner: number;
+  outer: number;
+  y0: number;
+  top: number;
+  len: number;
+  steps: number;
+}
+
+function rectFlightGeometry(data: RectStairData): { f1: RectFlight; f2: RectFlight; W: number; G: number } {
   const T = data.treadWidth;
   const W = data.flightWidth;
-  const L = data.landingWidth;
   const G = data.totalWidth;
-  const rw = data.railWidth;
-  const roff = data.railOffset;
-  const extTop = data.railExtTop;
-  const extBot = data.railExtBottom;
-  const floor = data.floor;
-  const linked = data.linkedRails;
-
-  interface Flight { outer: number; inner: number; dir: number; steps: number; top: number }
-
-  const f1: Flight = data.mirror
-    ? { outer: G, inner: G - W, dir: -1, steps: data.steps1, top: 0 }
-    : { outer: 0, inner: W, dir: 1, steps: data.steps1, top: 0 };
-  const f2: Flight = data.mirror
-    ? { outer: 0, inner: W, dir: 1, steps: data.steps2, top: 0 }
-    : { outer: G, inner: G - W, dir: -1, steps: data.steps2, top: 0 };
-  const y0 = -L - (Math.max(data.steps1, data.steps2) - 1) * T;
-  f1.top = y0 + (f1.steps - 1) * T;
-  f2.top = y0 + (f2.steps - 1) * T;
-  const xc1 = (f1.outer + f1.inner) / 2;
-  const xc2 = (f2.outer + f2.inner) / 2;
-
-  // Cut center; the slope shrinks when the plain cut would leave the flight.
-  const yc = y0 + (data.cutHeight / data.stepHeight) * T;
-  const half = Math.min(
-    (W / 2) * Math.tan(data.cutAngle),
-    yc - (y0 + T / 2),
-    f1.top - T / 2 - yc,
-  );
-  const angle = Math.atan2(2 * half, W);
-  const ca = Math.cos(angle);
-  const sa = Math.sin(angle);
-  const cutLocal = (u: number, n: number): Point3 => point(
-    xc1 + u * ca - n * sa,
-    yc + u * sa + n * ca,
-  );
-  const yline = (n: number, x: number): number => yc + (x - xc1) * Math.tan(angle) + n / ca;
-  const pb = { x: 135 * Math.cos(115 * DEG), y: 135 * Math.sin(115 * DEG) };
-  const pc = { x: 135 * Math.cos(-75 * DEG), y: 135 * Math.sin(-75 * DEG) };
-  const along = (p: { x: number; y: number }, n: number): Point3 => {
-    const t = (n - p.y) / Math.sin(75 * DEG);
-    return point(p.x + t * Math.cos(75 * DEG), n);
+  const len1 = (data.ascent ? data.steps1 : data.steps1 - 1) * T;
+  const len2 = (data.ascent ? data.steps2 : data.steps2 - 1) * T;
+  const xStart1 = data.mirror ? G - W : 0;
+  const inner1 = data.mirror ? G - W : W;
+  const outer1 = data.mirror ? G : 0;
+  const xStart2 = data.mirror ? W : G;
+  const inner2 = data.mirror ? W : G - W;
+  const outer2 = data.mirror ? 0 : G;
+  const p1 = data.platform1 ?? data.landingWidth;
+  const p2 = data.platform2 ?? data.landingWidth;
+  const f1: RectFlight = {
+    xStart: xStart1, inner: inner1, outer: outer1, top: -p1,
+    len: len1, y0: -p1 - len1, steps: data.steps1,
   };
-
-  const railTop = -L + extTop;
-  const yo = y0 - extBot;
-  const yi = y0 - extBot + rw;
-  const innerBot = floor === 2 || (floor === 1 && linked) ? Math.max(y0, yi) : y0;
-  const innerTop = (top: number): number => linked && floor !== 0 ? Math.min(top, -L + extTop - rw) : top;
-  const railBottom = (k: number): number => {
-    if (floor === 0) return y0 - extBot + (linked ? rw / 2 : 0);
-    if (floor === 2 && k === 0) return Math.max(y0, yi);
-    return y0 - extBot;
+  const f2: RectFlight = {
+    xStart: xStart2, inner: inner2, outer: outer2, top: -p2,
+    len: len2, y0: -p2 - len2, steps: data.steps2,
   };
-  const xl = Math.min(f1.inner, f2.inner);
-  const xr = Math.max(f1.inner, f2.inner);
-  const oL = xl - roff - rw;
-  const oR = xr + roff + rw;
-  const iL = xl - roff;
-  const iR = xr + roff;
-  const iTop = -L + extTop - rw;
-  const o1 = data.mirror ? oR : oL;
-  const i1 = data.mirror ? iR : iL;
-  const o2 = data.mirror ? oL : oR;
-  const i2 = data.mirror ? iL : iR;
-  const gx1 = Math.min(f1.outer, o2);
-  const gx2 = Math.max(f1.outer, o2);
+  return { f1, f2, W, G };
+}
 
-  const spans = (flight: Flight, k: number, y: number): Array<[number, number]> => {
-    if (railBottom(k) - 1e-9 <= y && y <= railTop + 1e-9) {
-      const out: Array<[number, number]> = [
-        [flight.outer, flight.inner - flight.dir * (roff + rw)],
-      ];
-      if (roff > 0 && innerBot - 1e-9 <= y && y <= innerTop(flight.top) + 1e-9) {
-        out.push([flight.inner - flight.dir * roff, flight.inner]);
-      }
-      return out;
-    }
-    return [[flight.outer, flight.inner]];
-  };
-
-  interface FlightLine { k: number; segment: [Point3, Point3] }
-
-  const flight: FlightLine[] = [];
-  for (let k = 0; k < 2; k += 1) {
-    if (floor === 0 && k === 1) continue;
-    const current = k === 0 ? f1 : f2;
-    for (let index = 0; index < current.steps; index += 1) {
-      const y = y0 + index * T;
-      for (const [a, b] of spans(current, k, y)) {
-        if (
-          floor === 2 && yo < y && y < yi - 1e-9 &&
-          gx1 - 1e-9 <= Math.min(a, b) && Math.max(a, b) <= gx2 + 1e-9
-        ) {
-          continue;
-        }
-        flight.push({ k, segment: [point(a, y), point(b, y)] });
-      }
-    }
-    flight.push({ k, segment: [point(current.outer, y0), point(current.outer, current.top)] });
-    flight.push({ k, segment: [point(current.inner, innerBot), point(current.inner, innerTop(current.top))] });
-  }
-
-  const segments: Array<[Point3, Point3]> = [];
-  const line = (a: Point3, b: Point3): void => {
-    segments.push([a, b]);
-  };
-
-  const lo1 = Math.min(f1.outer, f1.inner);
-  const hi1 = Math.max(f1.outer, f1.inner);
-  if (floor === 1) {
-    // Intermediate floor: double break lines 100 apart; cut the treads between.
-    const pa = along(pb, -50);
-    const x2l = along(pb, 50);
-    const pd = along(pc, 50);
-    const x2r = along(pc, -50);
-    const breaks: Point3[][] = [
-      [point(lo1 - 1, yline(50, lo1 - 1)), cutLocal(x2l.x, x2l.y)],
-      [
-        point(lo1 - 1, yline(-50, lo1 - 1)), cutLocal(pa.x, pa.y),
-        cutLocal(pb.x, pb.y), cutLocal(pc.x, pc.y), cutLocal(pd.x, pd.y),
-        point(hi1 + 1, yline(50, hi1 + 1)),
-      ],
-      [cutLocal(x2r.x, x2r.y), point(hi1 + 1, yline(-50, hi1 + 1))],
-    ];
-    const inBand = (p: Point3): boolean => Math.abs(-(p.x - xc1) * sa + (p.y - yc) * ca) < 50;
-    for (const { k, segment } of flight) {
-      if (k !== 0) {
-        line(segment[0], segment[1]);
-        continue;
-      }
-      const params: number[] = [];
-      for (const polyline of breaks) crossParams(segment, polyline, params, false);
-      if (inBand(segment[0])) params.push(0);
-      if (inBand(segment[1])) params.push(1);
-      if (params.length === 0) {
-        line(segment[0], segment[1]);
-        continue;
-      }
-      const first = Math.min(...params);
-      const last = Math.max(...params);
-      if (first > 1e-9) line(segment[0], lerp(segment, first));
-      if (last < 1 - 1e-9) line(lerp(segment, last), segment[1]);
-    }
-    line(point(lo1, yline(50, lo1)), cutLocal(x2l.x, x2l.y));
-    line(point(lo1, yline(-50, lo1)), cutLocal(pa.x, pa.y));
-    line(cutLocal(pa.x, pa.y), cutLocal(pb.x, pb.y));
-    line(cutLocal(pb.x, pb.y), cutLocal(pc.x, pc.y));
-    line(cutLocal(pc.x, pc.y), cutLocal(pd.x, pd.y));
-    line(cutLocal(pd.x, pd.y), point(hi1, yline(50, hi1)));
-    line(cutLocal(x2r.x, x2r.y), point(hi1, yline(-50, hi1)));
-  } else if (floor === 0) {
-    // Ground floor: single break line; use even-odd inside the kept polygon.
-    const a0 = along(pb, 0);
-    const d0 = along(pc, 0);
-    const brk: Point3[] = [
-      point(hi1, yline(0, hi1)), cutLocal(d0.x, d0.y), cutLocal(pc.x, pc.y),
-      cutLocal(pb.x, pb.y), cutLocal(a0.x, a0.y), point(lo1, yline(0, lo1)),
-    ];
-    const poly: Point3[] = [
-      point(hi1 + 1, y0 - 1e6),
-      point(hi1 + 1, yline(0, hi1 + 1)),
-      ...brk.slice(1, brk.length - 1),
-      point(lo1 - 1, yline(0, lo1 - 1)),
-      point(lo1 - 1, y0 - 1e6),
-    ];
-    const ring = [...poly, poly[0]];
-    const inside = (p: Point3): boolean => {
-      let contains = false;
-      for (let index = 0; index < poly.length; index += 1) {
-        const a = poly[index];
-        const b = poly[(index + 1) % poly.length];
-        if (
-          (a.y > p.y) !== (b.y > p.y) &&
-          p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
-        ) {
-          contains = !contains;
-        }
-      }
-      return contains;
-    };
-    const yb = yo + (linked ? rw / 2 : 0);
-    flight.push({ k: 0, segment: [point(o1, yb), point(o1, railTop)] });
-    flight.push({ k: 0, segment: [point(i1, yb), point(i1, railTop)] });
-    flight.push({ k: 0, segment: [point(o1, yb), point(i1, yb)] });
-    flight.push({ k: 0, segment: [point(o1, railTop), point(i1, railTop)] });
-    for (const { segment } of flight) {
-      const params = [0, 1];
-      crossParams(segment, ring, params, true);
-      params.sort((left, right) => left - right);
-      for (let index = 0; index + 1 < params.length; index += 1) {
-        if (params[index + 1] - params[index] <= 1e-9) continue;
-        if (inside(lerp(segment, (params[index] + params[index + 1]) / 2))) {
-          line(lerp(segment, params[index]), lerp(segment, params[index + 1]));
-        }
-      }
-    }
-    for (let index = 0; index + 1 < brk.length; index += 1) line(brk[index], brk[index + 1]);
-  } else {
-    for (const { segment } of flight) line(segment[0], segment[1]);
-  }
-  if (floor !== 0) line(point(f1.inner, innerBot), point(f2.inner, innerBot)); // stair well bottom
-
-  // Rails.
-  const rect = (x1: number, x2: number, ya: number, yb: number): void => {
-    line(point(x1, ya), point(x1, yb));
-    line(point(x1, yb), point(x2, yb));
-    line(point(x2, yb), point(x2, ya));
-    line(point(x2, ya), point(x1, ya));
-  };
-  if (floor === 1) {
-    if (linked) {
-      rect(oL, oR, yo, railTop);
-      rect(iL, iR, yo + rw, iTop);
-    } else {
-      rect(oL, iL, yo, railTop);
-      rect(iR, oR, yo, railTop);
-    }
-  } else if (floor === 0) {
-    // BuildRectStair draws no separate rail rectangle on the ground floor.
-  } else if (!linked) {
-    const y1b = Math.max(y0, yi);
-    rect(o1, i1, y1b, railTop);
-    line(point(i2, railTop), point(o2, railTop));
-    line(point(o2, railTop), point(o2, yo));
-    line(point(o2, yo), point(f1.outer, yo));
-    line(point(i2, railTop), point(i2, yi));
-    line(point(i2, yi), point(f1.outer, yi));
-    line(point(f1.outer, yo), point(f1.outer, yi));
-  } else {
-    // Top floor: the second-flight rail extends over the first-flight start.
-    line(point(o1, yi), point(o1, railTop));
-    line(point(oL, railTop), point(oR, railTop));
-    line(point(o2, railTop), point(o2, yo));
-    line(point(o2, yo), point(f1.outer, yo));
-    line(point(i1, yi), point(i1, iTop));
-    line(point(iL, iTop), point(iR, iTop));
-    line(point(i2, iTop), point(i2, yi));
-    line(point(i2, yi), point(f1.outer, yi));
-    line(point(o1, yi), point(i1, yi));
-    line(point(f1.outer, yo), point(f1.outer, yi));
-  }
-
-  // Landing; uneven flights fold the short flight's inner edge into an L.
-  if (floor !== 0 && data.showLanding) {
-    line(point(0, 0), point(G, 0));
-    if (f1.steps === f2.steps) {
-      line(point(0, -L), point(G, -L));
-      line(point(0, 0), point(0, -L));
-      line(point(G, 0), point(G, -L));
-    } else {
-      const short = f1.steps < f2.steps ? f1 : f2;
-      const long = f1.steps < f2.steps ? f2 : f1;
-      line(point(short.outer, 0), point(short.outer, short.top));
-      for (const [a, b] of spans(short, short === f1 ? 0 : 1, short.top)) {
-        line(point(a, short.top), point(b, short.top));
-      }
-      line(point(short.inner, short.top), point(short.inner, -L));
-      line(point(short.inner, -L), point(long.outer, -L));
-      line(point(long.outer, 0), point(long.outer, -L));
-    }
-  }
-
-  // Arrows: start half a tread outside the start line, head 3×scale long.
-  interface Arrow { points: Point3[]; value: string }
-  const arrows: Arrow[] = [];
-  const head = 3 * data.scale;
-  if (data.showArrows) {
-    if (floor !== 2) {
-      const tip = yc - T / 2;
-      arrows.push({
-        points: [point(xc1, y0 - T / 2), point(xc1, tip - head), point(xc1, tip)],
-        value: '\u4e0a', // 上
-      });
-    }
-    if (floor !== 0) {
-      const tip = floor === 1 ? yc + T / 2 : y0 + T / 2;
-      arrows.push({
-        points: [
-          point(xc2, y0 - T / 2), point(xc2, -L / 2), point(xc1, -L / 2),
-          point(xc1, tip + head), point(xc1, tip),
-        ],
-        value: '\u4e0b', // 下
-      });
-    }
-  }
-
+function rectToWorld(data: RectStairData, q: Point3): Point3 {
   const cr = Math.cos(data.rotation);
   const sr = Math.sin(data.rotation);
-  const world = (q: Point3): Point3 => point(
-    data.x + q.x * cr - q.y * sr,
-    data.y + q.x * sr + q.y * cr,
-  );
+  return {
+    x: data.x + q.x * cr - q.y * sr,
+    y: data.y + q.x * sr + q.y * cr,
+    z: q.z,
+  };
+}
+
+function segmentsOfPrimitives(primitives: readonly Primitive[]): Array<[Point3, Point3]> {
+  const segments: Array<[Point3, Point3]> = [];
+  for (const primitive of primitives) {
+    if (primitive.kind === 0) {
+      for (let index = 0; index + 1 < primitive.points.length; index += 1) {
+        segments.push([primitive.points[index], primitive.points[index + 1]]);
+      }
+    } else if (primitive.kind === 1) {
+      for (let index = 0; index + 1 < primitive.points.length; index += 2) {
+        segments.push([primitive.points[index], primitive.points[index + 1]]);
+      }
+    }
+  }
+  return segments;
+}
+
+/** Offset an open or closed polyline by ±width/2 with miter joins. */
+function strokePolyline(
+  points: readonly Point3[],
+  closed: boolean,
+  width: number,
+): Array<[Point3, Point3]> {
+  if (points.length < 2) return [];
+  const half = width / 2;
+  const count = points.length;
+  const segmentNormal = (a: Point3, b: Point3): { x: number; y: number } => {
+    const dx = b.x - a.x; const dy = b.y - a.y;
+    const length = Math.hypot(dx, dy) || 1;
+    return { x: -dy / length, y: dx / length };
+  };
+  const offsetSide = (sign: number): Point3[] => {
+    const out: Point3[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const p = points[index];
+      const hasPrev = closed || index > 0;
+      const hasNext = closed || index + 1 < count;
+      const prev = points[(index - 1 + count) % count];
+      const next = points[(index + 1) % count];
+      if (!hasPrev) {
+        const n = segmentNormal(p, next);
+        out.push(point(p.x + n.x * sign * half, p.y + n.y * sign * half));
+        continue;
+      }
+      if (!hasNext) {
+        const n = segmentNormal(prev, p);
+        out.push(point(p.x + n.x * sign * half, p.y + n.y * sign * half));
+        continue;
+      }
+      const n1 = segmentNormal(prev, p);
+      const n2 = segmentNormal(p, next);
+      const x1 = prev.x + n1.x * sign * half; const y1 = prev.y + n1.y * sign * half;
+      const x2 = p.x + n2.x * sign * half; const y2 = p.y + n2.y * sign * half;
+      const dx1 = p.x - prev.x; const dy1 = p.y - prev.y;
+      const dx2 = next.x - p.x; const dy2 = next.y - p.y;
+      const den = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(den) < 1e-9) {
+        out.push(point((x1 + x2) / 2, (y1 + y2) / 2));
+      } else {
+        const t = ((x2 - x1) * dy2 - (y2 - y1) * dx2) / den;
+        out.push(point(x1 + dx1 * t, y1 + dy1 * t));
+      }
+    }
+    return out;
+  };
+  const left = offsetSide(1);
+  const right = offsetSide(-1);
+  const segments: Array<[Point3, Point3]> = [];
+  const pushRing = (ring: Point3[]): void => {
+    for (let index = 0; index + 1 < ring.length; index += 1) {
+      if (!same2d(ring[index], ring[index + 1])) segments.push([ring[index], ring[index + 1]]);
+    }
+    if (closed && ring.length > 2 && !same2d(ring[ring.length - 1], ring[0])) {
+      segments.push([ring[ring.length - 1], ring[0]]);
+    }
+  };
+  pushRing(left);
+  pushRing(right);
+  if (!closed) {
+    segments.push([left[0], right[0]]);
+    segments.push([left[left.length - 1], right[right.length - 1]]);
+  }
+  return segments;
+}
+
+function rectHandrail2DPath(data: RectStairData): { points: Point3[]; closed: boolean } {
+  const { f1, f2, G } = rectFlightGeometry(data);
+  const rw = data.railWidth;
+  const extBot = data.railExtBottom;
+  const x1 = f1.inner + (data.mirror ? rw / 2 : -rw / 2);
+  const x2 = f2.inner + (data.mirror ? -rw / 2 : rw / 2);
+  const yTop = -(data.platform2 ?? data.landingWidth) + data.railExtTop - rw / 2;
+  if (data.floor === 0) {
+    return {
+      points: [
+        point(x1, f1.y0 - extBot + rw / 2),
+        point(x1, yTop),
+        point(x2, yTop),
+        point(x2, f2.y0 - extBot + rw / 2),
+      ],
+      closed: false,
+    };
+  }
+  if (data.floor === 1) {
+    const yBottom = Math.min(f1.y0, f2.y0) - extBot;
+    return {
+      points: [
+        point(x1, yTop), point(x2, yTop), point(x2, yBottom), point(x1, yBottom),
+      ],
+      closed: true,
+    };
+  }
+  const yBottom2 = f2.y0 - extBot;
+  return {
+    points: [
+      point(x1, f1.y0),
+      point(x1, yTop),
+      point(x2, yTop),
+      point(x2, yBottom2),
+      point(f1.outer === G ? G : f1.outer, yBottom2),
+    ],
+    closed: false,
+  };
+}
+
+export function buildRectStair(data: RectStairData, reasons: Map<string, number>): Primitive[] {
+  const { f1, f2, W, G } = rectFlightGeometry(data);
+  const T = data.treadWidth;
+  const primitiveSegments: Array<[Point3, Point3]> = [];
+  const local2d: Array<[Point3, Point3]> = [];
+
+  const cutFrac = data.cutHeight / data.stepHeight;
+  const yCutCenter = f1.y0 + cutFrac * T;
+  const slope = Math.tan(data.cutAngle);
+  const xc1 = f1.xStart + W / 2;
+  const yAt = (x: number): number => yCutCenter + (x - xc1) * slope;
+  const breakStart = (yAt(f1.xStart) - f1.y0) / f1.len;
+  const breakEnd = (yAt(f1.xStart + W) - f1.y0) / f1.len;
+
+  const child2d = (flight: RectFlight, which: 1 | 2, mode2d: number, bs: number, be: number): LineStairData => ({
+    steps: flight.steps,
+    breakMode: 0x10 | mode2d,
+    breakStart: bs,
+    breakEnd: be,
+    tread: T,
+    width: W,
+    x: rectToWorld(data, point(flight.xStart, which === 1 ? flight.y0 : flight.top)).x,
+    y: rectToWorld(data, point(flight.xStart, which === 1 ? flight.y0 : flight.top)).y,
+    rotation: data.rotation + (which === 2 ? Math.PI : 0),
+    z: data.z ?? 0,
+    stepHeight: data.stepHeight,
+    slopeLength: 0,
+    groundFlags: data.ascent ? 2 : 0,
+    beamHeight: 0,
+    sideBeamWidth: 0,
+    stairThickness: 120,
+  });
+  const addChild2d = (child: LineStairData): void => {
+    primitiveSegments.push(...segmentsOfPrimitives(buildLineStair(child)));
+  };
+  if (data.floor === 0) {
+    addChild2d(child2d(f1, 1, 2, breakStart, breakEnd));
+  } else if (data.floor === 1) {
+    addChild2d(child2d(f1, 1, 3, breakStart, breakEnd));
+    addChild2d(child2d(f2, 2, 1, 0, 0));
+  } else {
+    addChild2d(child2d(f1, 1, 1, 0, 0));
+    addChild2d(child2d(f2, 2, 1, 0, 0));
+  }
+
+  local2d.push(...strokePolyline(rectHandrail2DPath(data).points, rectHandrail2DPath(data).closed, data.railWidth));
+  const plat2 = data.platform2 ?? data.landingWidth;
+  if (data.floor !== 0) {
+    local2d.push(
+      [point(0, 0), point(G, 0)],
+      [point(0, -plat2), point(G, -plat2)],
+      [point(0, 0), point(0, -plat2)],
+      [point(G, 0), point(G, -plat2)],
+      [point(f1.inner, f1.y0), point(f2.inner, f1.y0)],
+    );
+  }
+  for (const [a, b] of local2d) primitiveSegments.push([rectToWorld(data, a), rectToWorld(data, b)]);
 
   const primitives: Primitive[] = [];
-  const lines = linePairs(segments.map(([a, b]) => [world(a), world(b)] as const));
+  const lines = linePairs(primitiveSegments);
   if (lines) primitives.push(lines);
 
-  const nominal = data.textHeight * data.scale;
-  const height = 0.96454 * nominal;
-  const dx = -sr;
-  const dy = cr;
-  for (const arrow of arrows) {
-    const shaft = arrow.points.slice(0, -1).map(world);
-    if (shaft.length >= 2) primitives.push({ kind: 0, points: shaft });
-
-    const base = arrow.points[arrow.points.length - 2];
-    const tip = arrow.points[arrow.points.length - 1];
-    const length = Math.hypot(tip.x - base.x, tip.y - base.y);
-    if (!(length > 0)) continue;
-    const nx = -(tip.y - base.y) / length * 0.4 * data.scale;
-    const ny = (tip.x - base.x) / length * 0.4 * data.scale;
-    primitives.push(triangleOutline(
-      world(point(base.x + nx, base.y + ny)),
-      world(point(base.x - nx, base.y - ny)),
-      world(tip),
-      reasons,
-    ));
-
-    // Text sits behind the arrow start, as in MiniCAD's world-space placement.
-    const center = world(point(arrow.points[0].x, arrow.points[0].y - 0.3 * nominal));
-    const width = (arrow.value === '\u4e0a' ? 0.617648 : 0.562501) * height;
-    let insetX: number;
-    let insetY: number;
-    if (Math.abs(dy) >= Math.abs(dx)) {
-      insetX = center.x - width / 2;
-      insetY = dy > 0 ? center.y - nominal : center.y;
-    } else {
-      insetX = dx > 0 ? center.x - width : center.x;
-      insetY = center.y - nominal / 2;
+  if (data.showArrows) {
+    const xcArrow = f1.xStart + W / 2;
+    const xc2 = f2.xStart - W / 2;
+    const head = 3 * data.scale;
+    const nominal = data.textHeight * data.scale;
+    const localArrows: Array<{ points: Point3[]; value: string }> = [];
+    if (data.floor !== 2) {
+      const tip = yCutCenter - T / 2;
+      localArrows.push({
+        points: [point(xcArrow, f1.y0 - T / 2), point(xcArrow, tip - head), point(xcArrow, tip)],
+        value: '上',
+      });
     }
-    if (!(height > 0) || !finite(insetX) || !finite(insetY)) continue;
-    primitives.push(text(insetX, insetY + height / 2, 0, height, 0, arrow.value, 4));
+    if (data.floor !== 0) {
+      const tip = data.floor === 1 ? yCutCenter + T / 2 : f1.y0 + T / 2;
+      localArrows.push({
+        points: [
+          point(xc2, f2.y0 - T / 2), point(xc2, -plat2 / 2), point(xcArrow, -plat2 / 2),
+          point(xcArrow, tip + head), point(xcArrow, tip),
+        ],
+        value: '下',
+      });
+    }
+    for (const arrow of localArrows) {
+      const worldPoints = arrow.points.map(p => rectToWorld(data, p));
+      primitives.push({ kind: 0, points: worldPoints });
+      const base = arrow.points[0];
+      const textLocal = point(base.x, base.y - 0.3 * nominal);
+      const textWorld = rectToWorld(data, textLocal);
+      if (nominal > 0 && finite(textWorld.x) && finite(textWorld.y)) {
+        primitives.push(text(textWorld.x, textWorld.y, textWorld.z, nominal, data.rotation, arrow.value, 2));
+      }
+    }
   }
   return primitives;
+}
+
+/** Native 3D representation of a rect stair as child flight, slab and rail edges. */
+export function rectStairViewSegments(data: RectStairData): Array<[Point3, Point3]> {
+  if (!(data.totalWidth > 0) || !(data.stepHeight > 0) || !(data.treadWidth > 0)) return [];
+  const { f1, f2, W, G } = rectFlightGeometry(data);
+  const segments: Array<[Point3, Point3]> = [];
+  const worldPoint = (x: number, y: number, z: number): Point3 => ({
+    ...rectToWorld(data, point(x, y)), z,
+  });
+  const addFace = (vertices: Point3[]): void => {
+    segments.push(...faceEdges([vertices.map(v => ({ ...v, z: v.z }))]));
+  };
+  if (data.floor === 2) {
+    const rw = data.railWidth;
+    const x2 = f2.inner + (data.mirror ? -rw / 2 : rw / 2);
+    const xEnd = f1.outer === G ? G : f1.outer;
+    const yCenter = f2.y0 - data.railExtBottom;
+    const zTop = (data.z ?? 0) + (data.railHeight ?? 0);
+    const zBot = zTop - 120;
+    const xa = Math.min(x2, xEnd); const xb = Math.max(x2, xEnd);
+    const p = (x: number, y: number, z: number): Point3 => ({ ...rectToWorld(data, point(x, y)), z });
+    const a = p(xa, yCenter - rw / 2, zBot); const b = p(xa, yCenter + rw / 2, zBot);
+    const c = p(xa, yCenter + rw / 2, zTop); const d = p(xa, yCenter - rw / 2, zTop);
+    const e = p(xb, yCenter - rw / 2, zBot); const f = p(xb, yCenter + rw / 2, zBot);
+    const g = p(xb, yCenter + rw / 2, zTop); const h = p(xb, yCenter - rw / 2, zTop);
+    segments.push(...faceEdges([
+      [a, b, c, d], [e, f, g, h], [a, b, f, e], [c, d, h, g], [a, d, h, e], [b, c, g, f],
+      [a, b, c, a], [e, f, g, e],
+    ]));
+    return segments;
+  }
+
+  const child3d = (flight: RectFlight, which: 1 | 2, zBase: number): LineStairData => ({
+    steps: flight.steps,
+    breakMode: 0x11,
+    breakStart: 0,
+    breakEnd: 0,
+    tread: data.treadWidth,
+    width: W,
+    x: rectToWorld(data, point(flight.xStart, which === 1 ? flight.y0 : flight.top)).x,
+    y: rectToWorld(data, point(flight.xStart, which === 1 ? flight.y0 : flight.top)).y,
+    rotation: data.rotation + (which === 2 ? Math.PI : 0),
+    z: zBase,
+    stepHeight: data.stepHeight,
+    slopeLength: 0,
+    groundFlags: data.ascent ? 2 : 0,
+    beamHeight: 0,
+    sideBeamWidth: 0,
+    stairThickness: 120,
+  });
+  const baseZ = data.z ?? 0;
+  segments.push(...lineStairViewSegments(child3d(f1, 1, baseZ)));
+  segments.push(...lineStairViewSegments(child3d(f2, 2, baseZ + data.steps1 * data.stepHeight)));
+
+  // Slab: extruded landing footprint at the top landing elevation.
+  const zTop = baseZ + data.steps1 * data.stepHeight;
+  const zBot = zTop - 120;
+  const p1 = data.platform1 ?? data.landingWidth;
+  const p2 = data.platform2 ?? data.landingWidth;
+  let polygon: Array<[number, number]>;
+  if (Math.abs(p1 - p2) < 1e-9) {
+    polygon = [[0, 0], [G, 0], [G, -p2], [0, -p2]];
+  } else if (p1 > p2) {
+    polygon = data.mirror
+      ? [[0, 0], [G, 0], [G, -p1], [G - W, -p1], [G - W, -p2], [0, -p2]]
+      : [[0, 0], [G, 0], [G, -p2], [W, -p2], [W, -p1], [0, -p1]];
+  } else {
+    polygon = data.mirror
+      ? [[0, 0], [G, 0], [G, -p1], [G - W, -p1], [G - W, -p2], [0, -p2]]
+      : [[0, 0], [G, 0], [G, -p2], [W, -p2], [W, -p1], [0, -p1]];
+  }
+  const top = polygon.map(([x, y]) => worldPoint(x, y, zTop));
+  const bottom = polygon.map(([x, y]) => worldPoint(x, y, zBot));
+  const n = polygon.length;
+  const topTriangles: number[][] = n === 4
+    ? (Math.abs(Math.sin(data.rotation)) > Math.abs(Math.cos(data.rotation))
+      ? [[1, 0, 3], [3, 2, 1]]
+      : [[0, 3, 2], [2, 1, 0]])
+    : [[0, 5, 4], [0, 4, 3], [3, 2, 1], [3, 1, 0]];
+  for (const tri of topTriangles) {
+    addFace(tri.map(i => top[i]));
+    addFace(tri.map(i => bottom[i]));
+  }
+  for (let index = 0; index < n; index += 1) {
+    const next = (index + 1) % n;
+    addFace([top[index], top[next], bottom[next], bottom[index]]);
+  }
+  return segments;
 }

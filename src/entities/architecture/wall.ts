@@ -13,6 +13,10 @@ export interface WallData {
   start: Point3; end: Point3; left: number; right: number; height: number;
   joins: number[]; openings: number; length: number;
   angle: number; material: number; insulation: number;
+  /** Stored wall kind: 3 is the virtual wall (centerline only). */
+  kind?: number;
+  /** Stored wall option bits: 0x10 profile, 0x20/0x40 side insulation. */
+  flags?: number;
   /** Drawing scale from the base-6 header (provenance, not applied here). */
   scale: number;
   /** TCH base version: 6 for the plain layout, 14 for the T30 v21 layout. */
@@ -28,7 +32,7 @@ export function parseWall(record: VendorRecord, reasons: Map<string, number>): W
 /**
  * Parse the wall fields and optionally stop before the record end.
  *
- * `TCH_CURTAIN_WALL` embeds `TDbWall::dwgInFields` and then appends its own
+ * `TCH_CURTAIN_WALL` embeds the full `TDbWall` body and then appends its own
  * fields to the same stream, so the wall parser must be able to stop at the
  * wall's signature and hand the cursor back. The default path keeps the exact
  * end check used by `TCH_WALL`.
@@ -110,7 +114,7 @@ export function parseWallAt(
     return null;
   }
 
-  main.readByte(); // extra (observed 1 on the real fixture)
+  const kind = main.readByte();
   const openings = main.readBitShort();
   const material = main.readByte();
   const patches = main.readByte();
@@ -155,7 +159,10 @@ export function parseWallAt(
     return null;
   }
   return {
-    data: { start, end, left, right, height, joins, openings, length, angle, material, insulation, scale },
+    data: {
+      start, end, left, right, height, joins, openings, length, angle, material,
+      insulation, scale, kind, flags,
+    },
     main,
   };
 }
@@ -192,7 +199,7 @@ function parseWallBase14(
   const height = stream.nextDouble();
   // Six soft-pointer ids and the trailing lists live in the handle stream;
   // they do not move the main/text cursors.
-  stream.nextInt(); // byte at TDbWall + 0x19c
+  const kind = stream.nextInt();
   if ((flags & 0x10) !== 0) {
     bump(reasons, 'vendor.tch.wall_profile_unsupported');
     return null;
@@ -232,7 +239,7 @@ function parseWallBase14(
   return {
     data: {
       start, end, left, right, height, joins, openings, length, angle, material,
-      insulation, scale: stream.scale, base: 14, classVersion,
+      insulation, scale: stream.scale, base: 14, classVersion, kind, flags,
     },
     main,
   };
@@ -244,6 +251,13 @@ export function wallPrimitives(
   openings: readonly OpeningCut[],
   reasons: Map<string, number>,
 ): Primitive[] {
+  if (data.kind === 3) {
+    const center = wallCenterlinePrimitive(data);
+    return center ? [center] : [];
+  }
+  if (((data.flags ?? 0) & 0x60) !== 0) {
+    bump(reasons, 'vendor.tch.wall_insulation_side_pending');
+  }
   if (data.angle !== 0) return wallArcPrimitives(data, openings, reasons);
   const { start, end, left, right, joins, length } = data;
   const dx = end.x - start.x;
@@ -331,6 +345,332 @@ export function wallPrimitives(
   // Both end caps stay unconditional; connection handles are still not read.
   points.push(p0, p3, p1, p2);
   return [{ kind: 1, points }];
+}
+
+export interface WallArcGeometry {
+  cx: number;
+  cy: number;
+  radius: number;
+  startAngle: number;
+  sweep: number;
+  direction: number;
+  leftRadius: number;
+  rightRadius: number;
+}
+
+/** Shared circular geometry for a wall whose stored included angle is non-zero. */
+export function wallArcGeometry(wall: WallData): WallArcGeometry | null {
+  if (wall.angle === 0) return null;
+  const theta = wall.angle;
+  const half = Math.abs(theta) / 2;
+  const sinHalf = Math.sin(half);
+  if (!(sinHalf > 1e-9) || !(wall.length > 1e-9) || !(wall.height > 0)) return null;
+  const radius = wall.length / (2 * sinHalf);
+  const direction = Math.sign(theta);
+  const rise = radius * Math.cos(half) * direction;
+  const cx = (wall.start.x + wall.end.x) / 2 -
+    ((wall.end.y - wall.start.y) / wall.length) * rise;
+  const cy = (wall.start.y + wall.end.y) / 2 +
+    ((wall.end.x - wall.start.x) / wall.length) * rise;
+  const startAngle = Math.atan2(wall.start.y - cy, wall.start.x - cx);
+  const sweep = Math.abs(theta);
+  const leftRadius = direction > 0 ? radius - wall.left : radius + wall.left;
+  const rightRadius = direction > 0 ? radius + wall.right : radius - wall.right;
+  const values = [cx, cy, radius, startAngle, sweep, leftRadius, rightRadius];
+  if (!values.every(Number.isFinite) || !(leftRadius > 1e-6) || !(rightRadius > 1e-6)) {
+    return null;
+  }
+  return { cx, cy, radius, startAngle, sweep, direction, leftRadius, rightRadius };
+}
+
+/** Centerline curve used by the virtual-wall branch (no wall thickness extrusion). */
+export function wallCenterlinePrimitive(wall: WallData): Primitive | null {
+  const values = [
+    wall.start.x, wall.start.y, wall.start.z,
+    wall.end.x, wall.end.y, wall.end.z,
+  ];
+  if (!values.every(Number.isFinite)) return null;
+  if (wall.angle === 0) {
+    return { kind: 1, points: [{ ...wall.start }, { ...wall.end }] };
+  }
+  const arc = wallArcGeometry(wall);
+  if (!arc) return null;
+  return {
+    kind: 2, cx: arc.cx, cy: arc.cy, cz: wall.start.z,
+    radius: arc.radius, startAngle: arc.startAngle, sweep: arc.direction * arc.sweep,
+  };
+}
+
+export interface WallOpeningSpec {
+  position: Point3;
+  width: number;
+  height: number;
+  kind?: number;
+  topOffset?: number;
+}
+
+export interface WallViewGeometry {
+  primitives: Primitive[];
+  pending: Map<string, number>;
+}
+
+type WallSideCurve =
+  | { kind: 'line'; start: Point3; end: Point3; from: number; to: number }
+  | {
+      kind: 'arc'; cx: number; cy: number; radius: number;
+      startAngle: number; sweep: number; z: number;
+      startOff: number; endOff: number;
+    };
+
+function wallSideCurves(wall: WallData): { left: WallSideCurve; right: WallSideCurve } | null {
+  if (wall.angle !== 0) {
+    const arc = wallArcGeometry(wall);
+    if (!arc) return null;
+    const sideArc = (radius: number, startJoin: number, endJoin: number): WallSideCurve => {
+      let startOff = startJoin / radius;
+      let endOff = arc.sweep - endJoin / radius;
+      if (!(endOff > startOff + 1e-9)) {
+        startOff = 0;
+        endOff = arc.sweep;
+      }
+      const startAngle = arc.startAngle + arc.direction * startOff;
+      const endAngle = arc.startAngle + arc.direction * endOff;
+      return {
+        kind: 'arc', cx: arc.cx, cy: arc.cy, radius, z: wall.start.z,
+        startAngle, sweep: endAngle - startAngle, startOff, endOff,
+      };
+    };
+    return {
+      left: sideArc(arc.leftRadius, wall.joins[0] ?? 0, wall.joins[1] ?? 0),
+      right: sideArc(arc.rightRadius, wall.joins[2] ?? 0, wall.joins[3] ?? 0),
+    };
+  }
+  const dx = wall.end.x - wall.start.x;
+  const dy = wall.end.y - wall.start.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > 1e-9)) return null;
+  const ux = dx / length;
+  const uy = dy / length;
+  const nx = -uy;
+  const ny = ux;
+  const z = wall.start.z;
+  const joins = wall.joins;
+  const leftFrom = joins[0] ?? 0;
+  const leftTo = length - (joins[1] ?? 0);
+  const rightFrom = joins[2] ?? 0;
+  const rightTo = length - (joins[3] ?? 0);
+  const at = (x: number, y: number, side: number, along: number): Point3 => ({
+    x: x + nx * side + ux * along,
+    y: y + ny * side + uy * along,
+    z,
+  });
+  return {
+    left: {
+      kind: 'line',
+      start: at(wall.start.x, wall.start.y, wall.left, leftFrom),
+      end: at(wall.end.x, wall.end.y, wall.left, leftTo - length),
+      from: leftFrom, to: leftTo,
+    },
+    right: {
+      kind: 'line',
+      start: at(wall.start.x, wall.start.y, -wall.right, rightFrom),
+      end: at(wall.end.x, wall.end.y, -wall.right, rightTo - length),
+      from: rightFrom, to: rightTo,
+    },
+  };
+}
+
+function wallSidePointAt(curve: WallSideCurve, length: number, t: number): Point3 {
+  if (curve.kind === 'line') {
+    const span = curve.to - curve.from;
+    if (Math.abs(span) < 1e-9) return { ...curve.start };
+    const k = (Math.min(Math.max(t, curve.from), curve.to) - curve.from) / span;
+    return {
+      x: curve.start.x + (curve.end.x - curve.start.x) * k,
+      y: curve.start.y + (curve.end.y - curve.start.y) * k,
+      z: curve.start.z,
+    };
+  }
+  const k = length > 1e-9 ? Math.min(Math.max(t / length, 0), 1) : 0;
+  const angle = curve.startAngle + curve.sweep * k;
+  return {
+    x: curve.cx + Math.cos(angle) * curve.radius,
+    y: curve.cy + Math.sin(angle) * curve.radius,
+    z: curve.z,
+  };
+}
+
+function bumpPending(pending: Map<string, number>, code: string): void {
+  pending.set(code, (pending.get(code) ?? 0) + 1);
+}
+
+/**
+ * World-space extrusion wireframe for a wall, including opening cut frames on
+ * both wall faces. Native face triangulation is not representable as line
+ * primitives, so the unique wall/opening edges are emitted instead.
+ */
+export function wallViewGeometry(
+  wall: WallData,
+  openings: readonly WallOpeningSpec[],
+): WallViewGeometry {
+  const pending = new Map<string, number>();
+  const arcs: Primitive[] = [];
+  const linePoints: Point3[] = [];
+  if (!(wall.height > 1e-9) || !Number.isFinite(wall.height) ||
+      ![wall.start.x, wall.start.y, wall.start.z, wall.end.x, wall.end.y, wall.end.z]
+        .every(Number.isFinite)) {
+    bumpPending(pending, 'wall_height_rejected');
+    return { primitives: [], pending };
+  }
+  if (wall.kind === 3) {
+    const center = wallCenterlinePrimitive(wall);
+    return { primitives: center ? [center] : [], pending };
+  }
+  const flags = wall.flags ?? 0;
+  if ((flags & 0x60) !== 0) bumpPending(pending, 'wall_insulation_side_pending');
+  if ((flags & 0x10) !== 0) bumpPending(pending, 'wall_profile_branch_pending');
+  const curves = wallSideCurves(wall);
+  if (!curves) {
+    bumpPending(pending, 'wall_geometry_invalid');
+    return { primitives: [], pending };
+  }
+  const z0 = wall.start.z;
+  const z1 = z0 + wall.height;
+  const arc = wall.angle !== 0 ? wallArcGeometry(wall) : null;
+
+  if (!arc) {
+    const left = curves.left;
+    const right = curves.right;
+    if (left.kind !== 'line' || right.kind !== 'line') {
+      bumpPending(pending, 'wall_geometry_invalid');
+      return { primitives: [], pending };
+    }
+    const base: Point3[] = [left.start, left.end, right.end, right.start];
+    for (let index = 0; index < 4; index += 1) {
+      const a = base[index];
+      const b = base[(index + 1) % 4];
+      linePoints.push(
+        { x: a.x, y: a.y, z: z0 }, { x: b.x, y: b.y, z: z0 },
+        { x: a.x, y: a.y, z: z1 }, { x: b.x, y: b.y, z: z1 },
+        { x: a.x, y: a.y, z: z0 }, { x: a.x, y: a.y, z: z1 },
+      );
+    }
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    for (const opening of openings) {
+      if (opening.kind === 5) bumpPending(pending, 'wall_corner_window_branch_pending');
+      if (opening.kind === 3) bumpPending(pending, 'wall_opening_kind3_branch_pending');
+      if (!(opening.width > 0) || !(opening.height > 0) ||
+          ![opening.position.x, opening.position.y, opening.position.z, opening.height]
+            .every(Number.isFinite)) {
+        bumpPending(pending, 'wall_opening_cut_pending');
+        continue;
+      }
+      const t = (opening.position.x - wall.start.x) * ux +
+        (opening.position.y - wall.start.y) * uy;
+      const t0 = Math.max(0, t - opening.width / 2);
+      const t1 = Math.min(length, t + opening.width / 2);
+      if (!(t1 > t0 + 1e-9)) continue;
+      const openLo = Math.max(z0, opening.position.z);
+      const openHi = Math.min(z1, opening.position.z + opening.height);
+      if (!(openHi > openLo + 1e-9)) {
+        bumpPending(pending, 'wall_opening_cut_pending');
+        continue;
+      }
+      const lA = wallSidePointAt(left, length, t0);
+      const lB = wallSidePointAt(left, length, t1);
+      const rA = wallSidePointAt(right, length, t0);
+      const rB = wallSidePointAt(right, length, t1);
+      const frame: Point3[] = [];
+      for (const [a, b] of [[lA, lB], [rA, rB]] as const) {
+        frame.push(
+          { x: a.x, y: a.y, z: openLo }, { x: b.x, y: b.y, z: openLo },
+          { x: a.x, y: a.y, z: openHi }, { x: b.x, y: b.y, z: openHi },
+          { x: a.x, y: a.y, z: openLo }, { x: a.x, y: a.y, z: openHi },
+          { x: b.x, y: b.y, z: openLo }, { x: b.x, y: b.y, z: openHi },
+        );
+      }
+      for (const [a, b] of [[lA, rA], [lB, rB]] as const) {
+        frame.push(
+          { x: a.x, y: a.y, z: openLo }, { x: b.x, y: b.y, z: openLo },
+          { x: a.x, y: a.y, z: openHi }, { x: b.x, y: b.y, z: openHi },
+        );
+      }
+      linePoints.push(...frame);
+    }
+  } else {
+    const left = curves.left;
+    const right = curves.right;
+    if (left.kind !== 'arc' || right.kind !== 'arc') {
+      bumpPending(pending, 'wall_geometry_invalid');
+      return { primitives: [], pending };
+    }
+    for (const side of [left, right]) {
+      arcs.push({ kind: 2, cx: side.cx, cy: side.cy, cz: z0, radius: side.radius, startAngle: side.startAngle, sweep: side.sweep });
+      arcs.push({ kind: 2, cx: side.cx, cy: side.cy, cz: z1, radius: side.radius, startAngle: side.startAngle, sweep: side.sweep });
+      for (const angle of [side.startAngle, side.startAngle + side.sweep]) {
+        const x = side.cx + Math.cos(angle) * side.radius;
+        const y = side.cy + Math.sin(angle) * side.radius;
+        linePoints.push({ x, y, z: z0 }, { x, y, z: z1 });
+      }
+    }
+    for (const opening of openings) {
+      if (opening.kind === 5) bumpPending(pending, 'wall_corner_window_branch_pending');
+      if (opening.kind === 3) bumpPending(pending, 'wall_opening_kind3_branch_pending');
+      if (!(opening.width > 0) || !(opening.height > 0) ||
+          ![opening.position.x, opening.position.y, opening.position.z, opening.height]
+            .every(Number.isFinite)) {
+        bumpPending(pending, 'wall_opening_cut_pending');
+        continue;
+      }
+      const phi = Math.atan2(opening.position.y - arc.cy, opening.position.x - arc.cx);
+      let along = arc.direction > 0 ? phi - arc.startAngle : arc.startAngle - phi;
+      along = ((along % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      if (along > arc.sweep + 1e-9) continue;
+      const half = opening.width / (2 * arc.radius);
+      const lo = Math.max(0, along - half);
+      const hi = Math.min(arc.sweep, along + half);
+      if (!(hi > lo + 1e-9)) continue;
+      const openLo = Math.max(z0, opening.position.z);
+      const openHi = Math.min(z1, opening.position.z + opening.height);
+      if (!(openHi > openLo + 1e-9)) {
+        bumpPending(pending, 'wall_opening_cut_pending');
+        continue;
+      }
+      for (const side of [left, right]) {
+        const sLo = Math.max(lo, Math.min(side.startOff, side.endOff));
+        const sHi = Math.min(hi, Math.max(side.startOff, side.endOff));
+        if (!(sHi > sLo + 1e-9)) continue;
+        const angleLo = arc.startAngle + arc.direction * sLo;
+        const angleHi = arc.startAngle + arc.direction * sHi;
+        const sweep = angleHi - angleLo;
+        arcs.push({ kind: 2, cx: side.cx, cy: side.cy, cz: openLo, radius: side.radius, startAngle: angleLo, sweep });
+        arcs.push({ kind: 2, cx: side.cx, cy: side.cy, cz: openHi, radius: side.radius, startAngle: angleLo, sweep });
+        for (const angle of [angleLo, angleHi]) {
+          const x = side.cx + Math.cos(angle) * side.radius;
+          const y = side.cy + Math.sin(angle) * side.radius;
+          linePoints.push({ x, y, z: openLo }, { x, y, z: openHi });
+        }
+      }
+      for (const alongValue of [lo, hi]) {
+        const angle = arc.startAngle + arc.direction * alongValue;
+        const leftX = arc.cx + Math.cos(angle) * arc.leftRadius;
+        const leftY = arc.cy + Math.sin(angle) * arc.leftRadius;
+        const rightX = arc.cx + Math.cos(angle) * arc.rightRadius;
+        const rightY = arc.cy + Math.sin(angle) * arc.rightRadius;
+        linePoints.push(
+          { x: leftX, y: leftY, z: openLo }, { x: rightX, y: rightY, z: openLo },
+          { x: leftX, y: leftY, z: openHi }, { x: rightX, y: rightY, z: openHi },
+        );
+      }
+    }
+  }
+  const primitives: Primitive[] = [...arcs];
+  if (linePoints.length >= 2) primitives.push({ kind: 1, points: linePoints });
+  return { primitives, pending };
 }
 
 /**

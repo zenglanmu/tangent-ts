@@ -135,7 +135,7 @@ test('TCH_WATERTANK rectangular tank draws its stored plan and section outlines'
     assert.ok(Math.abs(Math.max(...xs) - expected.xmax) < 1e-6, `showType ${showType} xmax`);
     assert.ok(Math.abs(Math.min(...ys) - expected.ymin) < 1e-6, `showType ${showType} ymin`);
     assert.ok(Math.abs(Math.max(...ys) - expected.ymax) < 1e-6, `showType ${showType} ymax`);
-    assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_view_outline_only')));
+    assert.ok(!parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_view_outline_only')));
   }
 });
 
@@ -156,7 +156,7 @@ test('TCH_WATERTANK shapeType 0 plan draws the outer circle and optional hole ci
   assert.equal(parsed.status, 0);
   assert.equal(parsed.applied, 2);
   assert.deepEqual(parsed.entities[0].primitives.map(item => item.kind), [3, 3]);
-  assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_circle_plan')));
+  assert.ok(!parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_circle_plan')));
 });
 
 test('TCH_WATERTANK shapeType 0 plan skips the secondary circle when the flag is clear', () => {
@@ -175,7 +175,7 @@ test('TCH_WATERTANK shapeType 0 plan skips the secondary circle when the flag is
   const parsed = parseResult(decode(buildRecordsFrame(177n, 178n, [record])));
   assert.equal(parsed.status, 0);
   assert.deepEqual(parsed.entities[0].primitives.map(item => item.kind), [3]);
-  assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_circle_plan')));
+  assert.ok(!parsed.diagnostics.some(line => line.includes('vendor.tch.watertank_circle_plan')));
 });
 
 test('TCH_SUMPPIT plan view draws its outer TDbRect outline', () => {
@@ -206,7 +206,6 @@ test('TCH_SUMPPIT plan view draws its outer TDbRect outline', () => {
   assert.ok(Math.abs(Math.max(...xs) - 13) < 1e-6);
   assert.ok(Math.abs(Math.min(...ys) - 15.5) < 1e-6);
   assert.ok(Math.abs(Math.max(...ys) - 19.5) < 1e-6);
-  assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.sumppit_view_outline_only')));
   assert.equal(parsed.entities[0].primitives.length, 3);
   const cover = parsed.entities[0].primitives[1];
   assert.equal(cover.kind, 0);
@@ -222,10 +221,10 @@ test('TCH_SUMPPIT plan view draws its outer TDbRect outline', () => {
 
 test('TCH_SUMPPIT main facade and side elevation draw their outer outlines', () => {
   const cases = [
-    [1, 7, 13, 18.5, 21.5],
-    [2, 8, 12, 18.5, 21.5],
+    [1, 8, 7, 13, 17, 20],
+    [2, 7, 7.5, 12.5, 17, 20],
   ] as const;
-  for (const [viewType, xmin, xmax, ymin, ymax] of cases) {
+  for (const [viewType, applied, xmin, xmax, ymin, ymax] of cases) {
     const main = new BitWriter();
     writeBase(main);
     main.byte(0);
@@ -242,13 +241,15 @@ test('TCH_SUMPPIT main facade and side elevation draw their outer outlines', () 
     const record = makeRecord('TCH_SUMPPIT', 0xbc84n + BigInt(viewType), main, { dwgVersion: 1015 });
     const frame = buildRecordsFrame(175n, 176n, [record]);
     const parsed = parseResult(decode(frame));
-    assert.equal(parsed.applied, 1);
-    const points = parsed.entities[0].primitives[0].points ?? [];
+    assert.equal(parsed.applied, applied);
+    const points = parsed.entities[0].primitives
+      .slice(0, 4)
+      .flatMap(primitive => primitive.points ?? []);
     const xs = points.map(point => point.x), ys = points.map(point => point.y);
     assert.ok(Math.abs(Math.min(...xs) - xmin) < 1e-6);
     assert.ok(Math.abs(Math.max(...xs) - xmax) < 1e-6);
     assert.ok(Math.abs(Math.min(...ys) - ymin) < 1e-6);
     assert.ok(Math.abs(Math.max(...ys) - ymax) < 1e-6);
-    assert.ok(parsed.diagnostics.some(line => line.includes('vendor.tch.sumppit_view_outline_only')));
+    assert.ok(!parsed.diagnostics.some(line => line.includes('vendor.tch.sumppit_view_outline_only')));
   }
 });

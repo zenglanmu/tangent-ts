@@ -1,28 +1,38 @@
 # TCH plugin validation
 
-Last run: 2026-12-16 (final plugin pass).
+Last run: 2026-12-18 (native real-sample comparison, kind-7 fitted blocks, wall/column/slab/pipe/opening pass).
 
-Current vendor test count: 503 passed / 0 failed.
+Current vendor test count: **655 passed / 0 failed**.
 
-- `cd plugins/tch && ./node_modules/.bin/tsc --noEmit`: PASS
-- `cd plugins/tch && ./node_modules/.bin/rolldown src/index.ts --format esm --platform browser`: PASS
-- `cd plugins/tch && node --test test/*.test.ts`: **503 passed / 0 failed**
+- `cd plugins/tch && npm run check`: PASS (tsc --noEmit + rolldown bundle, 3.79 MB)
+- `cd plugins/tch && node --test test/*.test.ts`: **655 passed / 0 failed**
   (includes `vendor-plugin-builtin-blocks.test.ts`: 259 embedded T30 2D block
   definitions from `TchSys`/`WinLib2D`/`DorLib2D`/`lvtry`; `TCH_OPENING` uses the
   embedded `TCHSYS.DOOR2D`/`WIN2D` symbol when `block2d` is empty)
 - Fixture corpus: 8 frame files, 8052 frames, including real T30 demo DWGs and their extracted frames.
 - Fixture decode scan: every fixture class has at least one drawn primitive; `TCH_ERRORMSG` is the only no-geometry data class.
 - Fixture semantics scan: `extractSemantics` accepts every fixture frame.
+- Native T30 comparison harness (external, generated fixtures only): WaterTank
+  and SumpPit 2D/3D geometry dumps retained outside the repository; refreshed
+  comparison shows all 7 WaterTank 2D fixtures and all 6 SumpPit 2D/3D fixtures
+  matching native segment sets, WaterTank shape0 3D edges 96/96, and only
+  cap-triangulation diagonals differing on rectangular 3DFACE caps (wireframe
+  representation boundary). Generated fixtures are not real-sample evidence.
+- Source hygiene gate `test/vendor-plugin-source-hygiene.test.ts` rejects
+  internal module names, function addresses, vendor symbols and reverse notes
+  in `src/**`, `docs/**`, `README.md` and fixture notes.
+- Rust parser/host affine-block changes: `rustfmt --check` PASS; `cargo test`
+  NOT RUN / blocked because the pinned `solidcore` git dependency cannot be
+  fetched in this environment (network fetch error, unrelated to these edits).
 
 The full Rust workspace build was not run in this round.
 - `git diff --check`: PASS
-- `python3 scripts/check-file-size.py`: PASS (5451 code files after moving plugin tests out of the main test tree, limit 1000 lines)
+- `python3 scripts/check-file-size.py`: PASS (5728 code files, limit 1000 lines)
 - Pending inventory: 0 real registered classes. Eleven came from the original inventory; generated
-  T30 fixtures exist for the ten entity classes (external artifacts under
-  `tangent-re/work/audit2/generated_fixtures/tchgen_pending/`), no decoder yet.
-  The other 43 were added from the runtime class dictionary. The 22 names from
-  the earlier inventory that are `_TCH_*` symbol/layer names, not registered
-  AcRx classes, were removed from the registry.
+  T30 fixtures exist for the ten entity classes in the external generated fixture corpus, no decoder yet.
+  The other 43 were added from the T30 class list. The 22 names from the earlier
+  inventory that are `_TCH_*` symbol/layer names, not registered T30 classes,
+  were removed from the registry.
 Final round note (2026-12-16): generated fixtures added for the missing-instance
 TCH classes; see docs/pending.md / docs/remaining.md. Vendor tests pass; the
 generated fixtures are not checked-in real samples.
@@ -46,15 +56,15 @@ generated fixtures are not checked-in real samples.
   `TCH_AXIS_LABEL` base-14 frames decode to primitives and semantics parameters
   identical to the base-6 legacy frames; `TCH_TEXT` generated fixture decodes
   `YACR TCH TEXT`; 36 of the 38 newly generated frames open the base-14 header
-  (including 3 non-empty `TEntityFields` tables); 2 (`TCH_IDDOT`,
+  (including 3 non-empty base-14 property tables); 2 (`TCH_IDDOT`,
   `TCH_IDPROCESSLINE`) do not use base 14.
-- Base-14 property tables (`TEntityFields` + `TDBXDATAMAP`) are exposed through
+- Base-14 property tables (field table + `TDBXDATAMAP`) are exposed through
   `attributes.ts`; `TCH_FLOORPIPE`, `TCH_DOUBLELINEPIPEREDUCER` and
   `TCH_PIPECANAL` now have class-body decoders (`status: ok`, attributes still
   attached).
 - `TCH_FLOORPIPE` version 5, legacy versions 1–4 (synthetic version-4 body) and
-  the shared `TDbEquipment` base-14 reader
-  (`TDbPipeNode` + version-5 equipment fields) are covered by generated-fixture
+  the shared equipment base-14 reader
+  (shared pipe-node base + version-5 equipment fields) are covered by generated-fixture
   tests. `TCH_DOUBLELINEPIPEREDUCER` class version 2 parses its nine doubles,
   shorts, doubles and trailing string; both geometry builders are explicitly
   flagged approximations (`floorpipe_coil_approx`,
@@ -62,18 +72,18 @@ generated fixtures are not checked-in real samples.
 - `TCH_OPENING` composite child parts with an empty 2D block handle are now
   drawn through the embedded TCHSYS door/window library instead of failing the
   whole group (new group regression test).
-- `TDbInterfacesObj` and the Equipment/Fitting/Part base wrappers decode their
+- The shared interface object and the Equipment/Fitting/Part base wrappers decode their
   base-14 version-3 reference fields (including the FittingBase mode-0 trailing
   ints); semantics rows are `ok`, display is explicitly reference-only.
 - `TCH_PIPENODE` (version 1) and `TCH_PIPEATTACHMENT` (version 2) decode their
   base-class fields; display builders are intentionally empty and
   report base no-display diagnostics.
-- `TCH_VERTICALSECTION_FEED` decodes the TLabelStyle mode-0 base + version-3
+- `TCH_VERTICALSECTION_FEED` decodes the label-style mode-0 base + version-3
   profile fields and emits the header text/profile polyline approximation
   (`verticalsection_feed_approx`); non-empty well lists stay explicitly pending.
 - `TCH_PIPEPROTOTYPE` decodes its base-14 version-2 prototype/base fields and
   exposes them through semantics; display is base no-display.
-- `TCH_PIPECANAL` decodes the chained TDbPipePrototype + TDbPipe version-4 +
+- `TCH_PIPECANAL` decodes the chained pipe-prototype + pipe version-4 +
   PipeCanal version-2 fields and emits the base centre segment approximation.
 - `TCH_FIRE_EXTINGUISHER` decodes the direct filer scalar/point/vector block
   and emits one approximate symbol circle at the stored point.
@@ -85,21 +95,21 @@ generated fixtures are not checked-in real samples.
 - `TCH_Section` decodes its base-14 version-2 curve/section fields and emits
   the two-point base line (`section_approx`); non-empty record/fill lists stay
   explicitly pending.
-- `TCH_AUTOSTAIR` decodes the TDbPolyPathEnt+AutoStair fields from the
+- `TCH_AUTOSTAIR` decodes the shared polyline-path base and AutoStair fields from the
   generated pending fixture and emits one base line (`autostair_approx`).
-- `TCH_CORNERSTAIR` decodes its TDbPolyPathEnt+CornerStair fields and emits one
+- `TCH_CORNERSTAIR` decodes its shared polyline-path base and CornerStair fields and emits one
   base line (`cornerstair_approx`).
-- `TCH_CROSSSTAIR` decodes its TDbPolyPathEnt+CrossStair fields and emits one
+- `TCH_CROSSSTAIR` decodes its shared polyline-path base and CrossStair fields and emits one
   base line (`crossstair_approx`).
-- `TCH_RECTCORNERSTAIR` decodes its TDbPolyPathEnt+RectCornerStair fields and
+- `TCH_RECTCORNERSTAIR` decodes its shared polyline-path base and RectCornerStair fields and
   emits one base line (`rectcornerstair_approx`).
-- `TCH_TRIANGLESTAIR` decodes its TDbPolyPathEnt+TriangleStair fields and emits
+- `TCH_TRIANGLESTAIR` decodes its shared polyline-path base and TriangleStair fields and emits
   one base line (`trianglestair_approx`).
-- `TCH_PARALLELSTAIR` decodes its TDbPolyPathEnt+ParallelStair fields and emits
+- `TCH_PARALLELSTAIR` decodes its shared polyline-path base and ParallelStair fields and emits
   one base line (`parallelstair_approx`).
-- `TCH_SCISSORSSTAIR` decodes its TDbPolyPathEnt+ScissorsStair fields and emits
+- `TCH_SCISSORSSTAIR` decodes its shared polyline-path base and ScissorsStair fields and emits
   one base line (`scissorsstair_approx`).
-- `TCH_DOUBLEMULSTAIR` decodes its TDbPolyPathEnt+DoubleMulStair fields and
+- `TCH_DOUBLEMULSTAIR` decodes its shared polyline-path base and DoubleMulStair fields and
   emits one base line (`doublemulstair_approx`).
 - `TCH_MULTISTAIR` decodes the version-5 flag/list/double fields; its empty
   point2d list yields no display and reports `multistair_no_local_geometry`.
@@ -107,7 +117,7 @@ generated fixtures are not checked-in real samples.
   semantics is `ok` with empty params and display reports no fields.
 - `TCH_INDEXINSIGHT` has an empty base-14 class body; semantics is `ok` with an
   empty parameter map and display reports no fields.
-- `TCH_HEQUIPMENT` reuses the THDbEquipment base decoder/display
+- `TCH_HEQUIPMENT` reuses the shared equipment base decoder/display
   (`parseEquipmentBase14`); the fixture has zero block handles and reports
   `equipment_base_block_missing`.
 - The four generated fixtures for `TCH_LAYOUTLEGEND`, `TCH_PARKINGSPACE`,
@@ -136,7 +146,7 @@ generated fixtures are not checked-in real samples.
   `opening_kind_symbol_approx` marking the kind-based approximation.
 - `TCH_ESTRM` has no generated fixture yet; a synthetic point-count/bool/double
   body exercises the decoder and reports `estrm_no_geometry` for count 0.
-- `TCH_MIX_ROAD` is a transient jig helper (`CMixRoadForJig`) whose pointer
+- `TCH_MIX_ROAD` is a transient jig helper whose pointer
   fields are not DWG-persisted; it is registered as a no-display class.
 - `TCH_PIPEBASE` has no generated fixture; a synthetic body built from the
   TCH_INTERFACESOBJ header verifies the interface base, one edge item, one
@@ -167,7 +177,7 @@ generated fixtures are not checked-in real samples.
   covers angle/thickness bounds; a thickness=0 helper test asserts the
   single-rectangle fallback; an axon regression covers
   the projected frame. Kind4 bay-window
-  geometry depends on the style handle/GetPolyCurve/GetVertSlabPoly path and
+  geometry depends on the style handle and curve/slab outline path and
   remains a frame rectangle approximation. The remaining
   door-window/two-door helpers ultimately use source block handles and block
   sizing, not procedural solids. Plan-view fallback
@@ -208,7 +218,7 @@ generated fixtures are not checked-in real samples.
   and still reports `pump_block_extent_pending`, while handle-less pumps use the
   box fallback; the generated `base14_sumppit_pump.frames.txt` and
   `base14_sumppit_pump_views.frames.txt` fixtures cover that path; exact
-  native DrawPumpBlock extents/scaling remains to be ported; invalid pump dimensions
+  native pump-block extents/scaling remains to be ported; invalid pump dimensions
   emit no block and are not counted as pending (covered by regression); projected views now
   emit the same kind5 pump block refs and `view_sumppit_pump_block_pending`,
   covered by synthetic and generated `base14_sumppit_pump.frames.txt` elevation
@@ -231,7 +241,7 @@ generated fixtures are not checked-in real samples.
   approximate quad wireframe; elevation/axon views project that shared profile
   wireframe as well (fallback line paths report `view_handrail_fallback` and
   spatial fallback reports `handrail_spatial: fallback_approximations`);
-  exact TDbCurveMesh subdivision/mesh output and shape-display handling remain
+  exact curve-mesh subdivision/mesh output and shape-display handling remain
   to be ported. A synthetic type1/width1000/
   height100/alignment0 regression test covers the profile bounds; synthetic type2
   thickness-band and type3 circular-profile tests cover their z ranges; a
@@ -245,7 +255,7 @@ generated fixtures are not checked-in real samples.
   a synthetic map-field regression verifies these values.
   Spatial now builds rectangular or round cross-sections along straight or
   bulge-sampled arc paths; a synthetic arc/round regression asserts sampled
-  ring geometry, while exact native DrawMesh subdivision/face emission is still
+  ring geometry, while exact native mesh subdivision/face emission is still
   represented as an approximate wireframe.
 - `base14_pipebase.frames.txt` (generated by `YACRTCHPIPEBASE`) validates the
   real base-14 PipeBase body with empty edge/soft-pointer lists.
@@ -282,15 +292,15 @@ generated fixtures are not checked-in real samples.
   projected linework; floor rectangles and room spaces contribute projected
   outline geometry; pipe view geometry now prefers stored diameter and samples
   swept arcs into tube segments; slab holes contribute their own prism walls.
-- `TCH_UNDERLYINGSURFACE` / `TCH_SMOKECONTROLZONE` now emit both the TdSpace
+- `TCH_UNDERLYINGSURFACE` / `TCH_SMOKECONTROLZONE` now emit both the space
   outline and `polygons` list when present (unit test with a 3-vertex polygon).
 - The built-in block registry now also contains 91 PolyShape 2D blocks
   (`$POLYSHAPE$...`); bulged polylines are chord-approximated and marked
   partial.
-- Base-14 `TDbSymbWithText` version 4 (`readBase14SymbolBase`) plus the two
-  equipment-dimension classes: `TCH_EQUIPMENTDIM` (TDbEquipmentDim class
+- Base-14 symb-with-text version 4 (the base-14 symbol reader) plus the two
+  equipment-dimension classes: `TCH_EQUIPMENTDIM` (equipment-dimension class
   version 2: two points, two labels, six doubles, two bytes and flag) and
-  `TCH_EQUIPDIM2` (TDbEquipDimNew class version 3: two points, flag, two
+  `TCH_EQUIPDIM2` (newer equipment-dimension class version 3: two points, flag, two
   int16s, seven labels, trailing integer). Both generate `tch_base=14`
   semantics rows and round-trip through YANS; geometry is limited to the base
   polyline (`equipmentdim_leader_approx` / `equipdim2_dimension_line_only`).
@@ -350,10 +360,10 @@ generated fixtures are not checked-in real samples.
   vertex 1 bulge 0.5, height 500, elevation 100; decode applies 2 primitives
   (straight/arc contour pieces).
 - Generated `base14_watertank_shape0_sect.frames.txt`: two shapeType=0
-  showType=1/2 instances; decode applies `[6, 6]` for the DrawCircleSect0
+  showType=1/2 instances; decode applies `[6, 6]` for the circular section
   Length×Height frame, two 300-sagitta arcs and three rest/support rectangles.
 - Generated `base14_watertank_type2.frames.txt`: three real shapeType=2 fixtures
-  (showType 0/1/2); decode applies `[4, 6, 5]` (plan = height×length rectangle + two inner TDbRects; main-section = rectangle + two side arcs + optional top nameplate + two quarter bottom supports; left-section = circle + nameplate + three marker lines
+  (showType 0/1/2); decode applies `[4, 6, 5]` (plan = height×length rectangle + two inner rectangles; main-section = rectangle + two side arcs + optional top nameplate + two quarter bottom supports; left-section = circle + nameplate + three marker lines
   plus hole circle, main = height×length rectangle, left = circle radius Length/2).
 - Generated `base14_watertank_views.frames.txt`: four real `YACRTCHWATERTANKVIEWS`
   instances covering shapeType=1 showType=0/1/2 and shapeType=0 showType=0;
@@ -379,7 +389,7 @@ generated fixtures are not checked-in real samples.
   by `rotation`; diagnostic `vendor.tch.watertank_view_outline_only`).
   `shapeType=0` plan draws the outer circle plus optional hole circle (flag-clear single-circle regression)
   (`vendor.tch.watertank_circle_plan`); `shapeType=2` plan/main/left now draw
-  their outer TDbRect/circle outlines (`vendor.tch.watertank_circle_plan2_outline_only`
+  their outer rectangle/circle outlines (`vendor.tch.watertank_circle_plan2_outline_only`
   / `watertank_circle_main_section_outline_only` /
   `watertank_circle_left_section_outline_only`). Internal details remain pending. `TCH_SUMPPIT` exposes `viewType` (0 plan /
   1 main facade / 2 side elevation) plus `length`/`width`/`height`/`angle`/
@@ -391,7 +401,7 @@ generated fixtures are not checked-in real samples.
   plan/main-facade/side-elevation outer rectangles are implemented
   (`vendor.tch.sumppit_view_outline_only`), plan holes are emitted as circles
   or rotated squares, and the plan cover outline is emitted as the second
-  TDbRect (concentric + 2*coverOffset when coverFactor=1). Plan pump blocks are
+  rectangle (concentric + 2*coverOffset when coverFactor=1). Plan pump blocks are
   emitted as kind-5 block references using the recorded pump handle and
   pumpPlanLength/pumpPlanWidth as scale factors
   (`vendor.tch.sumppit_pump_scale_assumed_unit`); main/side pump blocks and
@@ -407,8 +417,182 @@ generated fixtures are not checked-in real samples.
   WaterTank covers, slab OCS orientation and Opening source blocks).
 - **NOT RUN**: full parent `npm test`, Rust workspace build, real Windows/
   macOS/Android/Web runtime, GUI/GPU/pixel acceptance. The generated fixtures
-  are not real-sample evidence; the fixtures generated in `tangent-re` are
-  external artifacts.
+  are not real-sample evidence.
+
+## Native real-sample pass 4: result cap, pipes, stairs, trays, sections, openings (2026-12-18)
+
+- Result-frame cap raised from 4 MiB to 32 MiB in both plugin ABI constants and
+  the Rust host result parser (still bounded by pre-allocation length check,
+  base64 pre-check, entity/primitive/point counters and exact EOF). Circletext
+  spatial output is now 4.25 MiB and water-well 6.81 MiB; both decode without
+  `vendor.result_too_large`. Rust `cad-ui-core` vendor tests: 20 passed / 0
+  failed / 1 ignored.
+- TCH_PIPE/TCH_DOUBLELINEPIPE: valve-break and visible-window plan curves,
+  vertical riser open arcs, double-line offset edges/text and flange-trimmed 3D
+  tubes; water-pump double-line 2D 66/66 prims and 3D 24/24 edges, municipal
+  2D 12/12 and 3D 4416/4416 shared. Cross-pipe break and meter-unit config
+  remain explicit pending.
+- TCH_RECTSTAIR/TCH_LINESTAIR: native child geometry, ascent 3D, handrail boxes,
+  rect-stair floor/rail paths; mep line-stair 3D 573/573 edges, rect-stair 2D
+  exact on real samples; handrail curvemesh remains pending.
+- TCH_CABLETRY: stored-edge plan geometry and U-channel/rail/rung spatial
+  wireframes; electrical 2D 53/53 prims and 3D 644/644 shared, mep exact.
+- TCH_VERTICALSECTION: native scale/ground/pipe/well/table geometry and text;
+  2D 269 prims/50 texts vs native 291/52, 3D suppressed plan-only; hatch,
+  scale arrows and table tail remain explicit pending.
+- TCH_OPENING: real records use the fixed last-eight handle slots, native 2D
+  block scales/mirror sign and label text; real mep/electrical block and label
+  regressions added. Native extra LINE and unit-fit 3D scale remain pending.
+- TCH_EFITTING/HVAC fitting 3D: Tee 2D and Style 0/1 elbow/tee faces, exact
+  hvac elbow arc stations; Style 2 and HVAC reducer/tee/cross/offset 3D pending.
+- TCH_WATERTANK real water-pump 2D 84/84 and 3D 112/112 shared edges;
+  TCH_RADIATOR plan polylines now at z=0 like native.
+- New tests: result-frame-cap, radiator-views, watertank-real-views,
+  doublelinepipe-views, cabletray-views, verticalsection-views,
+  fitting-3d-views, opening-real-frames. Verification: plugin suite
+  **655 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
+  architecture/manifest/file-size/`git diff --check` gates PASS.
+
+
+Latest external batch comparison after these changes (161 class rows, zero batch
+decode errors): **94 mismatch, 20 no_geometry, 20 segment_match, 10
+no_plugin_frames, 9 plugin_zero_geometry, 8 plugin_extra_geometry**; 8
+context-driven row changes remain (TCH_FLANGE water-pump mismatch->segment_match,
+4 TCH_PIPEFITTING rows, double-line/pipe plan primitive counts). New segment
+matches: TCH_WATERTANK@water-pump, TCH_CABLETRY@mep, TCH_LINESTAIR@circletext,
+TCH_EFITTING@mep, TCH_PIPEFITTING@mep/circletext (alongside existing
+TCH_PUMP/TCH_EEQUIPMENT/TCH_DUCTNODE/TCH_FLANGE).
+## Native comparison batch mode and view alignment pass 3 (2026-12-18)
+
+- External comparison harness now supports whole-drawing batch plugin decode
+  and recursive native child expansion: 161 class rows compare cleanly (99
+  mismatch, 20 no_geometry, 14 segment_match, 10 no_plugin_frames, 10
+  plugin_zero_geometry, 8 plugin_extra_geometry), with single-record reference
+  outputs retained. 293 nested child primitives are expanded; remaining
+  `GEOMETRY not_dumped` leaf primitives are 0. Before the result-frame cap was
+  raised to 32 MiB (see the section below), whole-drawing spatial decode of the
+  largest samples exceeded the 4 MiB plugin result frame limit
+  (`vendor.result_too_large`); those rows are marked and use single-record
+  references. The recurring 2D origin-anchored lines were confirmed as native
+  output, not a harness transform artifact.
+- TCH_PUMP now decodes equipment block handles and emits native kind-5 block
+  references in 2D/3D; TCH_DUCTNODE decodes the native interface/makeup fields
+  and emits node-type line/elbow/tee 2D outlines plus flange/elbow/tee 3D
+  face wireframes, with explicit pending for unverified node types.
+- TCH_DBHVACDUCT/TCH_DBHFITTING decode cached tails and runtime fields, emit
+  native duct/fitting 2D/3D wireframes (rectangular flange ring and elbow
+  tubes), with pending reducer/tee/cross/offset and round branches.
+- TCH_FLANGE/TCH_PIPEFITTING decode adjacent pipe/interface context and emit
+  native 2D flange/elbow/corner geometry and 3D annular/tube wireframes;
+  context-unresolved single records fall back with explicit diagnostics.
+  TCH_FLANGE water-pump plan/spatial geometry now matches the native segments
+  (135 plan primitives across the matched frames; 3D unique edges 1080/1080).
+- TCH_EEQUIPMENT/TCH_EFITTING decode class maps and emit native blocks/arms,
+  elbow outlines and equipment 3D faces where verified; tee/other 3D branches
+  remain pending.
+- TCH_LINESTAIR/TCH_RECTSTAIR implement native 2D treads/break/cut clipping and
+  3D line-stair faces, with pending ascent/open-side/handrail child branches
+  and rect-stair child primitives.
+- TCH_ELEVATION and SumpPit water-level elevation symbols emit native
+  triangle/baseline/text geometry and two-step auto-fit scaling; the remaining
+  text metric assumption carries `sumppit_water_level_dim_text_metrics_assumed`.
+- TCH_RADIATOR now uses the stored centre/rotation/length/width/height and
+  emits the native plan rectangle and 3D box rather than the old start/end
+  approximation.
+- New/extended tests: `vendor-plugin-pump-views.test.ts`,
+  `vendor-plugin-ductnode-views.test.ts`,
+  `vendor-plugin-hvac-fittings-views.test.ts`,
+  `vendor-plugin-flange-fitting-views.test.ts`,
+  `vendor-plugin-electrical-equipment-views.test.ts`,
+  `vendor-plugin-stair-views.test.ts`,
+  `vendor-plugin-elevation-symbol.test.ts`,
+  `vendor-plugin-radiator-views.test.ts`.
+- Verification: plugin suite **655 passed / 0 failed**; `npm run check` PASS;
+  `git diff --check` PASS; reference-trace/source-hygiene/architecture/
+  fixture-manifest/file-size gates PASS.
+
+## Native real-sample comparison, fitted blocks and class view alignment (2026-12-18)
+
+- External native geometry comparison now covers nine real demo DWGs and 60
+  generated fixture drawings: 11,234 TCH entities surveyed, 359 real entities
+  dumped in 2D/3D, 161 class-by-class rows compared. Text and elevation
+  primitives are dumped as `TCHTEXT`/`TCHELEV`; raw/parsed dumps, scripts and
+  the full report are retained outside this repository. Generated/real dumps
+  are comparison evidence only, not product acceptance.
+- ABI v1 parser extension adds kind 7 (fitted block, fixed 67-byte payload:
+  block handle, origin, target size, Z rotation, anchor mode and flags). The
+  host measures the referenced block's local geometry extents: positive target
+  components fit that world size, non-positive components are explicit scale
+  (`-1` = unit), anchors are origin/XY-centre/XY-bottom-centre, and flag bit 0
+  makes Y follow fitted X for tall blocks. Plugin encode/decode, Rust parse,
+  scene expansion, picking and measurement matches are updated with tests.
+- SumpPit pump blocks now use fitted block references in plan/main/side and 3D
+  instead of assumed unit scaling; degenerate extents fall back to unit scale
+  instead of reproducing the native near-zero-extent huge scale artifact.
+- Opening kind 6/7 3D door/window blocks use fitted blocks (block3d mode 0,
+  block2d mode 1, reference-line midpoint, Y-follow-X); kind 4 bay-window
+  styles 2/3/4, side slabs and 3D glass/frame extrusion are implemented; kind 3
+  curved/straight-wall arc-window extrusion is implemented. Remaining: bay
+  style 1, curved-wall bay 2D clipping, frame 3D miter and band-window 3D side
+  branches.
+- TCH_WALL/TCH_COLUMN: virtual-wall centre line, curved-wall side curves/arcs,
+  opening frame edges, fortified/zero-height/arc columns and extrusion edges;
+  remaining: insulation thickness, profile branches, attached-wall clipping and
+  column shell branches.
+- TCH_SLAB/TCH_VERTSLAB: normal branch selection, boundary/hole extrusion,
+  signed thickness, hole-span geometry and vertical-slab plane/hole handling;
+  remaining: dispersion-unit, zero-normal and vert-slab bulge branches.
+- TCH_PIPE: diameter/config scaling, fitting endpoint trim, 8/90-segment tube
+  wireframes and vertical/horizontal 2D branches; remaining: document PS-config,
+  broken curves, vertical open-arc nodes and base-14 pipe bodies.
+- New plugin tests: `vendor-plugin-block-fit.test.ts`,
+  `vendor-plugin-opening-remaining.test.ts`, `vendor-plugin-wall-column-views.test.ts`,
+  `vendor-plugin-slab-views.test.ts`, `vendor-plugin-pipe-views.test.ts`.
+- Verification: plugin suite **594 passed / 0 failed**; `npm run check` PASS;
+  `git diff --check` PASS; architecture/manifest/file-size/reference-trace gates
+  PASS. Rust `cad-ui-core` vendor tests **20 passed / 0 failed / 1 ignored**;
+  `cad-app` lib vendor tests **18 passed / 0 failed / 2 ignored** (`-j1`).
+
+## T30 native view alignment and affine blocks (2026-12-18)
+
+- WaterTank fixed views now match the native 2D dumps: rectangular plan/main/left
+  counts `[7, 11, 13, 2]` (inlets `[29, 11, 13, 2]`, holeRect `[5, 11, 13, 2]`,
+  sleeper1 `[7, 13, 11, 2]`), shapeType2 `[4, 7, 5]`, shapeType0 sections
+  `[7, 7]`; inlet lines/rects, water-level ticks, sleeper frames, hole holds and
+  tooltip offsets follow the native geometry. New test:
+  `vendor-plugin-watertank-views.test.ts`; base14/fixed-view expectations updated.
+- SumpPit plan/main/side now follow the native fixed views: plan `[3, 12, 11]`
+  (cover1 `[4, 12, 11]`, cover2 `[9, 12, 11]`, water `[3, 29, 28]`); plan pumps
+  are gated by a valid handle, main/side always emit the three pump symbol lines,
+  water-level dimension labels use native rows, and elevation symbols remain
+  explicitly pending. Spatial SumpPit 3D now emits the native downward pit box,
+  cover face and upward hole box edges (pump block scale extents documented as
+  pending). New test: `vendor-plugin-sumppit-views.test.ts`.
+- TCH_OPENING kinds 3..7 use dedicated 2D/3D branches: kind6/7 emit native
+  lines/arcs, kind5 emits band-window geometry, kind3 is pending for wall arcs,
+  kind4 is pending for bay-window style geometry; generic WIN2D/DOOR2D/DOOR3D
+  substitutions were removed. New test: `vendor-plugin-opening-native-views.test.ts`.
+- TCH_VENTPIPE and TCH_DBHVACDUCT now expose native height/section/arc fields and
+  generate native-style row×column wireframes (5×2 rectangular, 24-side round,
+  arc segments, vent-pipe boxes/cylinders). New test:
+  `vendor-plugin-duct-views.test.ts`.
+- ABI v1 parser extension adds primitive kind 6 (fixed 105-byte affine block:
+  block handle, origin and 3×3 basis columns). Host parsing, scene assembly,
+  picking/measure matches and plugin encode/decode support it. Rail block arrays
+  on slopes emit kind 6 shear blocks instead of a pending diagnostic; WaterTank
+  shapeType2 covers use kind 6 horizontal-axis rotations. New test:
+  `vendor-plugin-block-affine.test.ts`.
+- WaterTank circular 3D views use the native 8-sided cylinder wall plus native
+  leg/support prisms; rectangular sleeper/tank/hole 3D edges match native except
+  for native 3DFACE cap-triangulation diagonals (wireframe representation).
+- Internal module/function/address references were removed from plugin source,
+  docs and fixture notes; `test/vendor-plugin-source-hygiene.test.ts` enforces
+  the gate.
+- Verification: `npm run check` PASS; `node --test test/*.test.ts` **554 passed**
+  / 0 failed; `git diff --check` PASS. External native T30 geometry comparison
+  retained outside the repository (generated fixtures only). Rust host tests
+  NOT RUN: pinned `solidcore` git dependency fetch is blocked in this environment;
+  `rustfmt --check` PASS on the changed Rust files.
 
 ## Source structure refactor (2026-12-16)
 
@@ -418,3 +602,32 @@ generated fixtures are not checked-in real samples.
   definitions from `TchSys`/`WinLib2D`/`DorLib2D`/`lvtry`; `TCH_OPENING` uses the
   embedded `TCHSYS.DOOR2D`/`WIN2D` symbol when `block2d` is empty)
 - Full parent `npm test` and the Rust workspace build: NOT RUN.
+
+## Result-frame cap raised to 32 MiB (2026-12-18)
+
+- Full-drawing spatial `decodeView(records, 'spatial')` exceeded the 4 MiB
+  plugin result-frame limit (`vendor.result_too_large`) for the two largest
+  real-sample frame fixtures. Measured batch result sizes with the new cap:
+  `circletext` (3,249 records) -> plan 285,252 B / 2,737 primitives, spatial
+  4,457,880 B / 3,327 primitives (182,350 points, 3,020 entity groups);
+  `water-well` (804 records) -> plan 72,968 B / 1,300 primitives, spatial
+  7,144,755 B / 854 primitives (297,006 points, 784 entity groups). Across the
+  eight real frame fixtures the largest spatial result is 7,144,755 B
+  (6.814 MiB); the other six are below 1.7 MiB.
+- `MAX_RESULT_BYTES` is now 32 MiB in both the plugin ABI constants and the
+  host result parser, matching the semantics-frame bound. The cap remains
+  bounded: base64 input is pre-checked at `MAX_RESULT_BYTES * 4 / 3 + 8`,
+  parsing still enforces `MAX_ENTITY_GROUPS` (200,000), `MAX_PRIMITIVE_COUNT` /
+  `MAX_APPLIED` (2,000,000), `MAX_PRIMITIVE_POINTS` (1,000,000), diagnostics
+  and exact EOF, and `u32` count fields bound any single entity/primitive
+  count well below the frame cap.
+- New tests: `test/vendor-plugin-result-frame-cap.test.ts` (32 MiB constant,
+  >4 MiB frame encode/parse, >32 MiB refusal before allocation); Rust
+  `a_result_over_4_mib_settles_and_validates_as_extra_view` (settle and extra
+  spatial-view base64 paths accept a 4,320,005 B frame) and
+  `the_result_frame_byte_cap_is_exact_and_bounded` (exact cap accepted by the
+  size gate, cap+1 and oversized base64 refused).
+- Verification: plugin suite **633 passed / 0 failed**; `npm run check` PASS;
+  `cad-ui-core` vendor tests **20 passed / 0 failed / 1 ignored**;
+  `cargo check -p cad-ui-core --locked -j1` PASS. Full workspace tests and
+  comparison-table regeneration: NOT RUN (outside this change).

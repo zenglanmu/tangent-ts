@@ -171,11 +171,11 @@ test('elevation decodes tip lines, applied scale and baseline text', () => {
   assert.equal(texts.length, 1);
   assert.deepEqual(texts[0], {
     kind: 4,
-    origin: { x: 946, y: 425, z: 0 }, // far - 0.3*scale, baseline + 0.3*nominal
-    height: 297.5, // 0.85 * nominal (3.5 * 100)
+    origin: { x: -500, y: 670, z: 0 }, // left vertex - baseWidth/6, baseline + ratio + text
+    height: 350, // textHeight * scale
     rotation: 0,
     wrapWidth: 0,
-    attachment: 9, // AddRuns align 2 -> baseline right
+    attachment: 7,
     text: '2.015',
   });
   assert.equal(reasons.size, 0);
@@ -207,7 +207,8 @@ test('elevation flags & 32 emits an explicit solid-triangle outline', () => {
   const textPrimitive = texts[0];
   assert.equal(textPrimitive.kind, 4);
   if (textPrimitive.kind === 4) {
-    assert.deepEqual(textPrimitive.origin, { x: 1111, y: -5, z: 0 });
+    assert.deepEqual(textPrimitive.origin, { x: -1760, y: 670, z: 0 });
+    assert.equal(textPrimitive.height, 350);
     assert.equal(textPrimitive.attachment, 7);
     assert.equal(textPrimitive.text, '2.000');
   }

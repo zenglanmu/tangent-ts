@@ -249,8 +249,21 @@ export function ventPipeSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { start: pointJson(data.start), end: pointJson(data.end), width: data.width },
-    refs: [], base: 4, classVersion: data.version,
+    params: {
+      start: pointJson(data.start), end: pointJson(data.end),
+      width: data.width, height: data.height,
+      sectionType: data.sectionType, ductType: data.ductType,
+      bulge: data.bulge, kind: data.kind,
+      verticalAngle: data.verticalAngle,
+      flangeThickness: data.flangeThickness,
+      flangeHead: data.flangeHead,
+      ductWeight: data.ductWeight, mode: data.mode,
+      calWeight: data.calWeight ?? 0,
+      calFlag: data.calFlag ?? 0,
+      calExtra: data.calExtra ?? 0,
+      calLabel: data.calLabel ?? '',
+    },
+    refs: [], base: data.base ?? 4, classVersion: data.version,
   };
 }
 
@@ -261,7 +274,30 @@ export function ventPipeFromRow(row: SemanticsRow): VentPipeData | null {
   const end = pointFrom(params.end);
   const width = numberFrom(params.width);
   if (!start || !end || width === null) return null;
-  return { start, end, width, version: 1, scale: unitScale(row.units) };
+  const height = numberFrom(params.height) ?? width;
+  const bulge = numberFrom(params.bulge) ?? 0;
+  const sectionType = integerFrom(params.sectionType) ?? 0;
+  const ductType = integerFrom(params.ductType)
+    ?? (Math.abs(bulge) > 1e-6 ? 2 : 1);
+  const kind = integerFrom(params.kind) ?? 0;
+  const verticalAngle = numberFrom(params.verticalAngle) ?? 0;
+  const flangeThickness = numberFrom(params.flangeThickness) ?? 0;
+  const flangeHead = numberFrom(params.flangeHead) ?? 0;
+  const ductWeight = numberFrom(params.ductWeight) ?? 0;
+  const mode = integerFrom(params.mode) ?? 0;
+  const calWeight = numberFrom(params.calWeight) ?? 0;
+  const calFlag = integerFrom(params.calFlag) ?? 0;
+  const calExtra = numberFrom(params.calExtra) ?? 0;
+  const calLabel = typeof params.calLabel === 'string' ? params.calLabel : '';
+  if (![height, bulge, verticalAngle, flangeThickness, flangeHead,
+    ductWeight, calWeight, calExtra].every(Number.isFinite)) return null;
+  const version = row.source?.class_version ?? 1;
+  return {
+    start, end, width, height, sectionType, ductType, bulge, kind,
+    verticalAngle, flangeThickness, flangeHead, ductWeight, mode,
+    version, scale: unitScale(row.units),
+    calWeight, calFlag, calExtra, calLabel,
+  };
 }
 
 
@@ -275,7 +311,13 @@ export function radiatorSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { start: pointJson(data.start), end: pointJson(data.end), width: data.width },
+    params: {
+      start: pointJson(data.start), end: pointJson(data.end), width: data.width,
+      center: pointJson(data.center ?? data.start),
+      rotation: data.rotation ?? 0,
+      length: data.length ?? Math.hypot(data.end.x - data.start.x, data.end.y - data.start.y),
+      height: data.height ?? 0,
+    },
     refs: [], base: 6, classVersion: data.version,
   };
 }
@@ -287,7 +329,18 @@ export function radiatorFromRow(row: SemanticsRow): RadiatorData | null {
   const end = pointFrom(params.end);
   const width = numberFrom(params.width);
   if (!start || !end || width === null) return null;
-  return { start, end, width, version: 1, scale: unitScale(row.units) };
+  const center = pointFrom(params.center) ?? {
+    x: (start.x + end.x) * 0.5,
+    y: (start.y + end.y) * 0.5,
+    z: start.z,
+  };
+  const rotation = numberFrom(params.rotation) ?? Math.atan2(end.y - start.y, end.x - start.x);
+  const length = numberFrom(params.length) ?? Math.hypot(end.x - start.x, end.y - start.y);
+  const height = numberFrom(params.height) ?? 0;
+  return {
+    start, end, width, center, rotation, length, height,
+    version: 1, scale: unitScale(row.units),
+  };
 }
 
 
@@ -369,6 +422,12 @@ export function hvacFittingSemantics(
       roundEnd: data.roundEnd,
       axis: pointJson(data.axis),
       planar: data.planar,
+      ...(data.runtime !== undefined ? { runtime: data.runtime } : {}),
+      ...(data.normal ? { normal: pointJson(data.normal) } : {}),
+      ...(data.height0 !== undefined ? { height0: data.height0 } : {}),
+      ...(data.height2 !== undefined ? { height2: data.height2 } : {}),
+      ...(data.sectionType !== undefined ? { sectionType: data.sectionType } : {}),
+      ...(data.style !== undefined ? { style: data.style } : {}),
     },
     refs: [],
   };
@@ -501,6 +560,12 @@ export function hvacFittingFromRow(row: SemanticsRow): HvacFitting | null {
   const pt5 = pointFrom(params.pt5);
   const axis = pointFrom(params.axis);
   if (!pt0 || !pt1 || !pt2 || !pt3 || !pt5 || !axis) return null;
+  const normal = params.normal !== undefined ? pointFrom(params.normal) : undefined;
+  const runtime = params.runtime !== undefined ? integerFrom(params.runtime) ?? undefined : undefined;
+  const height0 = params.height0 !== undefined ? numberFrom(params.height0) ?? undefined : undefined;
+  const height2 = params.height2 !== undefined ? numberFrom(params.height2) ?? undefined : undefined;
+  const sectionType = params.sectionType !== undefined ? integerFrom(params.sectionType) ?? undefined : undefined;
+  const style = params.style !== undefined ? integerFrom(params.style) ?? undefined : undefined;
   return {
     type: kind as HvacFittingKind,
     pt0,
@@ -523,6 +588,12 @@ export function hvacFittingFromRow(row: SemanticsRow): HvacFitting | null {
     roundEnd: params.roundEnd === true,
     axis,
     planar: params.planar !== false,
+    ...(runtime !== undefined ? { runtime } : {}),
+    ...(normal ? { normal } : {}),
+    ...(height0 !== undefined ? { height0 } : {}),
+    ...(height2 !== undefined ? { height2 } : {}),
+    ...(sectionType !== undefined ? { sectionType } : {}),
+    ...(style !== undefined ? { style } : {}),
   };
 }
 

@@ -65,7 +65,7 @@ export interface SheetData {
   scale: number;
 }
 
-/** `TGridStyle::dwgInFields` for plain versions 1…2. */
+/** Read `TGridStyle` for plain versions 1…2. */
 function readGridStyle(main: import('../../core/bit-reader.ts').BitReader, reasons: Map<string, number>): GridStyle | null {
   const version = main.readByte();
   if (version >= 3) {
@@ -93,7 +93,7 @@ function readGridStyle(main: import('../../core/bit-reader.ts').BitReader, reaso
   return { flags, valueA, valueB, shortA, byteA, doubleA, doubleB, tail };
 }
 
-/** `TDividerStyle::dwgInFields` for plain version 1. */
+/** Read `TDividerStyle` for plain version 1. */
 function readDividerStyle(
   main: import('../../core/bit-reader.ts').BitReader,
   reasons: Map<string, number>,

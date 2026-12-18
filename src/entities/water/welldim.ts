@@ -1,4 +1,4 @@
-// `TCH_WELLDIM`: well dimension (TDbWellDim, tch_pipewire ).
+// `TCH_WELLDIM`: well dimension (TDbWellDim).
 //
 // TDbSymbWithText base + byte version<3: BitShort, double, two point2d and a
 // soft-pointer handle. This draws the dimension span between the two points.

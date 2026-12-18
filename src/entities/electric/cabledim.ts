@@ -4,7 +4,7 @@
 // The version>=6 branch reads a data-version byte, two encrypted doubles,
 // two handles, two point3d fields + direction, two doubles, five ushorts,
 // three plain strings, two ushorts + one double, an optional encrypted double
-// list and a trailing plain string. `ExplodeOrDraw2d` builds the cable
+// list and a trailing plain string. The native 2D draw builds the cable
 // dimension geometry and labels; this decoder exposes all parsed fields and
 // emits the point-to-point base line (`vendor.tch.cabledim_approx`).
 

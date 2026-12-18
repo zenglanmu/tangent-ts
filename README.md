@@ -49,7 +49,7 @@ the host validates that global before use.
 
 The binary frames are specified in [docs/abi-v1.md](docs/abi-v1.md). The result
 frame contains entity groups and primitives (lines/segments/arcs/circles/text/
-block inserts), with `applied` equal to the primitive count.
+block inserts, affine block references and fitted block references), with `applied` equal to the primitive count.
 
 ## Semantics frames (ADR 0030 D7/D8)
 
@@ -167,12 +167,12 @@ Real replay of the AC1015 T30 samples (`readT20Base` base 5):
 | `天正MEP协同` `TCH_COLUMN` | 99/99 | |
 | `天正MEP协同` `TCH_SPACE` | 44/44 | |
 | `双排吊架演示用例` `TCH_CABLETRY` | 555/555 | base-5 edges + map fallback |
-| `采暖平面图+系统图+原理图` `TCH_RADIATOR` | 378/378 | TDbPipeNode + TLabelStyle |
-| `小区污水计算` `TCH_WELL` | 26/26 | TDbEquipment + TLabelStyle |
+| `采暖平面图+系统图+原理图` `TCH_RADIATOR` | 378/378 | shared pipe-node + label-style base |
+| `小区污水计算` `TCH_WELL` | 26/26 | shared equipment + label-style base |
 | `7版空调风管平面` `TCH_AIRLETS` | 32/32 | type byte + five doubles |
 | `7版空调风管平面` `TCH_DUCTNODE` | 64/64 | version 2 key + makeup fallbacks |
-| `天正MEP协同` `TCH_HANDRAIL` | 20/20 | TDbPolyPathEnt base + handrail fields |
-| `7版空调风管平面` `TCH_VENTPIPE` | 64/64 | TDbPipePrototype + TDbDuct |
+| `天正MEP协同` `TCH_HANDRAIL` | 20/20 | shared polyline-path base + handrail fields |
+| `7版空调风管平面` `TCH_VENTPIPE` | 64/64 | shared pipe-prototype + duct base |
 
 Real replay of the core building frames (AC1027, standalone `decode`):
 
@@ -234,14 +234,14 @@ T30 cipher bodies (base 9…13) are refused with a stable
 **T30 V1.0 `save version 21` (base version 14)** is a separate serialization,
 not the old protected body: `core/base14.ts` reads the two version bytes, the
 Layout2Wcs GUID text (base-26 code-unit pairs; GUID digits 15/19/2 carry the
-per-object field mode), the mode-derived `TgDataEncrypt` strings (XOR + base-26
+per-object field mode), the mode-derived encrypted field strings (XOR + base-26
 code units with two inserted digits and a reversed string), the main-stream
-`TEntityFields` count and the `TDBXDATAMAP` block. Class readers then continue
+base-14 property-table count and the `TDBXDATAMAP` block. Class readers then continue
 with the class version byte and the encrypted field stream. `TCH_WALL` (class
 version 12), `TCH_COLUMN` (7…10) and `TCH_AXIS_LABEL` (7) decode the base-14
 geometry; their primitives and semantics parameters are byte-identical to the
 legacy base-6 save of the same three generated entities. A non-empty
-`TEntityFields` payload is refused with `vendor.tch.base14_fields` (never
+base-14 property-table payload is refused with `vendor.tch.base14_fields` (never
 guessed), and base-14 records of classes without a base-14 class reader stay
 unsupported instead of falling back to the base-6 layout. Evidence comes from
 the generated fixtures under `fixtures/generated/` (see its README); they are
@@ -264,7 +264,7 @@ version/edge tail. `TCH_HVACDIMENSION` style 1 in this sample is the same
 single-line label as style 0 plus a leader to `Pt7` (style 4 keeps the 2×2
 table). `TCH_PIPE` / `TCH_PIPEFITTING` now decode.
 
-`TCH_DBHEQUIPMENT` has no upstream reference decoder (MiniCAD stops at the HVAC
+`TCH_DBHEQUIPMENT` has no upstream reference decoder (the upstream reference decoder stops at the HVAC
 duct/fitting classes). The plugin decodes it from the AC1018 sample's T20 map:
 `Pt0` is the insertion point, `Vt5`/`Vt6` are the symbol frame, and the
 `Id3`/`Id4`/`Id5` map slots are symbol block handles (deduplicated; a slot that
@@ -366,7 +366,7 @@ the ones with a display decoder:
 
 - base 6…8 bodies directly; base 9…13 through `cipher.ts`; base 14 is the T30
   V1.0 save-version-21 layout owned by `base14.ts` (not a cipher body), with its
-  `TEntityFields` entries (source `bag`) and `TDBXDATAMAP` entries (source `map`);
+  base-14 property-table entries (source `bag`) and `TDBXDATAMAP` entries (source `map`);
 - the base field bag and the `TDBXDATAMAP` block with all value types
   (bool/char/short/long/double/text/point2d/point3d/handle/nested bag);
 - handle-valued items paired with the record's handle stream in slot order
@@ -404,18 +404,18 @@ records/result frames are unchanged). The view kinds are:
 | `axon` | isometric projection of the same wireframe |
 | `spatial` | world-space 3D edges for the 3D parameter model (walls, curved walls, columns, doors/windows, slabs, vertical panels, rails, steps, balconies, handrails, multi-view inserts) with all non-model plan primitives kept |
 
-> **Architecture note (2026-12-16):** Tianzheng's own T30 modules do not use a
-> generic projection/section engine for all classes. They have per-class
-> `ExplodeOrDraw2d` / `ExplodeOrDraw3d` vtable slots, and a few classes
-> (`TDbSumpPit`, `TDbWaterTank`, …) store a fixed view selector in the object and
-> dispatch to dedicated `DrawPlanView` / `DrawMainFacadeView` /
-> `DrawSideElevationView` / `DrawPlan` / `DrawMainSect` / `DrawLeftSect`
+> **Architecture note (2026-12-16):** Tianzheng's own T30 behavior does not use a
+> generic projection/section engine for all classes. Each class implements its
+> own 2D/3D draw dispatch, and a few
+> classes (`TCH_SUMPPIT`, `TCH_WATERTANK`, …) store a fixed view selector in the
+> object and dispatch to dedicated plan / main-facade / side-elevation or
+> main-section / left-section drawing routines
 > methods. `decodeView`'s projected `elevation`/`section`/`axon` kinds are a
 > host-side parameter projection — useful only as an optional analytic view, not
 > a reconstruction of Tianzheng's native multi-view. Do not use solidcore for
-> generic section cuts. See `docs/tianzheng-views.md` for the reverse-engineering
-> record and the per-class plan; `spatial` (world-space 3D) is the current
-> exploratory 3D counterpart to `ExplodeOrDraw3d`.
+> generic section cuts. See `docs/tianzheng-views.md` for the behavioral spec
+> and the per-class plan; `spatial` (world-space 3D) is the current exploratory
+> 3D counterpart to the native 3D draw path.
 
 The model is built from the **persisted parameters** (walls, columns, openings,
 slabs, …), so an elevation/section is recomputed on every call — no cached
@@ -536,7 +536,7 @@ All checked-in real-sample fixture classes draw at least one primitive except
 `TCH_ERRORMSG` (a no-geometry data class). The pending set is now explicit: 54
 real T30 classes without a parameter decoder. Eleven came from the original
 inventory (generated fixture DWGs/frames exist for the stair variants, the edge
-component and the dictionary-owned 3D solid class); the other 43 were added from
-the runtime class dictionary so untouched classes are visible in code. The
-earlier inventory's symbol/layer names were removed after a T30 class-dictionary
-dump showed they are not registered classes. See [docs/pending.md](docs/pending.md).
+component and the non-entity 3D solid class); the other 43 were added from
+the T30 class list so untouched classes are visible in code. The
+earlier inventory's symbol/layer names were removed after confirming they are
+not registered classes. See [docs/pending.md](docs/pending.md).

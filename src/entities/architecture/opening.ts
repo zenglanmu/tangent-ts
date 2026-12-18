@@ -6,6 +6,7 @@ import { readBase6, ClassText, openRecord } from '../../core/base6.ts';
 import { add, bump } from '../../core/diagnostics.ts';
 import { bulgeArc } from '../../core/geometry.ts';
 import { tchBuiltinBlock } from '../../blocks/builtin.ts';
+import { doorWinBlockFit } from '../../view/block-fit.ts';
 import type { Primitive } from '../../abi/types.ts';
 import type { WallData } from './wall.ts';
 import type { VendorRecord } from '../../abi/types.ts';
@@ -41,6 +42,24 @@ export interface OpeningData {
   labelX: number;
   labelY: number;
   flags: number;
+  /** Extra width stored for the two-leaf opening kinds (6 and 7). */
+  panelWidth?: number;
+  /** Extra vertical offset stored for kind 6. */
+  topOffset?: number;
+  /** Extra double stored from version 5 records (kind 4 slab width). */
+  versionExtra?: number;
+  /** Native bay-window style object stored for kind 4 records. */
+  bayStyle?: number;
+  bayDepth?: number;
+  bayWidth?: number;
+  bayAux?: number;
+  bayRadius?: number;
+  /** Native frame/slab sizes stored after the label height in the body. */
+  slabThickness?: number;
+  frameSizeX?: number;
+  frameSizeY?: number;
+  /** Native extra 3D/bay flags (record version > 2 long). */
+  modeFlags?: number;
   segments: OpeningSegment[];
   /** Composite (`kind === 8`) children; empty for every other kind. */
   parts: OpeningData[];
@@ -104,17 +123,19 @@ export interface OpeningSourceLike extends OpeningFrameLike {
   mirror: number;
   block2d?: bigint;
   block3d?: bigint;
+  wall?: bigint;
+  flags?: number;
+  panelWidth?: number;
+  topOffset?: number;
+  versionExtra?: number;
 }
 
 export function openingSourceBlockPrimitives(opening: OpeningSourceLike): Primitive[] {
-  if (opening.kind !== 0 && opening.kind !== 1 && opening.kind !== 6 && opening.kind !== 7) return [];
+  if (opening.kind !== 0 && opening.kind !== 1) return [];
   if (!(opening.width > 0) || !(opening.height > 0) || !(opening.thickness > 0)) return [];
   if (![opening.width, opening.height, opening.thickness, opening.angle].every(Number.isFinite)) return [];
   const block3d = opening.block3d ?? 0n;
   const block2d = opening.block2d ?? 0n;
-  if (opening.kind === 7) {
-    if (block3d === 0n && block2d === 0n) return [];
-  }
   const xSign = opening.mirror === 1 || opening.mirror === 2 ? -1 : 1;
   const sy = opening.mirror === 2 || opening.mirror === 3 ? -opening.thickness : opening.thickness;
   const make = (origin: Point3, sx: number, block: bigint): Primitive => ({
@@ -124,21 +145,6 @@ export function openingSourceBlockPrimitives(opening: OpeningSourceLike): Primit
     scale: { x: sx, y: sy, z: opening.height },
     rotation: opening.angle,
   });
-  if (opening.kind === 7) {
-    const ux = Math.cos(opening.angle);
-    const uy = Math.sin(opening.angle);
-    const firstBlock = block3d !== 0n ? block3d : block2d;
-    const secondBlock = block2d !== 0n ? block2d : block3d;
-    return [-opening.width / 4, opening.width / 4].map((offset, index) => make(
-      {
-        x: opening.position.x + ux * offset,
-        y: opening.position.y + uy * offset,
-        z: opening.position.z,
-      },
-      xSign * (index === 0 ? 1 : -1) * opening.width / 2,
-      index === 0 ? firstBlock : secondBlock,
-    ));
-  }
   const block = block3d !== 0n ? block3d : block2d;
   if (block === 0n) return [];
   return [make(opening.position, xSign * opening.width, block)];
@@ -217,20 +223,52 @@ export function decodeOpening(
   }
 
   // Handle stream order: base handles, 2D block, 3D block, owning wall, style,
-  // then four more. Empty handles still occupy a slot.
+  // then four more. Real records also carry leading common handles before the
+  // class slots, so the class slots are always the final eight handles.
   const handles = reader(record.handleStream, record.handleBits, record.handleSkipBits);
-  for (let index = 0; index < handleCount; index += 1) handles.readHandle(record.handle);
-  const block2d = handles.readHandle(record.handle);
-  const block3d = handles.readHandle(record.handle);
-  const wall = handles.readHandle(record.handle);
+  let block2d: bigint;
+  let block3d: bigint;
+  let wall: bigint;
+  let style: bigint;
+  if (fields.kind === 8) {
+    for (let index = 0; index < handleCount; index += 1) handles.readHandle(record.handle);
+    block2d = handles.readHandle(record.handle);
+    block3d = handles.readHandle(record.handle);
+    wall = handles.readHandle(record.handle);
+    style = handles.readHandle(record.handle);
+    for (let index = 0; index < 4; index += 1) handles.readHandle(record.handle);
+  } else {
+    const all: bigint[] = [];
+    while (handles.remaining >= 8) {
+      const start = handles.position;
+      try {
+        const value = handles.readHandle(record.handle);
+        if (handles.position > handles.bitLength) {
+          handles.position = start;
+          break;
+        }
+        all.push(value);
+      } catch {
+        handles.position = start;
+        break;
+      }
+    }
+    if (all.length < 8) {
+      bump(reasons, 'vendor.tch.opening_layout_mismatch');
+      return null;
+    }
+    const classHandles = all.slice(-8);
+    block2d = classHandles[0];
+    block3d = classHandles[1];
+    wall = classHandles[2];
+    style = classHandles[3];
+  }
   if (wall === 0n) {
     // The owning wall may have been erased while the opening stayed. The 2D
     // symbol and the thickness are stored on the opening itself, so the record
     // still draws; only the wall cut is unavailable (there is no wall).
     bump(reasons, 'vendor.tch.opening_no_wall');
   }
-  const style = handles.readHandle(record.handle); // style
-  for (let index = 0; index < 4; index += 1) handles.readHandle(record.handle);
 
   // Group parts: `4 + partBase.handleCount` slots, then the part's own handles.
   const parts: OpeningData[] = [];
@@ -267,6 +305,18 @@ interface OpeningFields {
   labelX: number;
   labelY: number;
   flags: number;
+  panelWidth: number;
+  topOffset: number;
+  versionExtra: number;
+  bayStyle: number;
+  bayDepth: number;
+  bayWidth: number;
+  bayAux: number;
+  bayRadius: number;
+  slabThickness: number;
+  frameSizeX: number;
+  frameSizeY: number;
+  modeFlags: number;
   labelHeight: number;
   segments: OpeningSegment[];
 }
@@ -309,20 +359,30 @@ function readOpeningFields(
     main.readBitDouble();
     main.readBitDouble();
   }
+  let panelWidth = 0;
+  let topOffset = 0;
+  let versionExtra = 0;
+  let bayStyle = 4;
+  let bayDepth = 600;
+  let bayWidth = 900;
+  let bayAux = 120;
+  let bayRadius = 120;
   if (kind === 4) {
-    main.readByte();
-    main.readBitDouble();
-    main.readBitDouble();
-    main.readBitDouble();
-    if (version > 4) main.readBitDouble();
+    // Native allocates the style object with its defaults before reading the
+    // persisted fields; the fourth double stays at its default on older bodies.
+    bayStyle = main.readByte();
+    bayDepth = main.readBitDouble();
+    bayWidth = main.readBitDouble();
+    bayAux = main.readBitDouble();
+    if (version > 4) bayRadius = main.readBitDouble();
   } else if (kind === 6 || kind === 7) {
-    main.readBitDouble();
-    if (kind === 6) main.readBitDouble();
+    panelWidth = main.readBitDouble();
+    if (kind === 6) topOffset = main.readBitDouble();
   }
   const labelHeight = main.readBitDouble();
-  main.readBitDouble();
-  main.readBitDouble();
-  main.readBitDouble();
+  const slabThickness = main.readBitDouble();
+  const frameSizeX = main.readBitDouble();
+  const frameSizeY = main.readBitDouble();
   const segmentCount = main.readBitShort();
   if (segmentCount < 0 || segmentCount > 1024) {
     bump(reasons, 'vendor.tch.opening_layout_mismatch');
@@ -338,14 +398,15 @@ function readOpeningFields(
       bulge: main.readBitDouble(),
     });
   }
+  let modeFlags = 0;
   if (version > 2) {
-    main.readBitLong();
+    modeFlags = main.readBitLong();
     main.readBitShort();
     main.readBit();
     classText.next();
     for (let index = 0; index < 4; index += 1) main.readBitDouble();
   }
-  if (version > 3) main.readBitDouble();
+  if (version > 3) versionExtra = main.readBitDouble();
   return {
     version,
     position,
@@ -359,6 +420,18 @@ function readOpeningFields(
     labelX,
     labelY,
     flags,
+    panelWidth,
+    topOffset,
+    versionExtra,
+    bayStyle,
+    bayDepth,
+    bayWidth,
+    bayAux,
+    bayRadius,
+    slabThickness,
+    frameSizeX,
+    frameSizeY,
+    modeFlags,
     labelHeight,
     segments,
   };
@@ -410,14 +483,341 @@ function buildOpening(
     labelX: fields.labelX,
     labelY: fields.labelY,
     flags: fields.flags,
+    panelWidth: fields.panelWidth,
+    topOffset: fields.topOffset,
+    versionExtra: fields.versionExtra,
+    ...(fields.kind === 4
+      ? {
+          bayStyle: fields.bayStyle,
+          bayDepth: fields.bayDepth,
+          bayWidth: fields.bayWidth,
+          bayAux: fields.bayAux,
+          bayRadius: fields.bayRadius,
+        }
+      : {}),
+    slabThickness: fields.slabThickness,
+    frameSizeX: fields.frameSizeX,
+    frameSizeY: fields.frameSizeY,
+    modeFlags: fields.modeFlags,
     segments: fields.segments,
     parts,
     scale,
   };
 }
 
+/** A native planar polyline: points plus per-segment included angles (radians). */
+interface BayPolyline {
+  points: Point3[];
+  arcs: number[];
+}
+
+interface BayArc {
+  cx: number;
+  cy: number;
+  cz: number;
+  radius: number;
+  startAngle: number;
+  sweep: number;
+}
+
+interface BaySource {
+  position: Point3;
+  width: number;
+  bayStyle?: number;
+  bayDepth?: number;
+  bayWidth?: number;
+  bayAux?: number;
+  bayRadius?: number;
+}
+
+/** Convert a chord and its signed included angle to a circle arc. */
+function arcFromChord(start: Point3, end: Point3, angle: number): BayArc | null {
+  if (!Number.isFinite(angle) || Math.abs(angle) <= OPENING_EPS) return null;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const chord = Math.hypot(dx, dy);
+  if (!(chord > OPENING_EPS)) return null;
+  const halfChord = chord / 2;
+  const magnitude = Math.abs(angle);
+  const sinHalf = Math.sin(magnitude / 2);
+  if (!(Math.abs(sinHalf) > 1e-12)) return null;
+  const radius = halfChord / sinHalf;
+  const offset = Math.abs(Math.cos(magnitude / 2) * radius);
+  const mid = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const chordAngle = Math.atan2(dy, dx);
+  const sideA = {
+    x: mid.x + Math.cos(chordAngle - HALF_PI) * offset,
+    y: mid.y + Math.sin(chordAngle - HALF_PI) * offset,
+  };
+  const sideB = {
+    x: mid.x + Math.cos(chordAngle + HALF_PI) * offset,
+    y: mid.y + Math.sin(chordAngle + HALF_PI) * offset,
+  };
+  let center: { x: number; y: number };
+  if (angle <= 0) center = magnitude <= Math.PI ? sideA : sideB;
+  else center = magnitude <= Math.PI ? sideB : sideA;
+  if (![center.x, center.y, radius].every(Number.isFinite)) return null;
+  const startAngle = Math.atan2(start.y - center.y, start.x - center.x);
+  return {
+    cx: center.x, cy: center.y, cz: start.z,
+    radius, startAngle, sweep: angle,
+  };
+}
+
+function bayStyleValues(opening: BaySource): {
+  style: number;
+  depth: number;
+  width: number;
+  aux: number;
+  radius: number;
+} | null {
+  const style = opening.bayStyle;
+  const depth = opening.bayDepth;
+  const width = opening.bayWidth;
+  const aux = opening.bayAux;
+  const radius = opening.bayRadius;
+  if (style === undefined || depth === undefined || width === undefined ||
+      aux === undefined || radius === undefined) return null;
+  if (![style, depth, width, aux, radius].every(Number.isFinite)) return null;
+  return { style, depth, width, aux, radius };
+}
+
+/**
+ * Native bay-window outline generator. Styles 2-4 are decoded from the T30
+ * style object; style 1 remains an explicit pending
+ * branch. Angles follow the same per-segment included-angle convention as
+ * the native polyline (radians, signed).
+ */
+function bayPolyCurves(
+  opening: BaySource,
+  angle: number,
+  wallWidth: number,
+  flag1: number,
+  flag2: number,
+  insulation: number,
+  origin: Point3 = opening.position,
+): { polylines: BayPolyline[]; pending?: string } {
+  const values = bayStyleValues(opening);
+  if (!values) return { polylines: [], pending: 'opening_bay_style_pending' };
+  const { style, depth, width, radius } = values;
+  if (style === 1) return { polylines: [], pending: 'opening_bay_style_pending' };
+  if (style < 2 || style > 4) {
+    return { polylines: [], pending: 'opening_bay_style_unsupported' };
+  }
+  const baseDist = wallWidth * 0.5 - (style >= 1 && style <= 3 ? insulation : 0);
+  const base = polarPoint(origin, angle, baseDist);
+  const offsets = [0, 40, radius];
+  const polylines: BayPolyline[] = [];
+  for (const offset of offsets) {
+    const poly = bayPolyCurveForStyle(
+      style, opening.width, angle, base, depth, width, radius,
+      offset, flag1, flag2, insulation,
+    );
+    if (poly === null) continue;
+    if (poly.points.length > 0 && poly.points.every(finitePoint)) polylines.push(poly);
+  }
+  if (polylines.length === 0) return { polylines: [], pending: 'opening_bay_geometry_invalid' };
+  return { polylines };
+}
+
+function bayPolyCurveForStyle(
+  style: number,
+  width: number,
+  angle: number,
+  base: Point3,
+  depth: number,
+  bayWidth: number,
+  radius: number,
+  offset: number,
+  flag1: number,
+  flag2: number,
+  insulation: number,
+): BayPolyline | null {
+  const half = width / 2;
+  if (style === 4) {
+    const hasInsulation = insulation > 0.01;
+    const pushStart = (point: Point3): Point3[] => {
+      if (!hasInsulation) return [point];
+      return [polarPoint(point, angle - Math.PI, insulation)];
+    };
+    const depthOffset = (ins: number): number => depth - ins - radius + offset;
+    if (flag1 === 0 && flag2 === 0) {
+      const start = polarPoint(base, angle - HALF_PI, half + offset);
+      const points = hasInsulation ? pushStart(start) : [start];
+      points.push(polarPoint(start, angle, depthOffset(hasInsulation ? insulation : 0)));
+      points.push(polarPoint(points[points.length - 1], angle + HALF_PI, 2 * offset + width));
+      const end = polarPoint(base, angle + HALF_PI, half + offset);
+      points.push(hasInsulation ? polarPoint(end, angle - Math.PI, insulation) : end);
+      return { points, arcs: points.map(() => 0) };
+    }
+    if (flag1 === 0 && flag2 !== 0) {
+      const start = polarPoint(base, angle - HALF_PI, half);
+      const points = hasInsulation ? pushStart(start) : [start];
+      points.push(polarPoint(start, angle, depthOffset(hasInsulation ? insulation : 0)));
+      points.push(polarPoint(points[points.length - 1], angle + HALF_PI, width + offset));
+      return { points, arcs: points.map(() => 0) };
+    }
+    if (flag1 !== 0 && flag2 === 0) {
+      const start = polarPoint(base, angle - HALF_PI, half + offset);
+      const points = hasInsulation ? pushStart(start) : [start];
+      points.push(polarPoint(start, angle, depthOffset(hasInsulation ? insulation : 0)));
+      points.push(polarPoint(points[points.length - 1], angle + HALF_PI, width + offset));
+      return { points, arcs: points.map(() => 0) };
+    }
+    const start = polarPoint(base, angle - HALF_PI, half);
+    const front = polarPoint(start, angle, depthOffset(hasInsulation ? insulation : 0));
+    const far = polarPoint(front, angle + HALF_PI, width);
+    const points = [front, far];
+    return { points, arcs: points.map(() => 0) };
+  }
+  if (style === 2) {
+    const a = depth;
+    const d = radius;
+    const q = a / half;
+    const coefA = q * q + 1;
+    const coefB = -2 * a * d / (half * half);
+    const coefC = (d / half) * (d / half) - 1;
+    const disc = coefB * coefB - 4 * coefA * coefC;
+    if (!(disc >= 0)) return null;
+    const root = Math.sqrt(disc);
+    const t1 = (root - coefB) * 0.5 / coefA;
+    const t2 = (-coefB - root) * 0.5 / coefA;
+    const t = t1 > 0 && t1 < 1 ? t1 : t2 > 0 && t2 < 1 ? t2 : null;
+    if (t === null || !Number.isFinite(t) || Math.abs(t) <= OPENING_EPS) return null;
+    const denom = Math.abs((a * t - d) / half);
+    if (!(denom > OPENING_EPS)) return null;
+    const side = half + offset / denom;
+    const front = a - d / Math.abs(t) + offset / Math.abs(t);
+    const left = polarPoint(base, angle - HALF_PI, side);
+    const frontPoint = polarPoint(base, angle, front);
+    const right = polarPoint(base, angle + HALF_PI, side);
+    return { points: [left, frontPoint, right], arcs: [0, 0, 0] };
+  }
+  // style === 3: two wall points with one included-angle arc segment.
+  const q = depth - radius;
+  if (Math.abs(q) <= OPENING_EPS) return null;
+  const halfTerm = 0.5 * (half * half / q + q);
+  const radicandSq = halfTerm * 2 * q + offset * offset + 2 * offset * halfTerm - q * q;
+  if (!(radicandSq > 0)) return null;
+  const radicand = Math.sqrt(radicandSq);
+  if (!(radicand >= 0.001)) return null;
+  const arcAngle = 4 * Math.atan((q + offset) / radicand);
+  const start = polarPoint(base, angle - HALF_PI, radicand);
+  const end = polarPoint(base, angle + HALF_PI, radicand);
+  return { points: [start, end], arcs: [arcAngle, 0] };
+}
+
+/** Native vertical side slabs for a style-4 bay window. */
+function bayVerticalSlabs(
+  opening: BaySource & { versionExtra?: number },
+  angle: number,
+  wallWidth: number,
+): { left: Point3[]; right: Point3[] } | null {
+  const values = bayStyleValues(opening);
+  if (!values || values.style !== 4) return null;
+  const slabWidth = opening.versionExtra ?? 0;
+  if (!Number.isFinite(slabWidth)) return null;
+  const base = polarPoint(opening.position, angle, wallWidth * 0.5);
+  const half = opening.width / 2;
+  const left = [
+    polarPoint(base, angle + HALF_PI, half + slabWidth),
+  ];
+  left.push(polarPoint(left[0], angle, values.depth));
+  left.push(polarPoint(left[1], angle - HALF_PI, slabWidth));
+  left.push(polarPoint(base, angle + HALF_PI, half));
+  const right = [
+    polarPoint(base, angle - HALF_PI, half + slabWidth),
+  ];
+  right.push(polarPoint(right[0], angle, values.depth));
+  right.push(polarPoint(right[1], angle + HALF_PI, slabWidth));
+  right.push(polarPoint(base, angle - HALF_PI, half));
+  if (![...left, ...right].every(finitePoint)) return null;
+  return { left, right };
+}
+
+function emitBayPolyline2d(poly: BayPolyline, primitives: Primitive[]): void {
+  let run: Point3[] = [];
+  const flush = (): void => {
+    if (run.length >= 2) primitives.push({ kind: 0, points: run });
+    run = [];
+  };
+  for (let index = 0; index + 1 < poly.points.length; index += 1) {
+    const arcAngle = poly.arcs[index] ?? 0;
+    if (Math.abs(arcAngle) > OPENING_EPS) {
+      const arc = arcFromChord(poly.points[index], poly.points[index + 1], arcAngle);
+      if (arc) {
+        flush();
+        primitives.push({ kind: 2, ...arc });
+        continue;
+      }
+    }
+    if (run.length === 0) run.push(poly.points[index]);
+    run.push(poly.points[index + 1]);
+  }
+  flush();
+}
+
+function emitBayPolyline3d(poly: BayPolyline, primitives: Primitive[], height: number): void {
+  for (let index = 0; index + 1 < poly.points.length; index += 1) {
+    const start = poly.points[index];
+    const end = poly.points[index + 1];
+    const arcAngle = poly.arcs[index] ?? 0;
+    if (Math.abs(arcAngle) > OPENING_EPS) {
+      const arc = arcFromChord(start, end, arcAngle);
+      if (arc) {
+        pushExtrudedArc(
+          primitives, arc.cx, arc.cy, arc.cz, arc.radius,
+          arc.startAngle, arc.sweep, height,
+        );
+        continue;
+      }
+    }
+    pushExtrudedLine(primitives, start, end, height);
+  }
+}
+
+function emitBayPolygon3d(points: readonly Point3[], primitives: Primitive[], height: number): void {
+  for (let index = 0; index < points.length; index += 1) {
+    const start = points[index];
+    const end = points[(index + 1) % points.length];
+    pushExtrudedLine(primitives, start, end, height);
+  }
+}
+
 /** Emit the real 2D symbol(s) for one opening. */
+function openingLabelPrimitive(opening: OpeningData): Primitive | null {
+  const text = opening.label;
+  if (text.trim().length === 0) return null;
+  const scale = opening.scale > 0 ? opening.scale : 1;
+  const height = opening.labelHeight * scale;
+  if (![opening.labelX, opening.labelY, height, opening.angle].every(Number.isFinite)) return null;
+  if (!(height > 0)) return null;
+  return {
+    kind: 4,
+    origin: { x: opening.labelX, y: opening.labelY, z: 0 },
+    height,
+    rotation: opening.angle,
+    wrapWidth: 0,
+    attachment: 5,
+    text,
+  };
+}
+
 export function openingPrimitives(
+  opening: OpeningData,
+  walls: ReadonlyMap<bigint, WallData>,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const primitives = openingPrimitivesCore(opening, walls, reasons);
+  const label = openingLabelPrimitive(opening);
+  if (label) {
+    primitives.push(label);
+    add(reasons, 'vendor.tch.opening_label', 1);
+  }
+  return primitives;
+}
+
+function openingPrimitivesCore(
   opening: OpeningData,
   walls: ReadonlyMap<bigint, WallData>,
   reasons: Map<string, number>,
@@ -435,15 +835,18 @@ export function openingPrimitives(
   }
 
   if (kind === 5) return bandWindowPrimitives(opening, wall, reasons);
-  if (kind === 3 || kind === 4 || kind === 6 || kind === 7) {
-    add(reasons, 'vendor.tch.opening_native_2d_dispatch_pending', 1);
+  if (kind === 6) return doorWinPrimitives2d(opening, wall, reasons);
+  if (kind === 7) return twoDoorPrimitives2d(opening, reasons);
+  if (kind === 4) return bayWindowPrimitives2d(opening, wall, reasons);
+  if (kind === 3) {
+    // The native 2D path for an arc window falls through to the common tail
+    // without a dedicated symbol; only its label is drawn there.
+    bump(reasons, 'vendor.tch.opening_arc_window_2d_no_geometry');
+    return [];
   }
 
-  const symbolKind = kind === 0 || kind === 6 || kind === 7
-    ? 0
-    : kind === 1 || kind === 3 || kind === 4 ? 1 : -1;
+  const symbolKind = kind === 0 ? 0 : kind === 1 ? 1 : -1;
   if (symbolKind >= 0) {
-    if (kind !== 0 && kind !== 1) add(reasons, 'vendor.tch.opening_kind_symbol_approx', 1);
     let depth: number;
     if (symbolKind === 0) depth = width;
     else if (wall) depth = wall.left + wall.right;
@@ -461,11 +864,6 @@ export function openingPrimitives(
     }
     const sx = mirror === 1 || mirror === 2 ? -width : width;
     const sy = mirror === 2 || mirror === 3 ? -depth : depth;
-    if (kind === 3 || kind === 4 || kind === 6 || kind === 7) {
-      if (block2d === 0n) bump(reasons, 'vendor.tch.opening_block_missing');
-      const builtin = builtinOpeningSymbol(kind, position, angle, sx, sy, width, reasons);
-      if (builtin !== null) return [builtin];
-    }
     if (block2d === 0n) {
       bump(reasons, 'vendor.tch.opening_block_missing');
       // The source DWG carries the door/window symbol as a block handle. When
@@ -498,7 +896,7 @@ export function openingPrimitives(
       kind: 5,
       block: block2d,
       origin: { x: position.x, y: position.y, z: 0 },
-      scale: { x: sx, y: sy, z: width },
+      scale: { x: sx, y: sy, z: sx },
       rotation: angle,
     };
     add(reasons, 'vendor.tch.opening_symbols', 1);
@@ -634,67 +1032,726 @@ function doorThresholds(
   }
   return primitives;
 }
-
-/** MiniCAD `TchShape::BuildBandWindow`: four offsets per segment. */
+/** Native band-window 2D lines/arcs: wall faces and two inner offsets. */
 function bandWindowPrimitives(
   opening: OpeningData,
   wall: WallData | undefined,
   reasons: Map<string, number>,
 ): Primitive[] {
-  add(reasons, 'vendor.tch.opening_native_2d_dispatch_pending', 1);
   if (!wall) {
     bump(reasons, 'vendor.tch.opening_band_wall_missing');
     return [];
   }
-  const wallAngle = Math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x);
-  const nx = -Math.sin(wallAngle);
-  const ny = Math.cos(wallAngle);
-  const lines: Point3[] = [];
-  const arcs: Primitive[] = [];
-
-  const offsets = (a: Point3, b: Point3, bulge: number): void => {
-    for (let k = 0; k <= 3; k += 1) {
-      const t = -wall.right + (wall.left + wall.right) * k / 3;
-      if (Math.abs(bulge) < 1e-12) {
-        lines.push(
-          { x: a.x + nx * t, y: a.y + ny * t, z: 0 },
-          { x: b.x + nx * t, y: b.y + ny * t, z: 0 },
-        );
-        continue;
-      }
-      const arc = bulgeArc(a, b, bulge);
-      if (!arc) continue;
-      const radius = arc.radius - (bulge > 0 ? t : -t);
-      if (radius <= 0) continue;
-      if (!Number.isFinite(radius)) {
-        bump(reasons, 'vendor.tch.opening_invalid');
-        continue;
-      }
-      arcs.push({ ...arc, radius });
+  const total = openingWallThickness(opening, wall);
+  const offsets = [total / 6, -total / 6, wall.left, -wall.right];
+  const halfWidth = opening.width / 2;
+  const primitives: Primitive[] = [];
+  if (wall.angle !== 0) {
+    const arc = wallArcInfo(wall);
+    if (!arc) {
+      bump(reasons, 'vendor.tch.opening_band_wall_invalid');
+      return [];
     }
-  };
-
-  if (opening.segments.length === 0) {
-    const ux = Math.cos(opening.angle) * opening.width / 2;
-    const uy = Math.sin(opening.angle) * opening.width / 2;
-    offsets(
-      { x: opening.position.x - ux, y: opening.position.y - uy, z: 0 },
-      { x: opening.position.x + ux, y: opening.position.y + uy, z: 0 },
-      0,
-    );
+    const phi = Math.atan2(opening.position.y - arc.cy, opening.position.x - arc.cx);
+    const halfAngle = halfWidth / arc.radius;
+    for (const offset of offsets) {
+      const radius = arc.radius - arc.direction * offset;
+      if (!(radius > OPENING_EPS)) continue;
+      primitives.push({
+        kind: 2,
+        cx: arc.cx,
+        cy: arc.cy,
+        cz: 0,
+        radius,
+        startAngle: phi - arc.direction * halfAngle,
+        sweep: arc.direction * (opening.width / arc.radius),
+      });
+    }
   } else {
-    for (const segment of opening.segments) {
-      offsets(
-        { x: segment.x1, y: segment.y1, z: 0 },
-        { x: segment.x2, y: segment.y2, z: 0 },
-        segment.bulge,
-      );
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy);
+    if (!(length > OPENING_EPS)) {
+      bump(reasons, 'vendor.tch.opening_band_wall_invalid');
+      return [];
+    }
+    const ux = dx / length;
+    const uy = dy / length;
+    const nx = -uy;
+    const ny = ux;
+    const values = [opening.position.x, opening.position.y, ux, uy, halfWidth, total, wall.left, wall.right];
+    if (!values.every(Number.isFinite)) {
+      bump(reasons, 'vendor.tch.opening_invalid');
+      return [];
+    }
+    for (const offset of offsets) {
+      primitives.push({
+        kind: 1,
+        points: [
+          {
+            x: opening.position.x - ux * halfWidth + nx * offset,
+            y: opening.position.y - uy * halfWidth + ny * offset,
+            z: 0,
+          },
+          {
+            x: opening.position.x + ux * halfWidth + nx * offset,
+            y: opening.position.y + uy * halfWidth + ny * offset,
+            z: 0,
+          },
+        ],
+      });
     }
   }
-
-  const primitives: Primitive[] = [];
-  if (lines.length > 0) primitives.push({ kind: 1, points: lines });
-  primitives.push(...arcs);
   add(reasons, 'vendor.tch.opening_band_symbols', 1);
   return primitives;
+}
+
+/** Native bay-window plan geometry for straight (or absent) walls. */
+function bayWindowPrimitives2d(
+  opening: OpeningData,
+  wall: WallData | undefined,
+  reasons: Map<string, number>,
+): Primitive[] {
+  if (wall && wall.angle !== 0) {
+    bump(reasons, 'vendor.tch.opening_bay_curved_wall_pending');
+    return [];
+  }
+  const bayAngle = opening.angle + (opening.mirror < 2 ? HALF_PI : -HALF_PI);
+  const modeFlags = opening.modeFlags ?? 0;
+  const flag1 = (modeFlags & 2) !== 0 ? 1 : 0;
+  const flag2 = (modeFlags & 4) !== 0 ? 1 : 0;
+  const wallWidth = wall ? openingWallThickness(opening, wall) : 200;
+  const insulation = bayWallInsulation(wall, opening.position, bayAngle);
+  const planOrigin: Point3 = { x: opening.position.x, y: opening.position.y, z: 0 };
+  const outline = bayPolyCurves(
+    opening, bayAngle, wallWidth, flag1, flag2, insulation, planOrigin,
+  );
+  if (outline.pending) {
+    bump(reasons, `vendor.tch.${outline.pending}`);
+    return [];
+  }
+  const primitives: Primitive[] = [];
+  const direction = wall
+    ? Math.atan2(wall.end.y - wall.start.y, wall.end.x - wall.start.x)
+    : opening.angle;
+  const sideA = polarPoint(planOrigin, direction + Math.PI, opening.width / 2);
+  const sideB = polarPoint(planOrigin, direction, opening.width / 2);
+  const shiftedA = polarPoint(sideA, bayAngle - Math.PI, wallWidth / 2);
+  const shiftedB = polarPoint(sideB, bayAngle - Math.PI, wallWidth / 2);
+  const wallElevation = wall ? wall.start.z : 0;
+  if (opening.position.z - wallElevation > 1e-9) {
+    pushLine(primitives, shiftedA, shiftedB);
+  }
+  for (const polyline of outline.polylines) emitBayPolyline2d(polyline, primitives);
+  add(reasons, 'vendor.tch.opening_bay_symbols', 1);
+  return primitives;
+}
+
+const OPENING_EPS = 1e-6;
+const HALF_PI = Math.PI / 2;
+
+function polarPoint(base: Point3, angle: number, distance: number): Point3 {
+  return {
+    x: base.x + Math.cos(angle) * distance,
+    y: base.y + Math.sin(angle) * distance,
+    z: base.z,
+  };
+}
+
+function finitePoint(point: Point3): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z);
+}
+
+function openingWallThickness(opening: OpeningFrameLike, wall: WallData | undefined): number {
+  if (wall) {
+    const total = wall.left + wall.right +
+      wallInsulationThickness(wall, 0) + wallInsulationThickness(wall, 1);
+    if (Number.isFinite(total)) return total;
+  }
+  return opening.thickness;
+}
+
+/** Wall-side insulation thickness stored in the packed wall double. */
+function wallInsulationThickness(wall: WallData, side: number): number {
+  const flags = wall.flags ?? 0;
+  const bit = side === 0 ? 0x20 : 0x40;
+  if ((flags & bit) === 0) return 0;
+  if (!Number.isFinite(wall.insulation)) return 0;
+  const text = Math.abs(wall.insulation).toFixed(3);
+  const dot = text.indexOf('.');
+  if (dot < 0) return 0;
+  const left = Number.parseInt(text.slice(0, dot), 10);
+  let right = Number.parseInt(text.slice(dot + 1, dot + 4), 10);
+  if (!Number.isFinite(right) || right < 1e-5) right = left;
+  return side === 0 ? left : right;
+}
+
+/** Insulation thickness on the wall side faced by the bay projection. */
+function bayWallInsulation(
+  wall: WallData | undefined,
+  position: Point3,
+  bayAngle: number,
+): number {
+  if (!wall) return 0;
+  const flags = wall.flags ?? 0;
+  if ((flags & 0x60) === 0) return 0;
+  const far = polarPoint(position, bayAngle, 10000);
+  let side = 0;
+  if (wall.angle !== 0) {
+    const arc = wallArcInfo(wall);
+    if (arc) {
+      const distance = Math.hypot(far.x - arc.cx, far.y - arc.cy);
+      const inside = arc.direction > 0 ? distance < arc.radius : distance > arc.radius;
+      side = inside ? 0 : 1;
+    }
+  } else {
+    const dx = wall.end.x - wall.start.x;
+    const dy = wall.end.y - wall.start.y;
+    const length = Math.hypot(dx, dy);
+    if (length > OPENING_EPS) {
+      const nx = -dy / length;
+      const ny = dx / length;
+      side = (far.x - wall.start.x) * nx + (far.y - wall.start.y) * ny > 0 ? 0 : 1;
+    }
+  }
+  return wallInsulationThickness(wall, side);
+}
+
+function offsetSegment(
+  start: Point3,
+  end: Point3,
+  distance: number,
+): [Point3, Point3] {
+  const angle = Math.atan2(end.y - start.y, end.x - start.x) - HALF_PI;
+  return [polarPoint(start, angle, distance), polarPoint(end, angle, distance)];
+}
+
+function pushLine(primitives: Primitive[], start: Point3, end: Point3): void {
+  if (!finitePoint(start) || !finitePoint(end)) return;
+  if (Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z) <= OPENING_EPS) return;
+  primitives.push({ kind: 1, points: [start, end] });
+}
+
+/** Two offset lines plus the wall-face band lines for kinds 6/7 in plan. */
+function doorWinPrimitives2d(
+  opening: OpeningData,
+  wall: WallData | undefined,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const { position, width, angle, mirror } = opening;
+  const split = opening.panelWidth ?? 0;
+  if (![position.x, position.y, width, angle, split, opening.thickness].every(Number.isFinite)) {
+    bump(reasons, 'vendor.tch.opening_invalid');
+    return [];
+  }
+  const wallT = openingWallThickness(opening, wall);
+  if (!Number.isFinite(wallT)) {
+    bump(reasons, 'vendor.tch.opening_invalid');
+    return [];
+  }
+  const origin: Point3 = { x: position.x, y: position.y, z: 0 };
+  const branchA = mirror === 0 || mirror === 3;
+  let lineStart: Point3;
+  let lineEnd: Point3;
+  let center: Point3;
+  let arcStart: number;
+  let edgeAngle: number;
+  if (branchA) {
+    lineStart = polarPoint(origin, angle + Math.PI, width * 0.5);
+    lineEnd = polarPoint(lineStart, angle, width - split);
+    center = polarPoint(origin, angle, width * 0.5);
+    arcStart = mirror === 0 ? angle + HALF_PI : angle + Math.PI;
+    edgeAngle = mirror === 0 ? angle + HALF_PI : angle - HALF_PI;
+  } else {
+    const outer = polarPoint(origin, angle, width * 0.5);
+    lineStart = polarPoint(outer, angle + Math.PI, width - split);
+    lineEnd = outer;
+    center = polarPoint(origin, angle + Math.PI, width * 0.5);
+    arcStart = mirror === 1 ? angle : angle - HALF_PI;
+    edgeAngle = mirror === 1 ? angle + HALF_PI : angle - HALF_PI;
+  }
+  const primitives: Primitive[] = [];
+  const upper = offsetSegment(lineStart, lineEnd, wallT / 6);
+  const lower = offsetSegment(lineStart, lineEnd, -wallT / 6);
+  const faceA = offsetSegment(lineStart, lineEnd, wallT * 0.5);
+  const faceB = offsetSegment(lineStart, lineEnd, -wallT * 0.5);
+  pushLine(primitives, upper[0], upper[1]);
+  pushLine(primitives, lower[0], lower[1]);
+  pushLine(primitives, faceA[0], faceA[1]);
+  pushLine(primitives, faceB[0], faceB[1]);
+  pushLine(primitives, faceA[1], faceB[1]);
+  const radius = split;
+  if (Number.isFinite(radius) && radius > OPENING_EPS) {
+    primitives.push({
+      kind: 2,
+      cx: center.x,
+      cy: center.y,
+      cz: 0,
+      radius,
+      startAngle: arcStart,
+      sweep: HALF_PI,
+    });
+    const edge = polarPoint(center, edgeAngle, radius);
+    pushLine(primitives, center, edge);
+  }
+  add(reasons, 'vendor.tch.opening_doorwin_symbols', 1);
+  return primitives;
+}
+
+/** Two-leaf door: two jambs and two quarter-circle swing arcs. */
+function twoDoorPrimitives2d(
+  opening: OpeningData,
+  reasons: Map<string, number>,
+): Primitive[] {
+  const { position, width, angle, mirror } = opening;
+  const split = opening.panelWidth ?? 0;
+  if (![position.x, position.y, width, angle, split].every(Number.isFinite)) {
+    bump(reasons, 'vendor.tch.opening_invalid');
+    return [];
+  }
+  const transform = (x: number, y: number): Point3 => {
+    let lx = x;
+    let ly = y;
+    if (mirror === 1) lx = -x;
+    else if (mirror === 2) { lx = -x; ly = -y; }
+    else if (mirror === 3) ly = -y;
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    return {
+      x: position.x + cosine * lx - sine * ly,
+      y: position.y + sine * lx + cosine * ly,
+      z: 0,
+    };
+  };
+  const p1 = transform(-width / 2, 0);
+  const p4 = transform(-width / 2, width - split);
+  const p2 = transform(width / 2 - split, 0);
+  const p5 = transform(width / 2, split);
+  const p3 = transform(width / 2, 0);
+  const bulge = mirror === 1 || mirror === 3
+    ? Math.tan(Math.PI / 8) : -Math.tan(Math.PI / 8);
+  const primitives: Primitive[] = [];
+  if ([p1, p4, p2, p5, p3].every(finitePoint)) {
+    primitives.push({ kind: 0, points: [p1, p4] });
+    const arcA = bulgeArc(p4, p2, bulge);
+    if (arcA) primitives.push(arcA);
+    const arcB = bulgeArc(p2, p5, bulge);
+    if (arcB) primitives.push(arcB);
+    primitives.push({ kind: 0, points: [p5, p3] });
+  }
+  add(reasons, 'vendor.tch.opening_twodoor_symbols', 1);
+  return primitives;
+}
+
+interface WallArcInfo {
+  cx: number;
+  cy: number;
+  radius: number;
+  startAngle: number;
+  sweep: number;
+  direction: number;
+}
+
+function wallArcInfo(wall: WallData): WallArcInfo | null {
+  const theta = wall.angle;
+  if (!(Math.abs(theta) > OPENING_EPS)) return null;
+  const half = Math.abs(theta) / 2;
+  const sinHalf = Math.sin(half);
+  if (!(sinHalf > 1e-9)) return null;
+  const chord = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+  const length = wall.length > 0 ? wall.length : chord;
+  if (!(length > 0)) return null;
+  const radius = length / (2 * sinHalf);
+  const direction = Math.sign(theta);
+  const rise = radius * Math.cos(half) * direction;
+  const cx = (wall.start.x + wall.end.x) / 2 - ((wall.end.y - wall.start.y) / length) * rise;
+  const cy = (wall.start.y + wall.end.y) / 2 + ((wall.end.x - wall.start.x) / length) * rise;
+  const startAngle = Math.atan2(wall.start.y - cy, wall.start.x - cx);
+  const sweep = Math.abs(theta);
+  if (![cx, cy, radius, startAngle, sweep, direction].every(Number.isFinite)) return null;
+  if (!(radius > OPENING_EPS)) return null;
+  return { cx, cy, radius, startAngle, sweep, direction };
+}
+
+export interface OpeningNative3dResult {
+  primitives: Primitive[];
+  /** Reason codes for native branches whose data is not available here. */
+  pending: string[];
+}
+
+function pushExtrudedLine(
+  primitives: Primitive[],
+  start: Point3,
+  end: Point3,
+  top: number,
+): void {
+  const z0 = start.z;
+  const baseStart = { x: start.x, y: start.y, z: z0 };
+  const baseEnd = { x: end.x, y: end.y, z: z0 };
+  const topStart = { x: start.x, y: start.y, z: z0 + top };
+  const topEnd = { x: end.x, y: end.y, z: z0 + top };
+  const points: Point3[] = [];
+  const append = (a: Point3, b: Point3): void => {
+    if (!finitePoint(a) || !finitePoint(b)) return;
+    if (Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) <= OPENING_EPS) return;
+    points.push(a, b);
+  };
+  append(baseStart, baseEnd);
+  if (top > OPENING_EPS) {
+    append(topStart, topEnd);
+    append(baseStart, topStart);
+    append(baseEnd, topEnd);
+  }
+  if (points.length > 0) primitives.push({ kind: 1, points });
+}
+
+function pushExtrudedArc(
+  primitives: Primitive[],
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  startAngle: number,
+  sweep: number,
+  height: number,
+): void {
+  if (![cx, cy, cz, radius, startAngle, sweep, height].every(Number.isFinite)) return;
+  if (!(radius > OPENING_EPS) || !(height > OPENING_EPS)) return;
+  primitives.push({ kind: 2, cx, cy, cz, radius, startAngle, sweep });
+  primitives.push({ kind: 2, cx, cy, cz: cz + height, radius, startAngle, sweep });
+  const ends: Point3[] = [];
+  for (const angle of [startAngle, startAngle + sweep]) {
+    ends.push({
+      x: cx + Math.cos(angle) * radius,
+      y: cy + Math.sin(angle) * radius,
+      z: cz,
+    });
+  }
+  const vertical: Point3[] = [];
+  for (const point of ends) {
+    vertical.push(point, { x: point.x, y: point.y, z: point.z + height });
+  }
+  if (vertical.length >= 4) primitives.push({ kind: 1, points: vertical });
+}
+
+/**
+ * Native 3D geometry for the dedicated opening kinds (3 arc window, 4 bay
+ * window, 5 band window, 6 door/window, 7 two-door). Returns pending reasons
+ * for branches that depend on records not available in this model.
+ */
+export function openingNative3d(
+  opening: OpeningFrameLike & {
+    mirror: number;
+    block2d?: bigint;
+    block3d?: bigint;
+    wall?: bigint;
+    panelWidth?: number;
+    topOffset?: number;
+    versionExtra?: number;
+    modeFlags?: number;
+    bayStyle?: number;
+    bayDepth?: number;
+    bayWidth?: number;
+    bayAux?: number;
+    bayRadius?: number;
+    slabThickness?: number;
+    frameSizeX?: number;
+    frameSizeY?: number;
+  },
+  wall: WallData | undefined,
+): OpeningNative3dResult {
+  const primitives: Primitive[] = [];
+  const pending: string[] = [];
+  const { kind, width, height, angle, mirror, position } = opening;
+  if (!(height > OPENING_EPS)) return { primitives, pending };
+  const values = [position.x, position.y, position.z, width, height, angle];
+  if (!values.every(Number.isFinite)) return { primitives, pending };
+  const hasWallHandle = (opening.wall ?? 0n) !== 0n;
+  const wallT = openingWallThickness(opening, wall);
+
+  if (kind === 3) {
+    if (!hasWallHandle) {
+      const halfWidth = width / 2;
+      const halfDepth = wallT / 2;
+      const at = (along: number, side: number): Point3 => {
+        const p = polarPoint(position, angle, along);
+        return {
+          x: p.x - Math.sin(angle) * side,
+          y: p.y + Math.cos(angle) * side,
+          z: 0,
+        };
+      };
+      const p0 = at(halfWidth, -halfDepth);
+      const p1 = at(halfWidth, halfDepth);
+      const p2 = at(-halfWidth, halfDepth);
+      const p3 = at(-halfWidth, -halfDepth);
+      const points: Point3[] = [];
+      for (const [a, b] of [[p0, p1], [p1, p2], [p2, p3], [p3, p0]] as const) {
+        points.push(a, b);
+      }
+      primitives.push({ kind: 1, points });
+      return { primitives, pending };
+    }
+    if (!wall) {
+      pending.push('opening_wall_undecoded');
+      return { primitives, pending };
+    }
+    if (wall.angle !== 0) {
+      const arc = wallArcInfo(wall);
+      if (!arc) {
+        pending.push('opening_arc_window_wall_invalid');
+        return { primitives, pending };
+      }
+      const phi = Math.atan2(position.y - arc.cy, position.x - arc.cx);
+      const radius = Math.hypot(position.x - arc.cx, position.y - arc.cy);
+      if (!(radius > OPENING_EPS)) {
+        pending.push('opening_arc_window_wall_invalid');
+        return { primitives, pending };
+      }
+      const halfAngle = width / (2 * arc.radius);
+      pushExtrudedArc(
+        primitives, arc.cx, arc.cy, position.z, radius,
+        phi - halfAngle, 2 * halfAngle, height,
+      );
+    } else {
+      const dx = wall.end.x - wall.start.x;
+      const dy = wall.end.y - wall.start.y;
+      const wallLength = Math.hypot(dx, dy);
+      if (!(wallLength > OPENING_EPS)) {
+        pending.push('opening_arc_window_wall_invalid');
+        return { primitives, pending };
+      }
+      const tangent = Math.atan2(dy, dx);
+      const start = polarPoint(position, tangent, -width / 2);
+      const end = polarPoint(position, tangent, width / 2);
+      pushExtrudedLine(primitives, start, end, height);
+    }
+    pending.push('opening_frame_3d_pending');
+    return { primitives, pending };
+  }
+
+  if (kind === 4) {
+    if (!hasWallHandle || !wall) {
+      pending.push('opening_bay_wall_missing');
+      return { primitives, pending };
+    }
+    const modeFlags = opening.modeFlags ?? 0;
+    const flag1 = (modeFlags & 2) !== 0 ? 1 : 0;
+    const flag2 = (modeFlags & 4) !== 0 ? 1 : 0;
+    const bayAngle = angle + (mirror < 2 ? HALF_PI : -HALF_PI);
+    const insulation = bayWallInsulation(wall, position, bayAngle);
+    const outline = bayPolyCurves(
+      opening, bayAngle, wallT, flag1, flag2, insulation, position,
+    );
+    if (outline.pending) {
+      pending.push(outline.pending);
+      return { primitives, pending };
+    }
+    if (outline.polylines.length > 1) {
+      emitBayPolyline3d(outline.polylines[1], primitives, height);
+    }
+    if ((modeFlags & (2 | 4)) !== 0 && bayStyleValues(opening)?.style === 4) {
+      const slabs = bayVerticalSlabs(opening, bayAngle, wallT);
+      if (slabs) {
+        if ((modeFlags & 2) !== 0) emitBayPolygon3d(slabs.left, primitives, height);
+        if ((modeFlags & 4) !== 0) emitBayPolygon3d(slabs.right, primitives, height);
+      } else {
+        pending.push('opening_bay_slab_invalid');
+      }
+    }
+    const last = outline.polylines[outline.polylines.length - 1];
+    if (last) emitBayPolyline3d(last, primitives, height);
+    pending.push('opening_frame_3d_pending');
+    return { primitives, pending };
+  }
+
+  if (kind === 5) {
+    if (!wall) {
+      pending.push('opening_band_wall_missing');
+      return { primitives, pending };
+    }
+    const baseZ = wall.start.z;
+    if (wall.angle !== 0) {
+      const arc = wallArcInfo(wall);
+      if (!arc) {
+        pending.push('opening_band_wall_invalid');
+        return { primitives, pending };
+      }
+      const phi = Math.atan2(position.y - arc.cy, position.x - arc.cx);
+      const halfAngle = width / (2 * arc.radius);
+      const start = phi - arc.direction * halfAngle;
+      const sweep = arc.direction * (width / arc.radius);
+      pushExtrudedArc(
+        primitives, arc.cx, arc.cy, baseZ, arc.radius, start, sweep, height,
+      );
+    } else {
+      const dx = wall.end.x - wall.start.x;
+      const dy = wall.end.y - wall.start.y;
+      const length = Math.hypot(dx, dy);
+      if (!(length > OPENING_EPS)) {
+        pending.push('opening_band_wall_invalid');
+        return { primitives, pending };
+      }
+      const ux = dx / length;
+      const uy = dy / length;
+      const halfWidth = width / 2;
+      const origin: Point3 = { x: position.x, y: position.y, z: baseZ };
+      const a = { x: origin.x - ux * halfWidth, y: origin.y - uy * halfWidth, z: baseZ };
+      const b = { x: origin.x + ux * halfWidth, y: origin.y + uy * halfWidth, z: baseZ };
+      pushExtrudedLine(primitives, a, b, height);
+    }
+    pending.push('opening_frame_3d_pending');
+    pending.push('opening_band_window_3d_pending');
+    return { primitives, pending };
+  }
+
+  if (kind === 6) {
+    const split = opening.panelWidth ?? 0;
+    const topOffset = opening.topOffset ?? 0;
+    if (![split, topOffset, wallT].every(Number.isFinite)) {
+      return { primitives, pending };
+    }
+    const branchA = mirror === 0 || mirror === 3;
+    let lineStart: Point3;
+    let lineEnd: Point3;
+    const origin: Point3 = { x: position.x, y: position.y, z: 0 };
+    if (branchA) {
+      lineStart = polarPoint(origin, angle + Math.PI, width * 0.5);
+      lineEnd = polarPoint(lineStart, angle, width - split);
+    } else {
+      const outer = polarPoint(origin, angle, width * 0.5);
+      lineStart = polarPoint(outer, angle + Math.PI, width - split);
+      lineEnd = outer;
+    }
+    const lineBaseZ = position.z + height - topOffset;
+    lineStart = { ...lineStart, z: lineBaseZ };
+    lineEnd = { ...lineEnd, z: lineBaseZ };
+    const block3d = opening.block3d ?? 0n;
+    const block2d = opening.block2d ?? 0n;
+    let block3dEmitted = false;
+    if (block3d !== 0n) {
+      const fit = doorWinBlockFit({
+        block: block3d,
+        origin: {
+          x: (lineStart.x + lineEnd.x) / 2,
+          y: (lineStart.y + lineEnd.y) / 2,
+          z: (lineStart.z + lineEnd.z) / 2,
+        },
+        lineLength: Math.hypot(
+          lineEnd.x - lineStart.x,
+          lineEnd.y - lineStart.y,
+          lineEnd.z - lineStart.z,
+        ),
+        thickness: topOffset,
+        rotation: angle,
+      });
+      if (fit) {
+        primitives.push(fit);
+        block3dEmitted = true;
+      } else {
+        pending.push('opening_3d_block_invalid');
+      }
+    }
+    if (!block3dEmitted) {
+      const upper = offsetSegment(lineStart, lineEnd, wallT / 6);
+      const lower = offsetSegment(lineStart, lineEnd, -wallT / 6);
+      pushExtrudedLine(primitives, upper[0], upper[1], topOffset);
+      pushExtrudedLine(primitives, lower[0], lower[1], topOffset);
+    }
+    const center = branchA
+      ? polarPoint(origin, angle, width * 0.5)
+      : polarPoint(origin, angle + Math.PI, width * 0.5);
+    const centerZ = { ...center, z: position.z };
+    const arcStart = branchA
+      ? (mirror === 0 ? angle + HALF_PI : angle + Math.PI)
+      : (mirror === 1 ? angle : angle - HALF_PI);
+    const edgeAngle = branchA
+      ? (mirror === 0 ? angle + HALF_PI : angle - HALF_PI)
+      : (mirror === 1 ? angle + HALF_PI : angle - HALF_PI);
+    let leafEmitted = false;
+    if (block2d !== 0n) {
+      const leafStart = centerZ;
+      const leafEnd = branchA
+        ? { ...lineEnd, z: position.z }
+        : { ...lineStart, z: position.z };
+      const fit = doorWinBlockFit({
+        block: block2d,
+        origin: {
+          x: (leafStart.x + leafEnd.x) / 2,
+          y: (leafStart.y + leafEnd.y) / 2,
+          z: (leafStart.z + leafEnd.z) / 2,
+        },
+        lineLength: Math.hypot(
+          leafEnd.x - leafStart.x,
+          leafEnd.y - leafStart.y,
+        ),
+        thickness: height,
+        rotation: angle,
+      });
+      if (fit) {
+        primitives.push(fit);
+        leafEmitted = true;
+      } else {
+        pending.push('opening_3d_block_invalid');
+      }
+    }
+    const radius = split;
+    if (!leafEmitted && Number.isFinite(radius) && radius > OPENING_EPS) {
+      pushExtrudedArc(
+        primitives, centerZ.x, centerZ.y, centerZ.z, radius, arcStart, HALF_PI, height,
+      );
+      const edge = polarPoint(centerZ, edgeAngle, radius);
+      pushExtrudedLine(primitives, centerZ, edge, height);
+    }
+    return { primitives, pending };
+  }
+
+  if (kind === 7) {
+    const block3d = opening.block3d ?? 0n;
+    const block2d = opening.block2d ?? 0n;
+    const split = opening.panelWidth ?? 0;
+    if (!Number.isFinite(split)) return { primitives, pending };
+    if (block3d === 0n || block2d === 0n) {
+      pending.push('opening_two_door_block_missing');
+    }
+    const transform = (x: number, y: number): Point3 => {
+      let lx = x;
+      let ly = y;
+      if (mirror === 1) lx = -x;
+      else if (mirror === 2) { lx = -x; ly = -y; }
+      else if (mirror === 3) ly = -y;
+      const cosine = Math.cos(angle);
+      const sine = Math.sin(angle);
+      return {
+        x: position.x + cosine * lx - sine * ly,
+        y: position.y + sine * lx + cosine * ly,
+        z: 0,
+      };
+    };
+    const p1 = transform(-width / 2, 0);
+    const p2 = transform(width / 2 - split, 0);
+    const p3 = transform(width / 2, 0);
+    const emitLeaf = (block: bigint, start: Point3, end: Point3): void => {
+      if (block === 0n) return;
+      const fit = doorWinBlockFit({
+        block,
+        origin: {
+          x: (start.x + end.x) / 2,
+          y: (start.y + end.y) / 2,
+          z: (start.z + end.z) / 2,
+        },
+        lineLength: Math.hypot(end.x - start.x, end.y - start.y),
+        thickness: height,
+        rotation: angle,
+      });
+      if (fit) primitives.push(fit);
+      else pending.push('opening_3d_block_invalid');
+    };
+    emitLeaf(block3d, p1, p2);
+    emitLeaf(block2d, p2, p3);
+    return { primitives, pending };
+  }
+
+  pending.push('opening_native_dispatch_unsupported');
+  return { primitives, pending };
 }

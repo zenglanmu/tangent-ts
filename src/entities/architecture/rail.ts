@@ -7,7 +7,7 @@
 import { MAX_BULGE, MAX_POINT_ABS, reader } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
-import { add, bump } from '../../core/diagnostics.ts';
+import { bump } from '../../core/diagnostics.ts';
 import type { ArcPrimitive, Primitive, VendorRecord } from '../../abi/types.ts';
 
 export interface RailData {
@@ -25,6 +25,37 @@ export interface RailPlacement {
   origin: Point3;
   rotation: number;
   scaleX: number;
+  /** Local-X shear into world Z for a segment with elevation change. */
+  slope: number;
+}
+
+/** Convert one native placement to a kind-5 block or a kind-6 affine block. */
+export function railPlacementPrimitive(block: bigint, placement: RailPlacement): Primitive {
+  if (Math.abs(placement.slope) > 0.001) {
+    const cosine = Math.cos(placement.rotation);
+    const sine = Math.sin(placement.rotation);
+    const scaleX = placement.scaleX;
+    const negativeSine = sine === 0 ? 0 : -sine;
+    return {
+      kind: 6,
+      block,
+      origin: placement.origin,
+      xAxis: {
+        x: cosine * scaleX,
+        y: sine * scaleX,
+        z: placement.slope * scaleX,
+      },
+      yAxis: { x: negativeSine, y: cosine, z: 0 },
+      zAxis: { x: 0, y: 0, z: 1 },
+    };
+  }
+  return {
+    kind: 5,
+    block,
+    origin: placement.origin,
+    scale: { x: placement.scaleX, y: 1, z: 1 },
+    rotation: placement.rotation,
+  };
 }
 
 export function railBlockPlacements(data: RailData): {
@@ -45,9 +76,8 @@ export function railBlockPlacements(data: RailData): {
     const dx = to.x - from.x;
     const dy = to.y - from.y;
     const dz = to.z - from.z;
-    const length = Math.hypot(dx, dy, dz);
+    const length = Math.hypot(dx, dy);
     if (!(length >= 0.001)) continue;
-    if (Math.abs(dz) > 0.001) slopePending += 1;
     const sweep = from.sweepAngle;
     if (Math.abs(sweep) > 1e-9) {
       const chord = Math.hypot(dx, dy);
@@ -67,6 +97,7 @@ export function railBlockPlacements(data: RailData): {
       if (count < 1) continue;
       const step = autoExpand ? remainingArc / count : data.unitWidth;
       const sign = sweep >= 0 ? 1 : -1;
+      const slope = dz / Math.abs(sweep * radius);
       for (let index = 0; index < count; index += 1) {
         const dist = (index + (leftAlign ? 0 : 0.5)) * step + data.initDist;
         const theta = startAngle + sign * dist / radius;
@@ -79,6 +110,7 @@ export function railBlockPlacements(data: RailData): {
           },
           rotation: theta + sign * Math.PI / 2,
           scaleX: step / data.unitWidth,
+          slope,
         });
       }
       continue;
@@ -89,6 +121,7 @@ export function railBlockPlacements(data: RailData): {
       : Math.trunc((remaining + 0.001) / data.unitWidth);
     if (count < 1) continue;
     const step = autoExpand ? remaining / count : data.unitWidth;
+    const slope = dz / length;
     for (let index = 0; index < count; index += 1) {
       const dist = (index + (leftAlign ? 0 : 0.5)) * step + data.initDist;
       const ratio = dist / length;
@@ -100,6 +133,7 @@ export function railBlockPlacements(data: RailData): {
         },
         rotation: Math.atan2(dy, dx),
         scaleX: step / data.unitWidth,
+        slope,
       });
     }
   }
@@ -179,16 +213,8 @@ export function parseRail(record: VendorRecord, reasons: Map<string, number>): R
 export function railPrimitives(data: RailData, reasons: Map<string, number>): Primitive[] {
   const blockArray = railBlockPlacements(data);
   if (blockArray !== null) {
-    if (blockArray.slopePending > 0) {
-      add(reasons, 'vendor.tch.rail_slope_pending', blockArray.slopePending);
-    }
-    return blockArray.placements.map(placement => ({
-      kind: 5,
-      block: data.unitId ?? 0n,
-      origin: placement.origin,
-      scale: { x: placement.scaleX, y: 1, z: 1 },
-      rotation: placement.rotation,
-    }));
+    return blockArray.placements.map(placement =>
+      railPlacementPrimitive(data.unitId ?? 0n, placement));
   }
   if ((data.unitId ?? 0n) === 0n) {
     bump(reasons, 'vendor.tch.rail_unit_unresolved');

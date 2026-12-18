@@ -1,4 +1,4 @@
-// `TCH_AIRLETS`: air vent/airlet (TDbAirLets, tch_pipewire ).
+// `TCH_AIRLETS`: air vent/airlet (TDbAirLets).
 //
 // THDbEquipment (TDbPipeNode + TLabelStyle + version<3 fields) then the
 // airlets version<3 and its five doubles.

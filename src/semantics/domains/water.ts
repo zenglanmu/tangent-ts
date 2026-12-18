@@ -289,6 +289,7 @@ export function waterTankSemantics(
       shapeType: data.shapeType, showType: data.showType,
       sleeperNum: data.sleeperNum, sleeperOrientation: data.sleeperOrientation,
       holeRect: data.holeRect,
+      ...(data.sleeperLen !== undefined ? { sleeperLen: data.sleeperLen } : {}),
       bools: data.bools, dimensions: data.dimensions,
     },
     refs: [
@@ -335,6 +336,12 @@ export function waterTankFromRow(row: SemanticsRow): WaterTankData | null {
   const sleeperOrientation = numberFrom(params.sleeperOrientation) ?? 0;
   const holeRect = params.holeRect === true;
   if (!Number.isInteger(sleeperNum) || !Number.isInteger(sleeperOrientation)) return null;
+  let sleeperLen: number | undefined;
+  if (params.sleeperLen !== undefined) {
+    const value = numberFrom(params.sleeperLen);
+    if (value === null) return null;
+    sleeperLen = value;
+  }
   const dimensions = waterTankDimensionsFromRow(params.dimensions);
   if (dimensions === null) return null;
   let bools: [boolean, boolean] = [false, false];
@@ -347,6 +354,7 @@ export function waterTankFromRow(row: SemanticsRow): WaterTankData | null {
     version: numberFrom(params.version) ?? 1,
     scale: unitScale(row.units),
     shapeType, showType, sleeperNum, sleeperOrientation, holeRect, bools, dimensions,
+    ...(sleeperLen !== undefined ? { sleeperLen } : {}),
     textLayerHandle: refHandle(row.refs, 'text-layer'),
     block3dHandle: refHandle(row.refs, 'cover-3d'),
   };
@@ -490,8 +498,19 @@ export function pumpSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { start: pointJson(data.start), end: pointJson(data.end), width: data.width },
-    refs: [], base: 4, classVersion: data.version,
+    params: {
+      start: pointJson(data.start), end: pointJson(data.end), width: data.width,
+      location: pointJson(data.location ?? data.start),
+      insert: pointJson(data.insert ?? data.end),
+      direction: pointJson(data.direction ?? { x: 1, y: 0, z: 0 }),
+      scaleX: data.scaleX ?? 1, scaleY: data.scaleY ?? 1, scaleZ: data.scaleZ ?? 1,
+      rotation: data.rotation ?? 0, version: data.version,
+    },
+    refs: [
+      { role: 'block-2d', handle: handleHex(data.block2d ?? 0n), kind: 'block' },
+      { role: 'block-3d', handle: handleHex(data.block3d ?? 0n), kind: 'block' },
+    ],
+    base: 4, classVersion: data.version,
   };
 }
 
@@ -502,7 +521,22 @@ export function pumpFromRow(row: SemanticsRow): PumpData | null {
   const end = pointFrom(params.end);
   const width = numberFrom(params.width);
   if (!start || !end || width === null) return null;
-  return { start, end, width, version: 1, scale: unitScale(row.units) };
+  const location = pointFrom(params.location) ?? start;
+  const insert = pointFrom(params.insert) ?? end;
+  const direction = pointFrom(params.direction) ?? { x: 1, y: 0, z: 0 };
+  const scaleX = numberFrom(params.scaleX) ?? 1;
+  const scaleY = numberFrom(params.scaleY) ?? 1;
+  const scaleZ = numberFrom(params.scaleZ) ?? 1;
+  const rotation = numberFrom(params.rotation) ?? 0;
+  const version = numberFrom(params.version) ?? 1;
+  const block2d = refHandle(row.refs, 'block-2d');
+  const block3d = refHandle(row.refs, 'block-3d');
+  return {
+    start, end, width, version, scale: unitScale(row.units),
+    location, insert, direction, scaleX, scaleY, scaleZ, rotation,
+    ...(block2d !== 0n ? { block2d } : {}),
+    ...(block3d !== 0n ? { block3d } : {}),
+  };
 }
 
 

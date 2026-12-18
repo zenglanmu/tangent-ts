@@ -328,6 +328,10 @@ export function columnWriter(options: {
   vertices: readonly ColumnVertex[];
   height?: number;
   material?: number;
+  planStyle?: number;
+  sectionShape?: number;
+  flags?: number;
+  insulationThickness?: number;
   bag?: readonly BagItem[];
   text?: BitWriter;
 }): BitWriter {
@@ -349,12 +353,12 @@ export function columnWriter(options: {
     writer.bitDouble(vertex.bulge ?? 0);
   }
   writer.bitDouble(options.height ?? 4200);
-  writer.byte(0);
+  writer.byte(options.planStyle ?? 0);
   writer.byte(0); // handle count
-  writer.byte(options.material ?? 70);
-  writer.bitShort(0); // version > 3 flags
+  writer.byte(options.sectionShape ?? options.material ?? 70);
+  writer.bitShort(options.flags ?? 0); // version > 3 flags
   writer.byte(0); // version > 4
-  writer.bitDouble(0); // version > 5
+  writer.bitDouble(options.insulationThickness ?? 0); // version > 5
   return writer;
 }
 

@@ -4,7 +4,7 @@
 // dataVersion, point3d (main), seven encrypted doubles, one byte, nine
 // encrypted doubles, tail byte/int64/double/byte. The default-created fixture
 // lives in `fixtures/generated/base14_pending.frames.txt`.
-// `ExplodeOrDraw2d` constructs the stair treads from the poly-path reference;
+// The native 2D draw constructs the stair treads from the poly-path reference;
 // this decoder exposes the persisted fields and emits a base marker segment
 // with `vendor.tch.autostair_approx`.
 

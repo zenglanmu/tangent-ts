@@ -1,4 +1,4 @@
-// `TCH_TRENCH`: cable trench (TDbCableTrench, tch_pipewire ).
+// `TCH_TRENCH`: cable trench (TDbCableTrench).
 //
 // TDbPipePrototype (version 1) + TDbPipe version<5 + TDbPipeCanal version<3 +
 // TDbCableTrench version<3. The prototype start/end form the trench run; the

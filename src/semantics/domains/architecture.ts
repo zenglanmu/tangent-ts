@@ -693,6 +693,10 @@ export function columnSemantics(
       position: pointJson(data.position),
       vertices: data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y, bulge: vertex.bulge })),
       height: data.height,
+      planStyle: data.planStyle ?? 0,
+      sectionShape: data.sectionShape ?? 0,
+      flags: data.flags ?? 0,
+      insulationThickness: data.insulationThickness ?? 0,
     },
     refs: [],
     base: data.base ?? 6,
@@ -721,6 +725,8 @@ export function wallSemantics(
       material: data.material,
       insulation: data.insulation,
       openings: data.openings,
+      kind: data.kind ?? 0,
+      flags: data.flags ?? 0,
     },
     refs: [],
     base: data.base ?? 6,
@@ -760,6 +766,22 @@ export function openingParams(data: OpeningData): Record<string, unknown> {
     label: data.label,
     labelHeight: data.labelHeight,
   };
+  if (data.kind === 4) {
+    params.bay = {
+      style: data.bayStyle ?? 0,
+      depth: data.bayDepth ?? 0,
+      width: data.bayWidth ?? 0,
+      aux: data.bayAux ?? 0,
+      radius: data.bayRadius ?? 0,
+    };
+  }
+  if (data.modeFlags !== undefined && data.modeFlags !== 0) params.modeFlags = data.modeFlags;
+  if (data.slabThickness !== undefined && data.slabThickness !== 0) params.slabThickness = data.slabThickness;
+  if (data.frameSizeX !== undefined && data.frameSizeX !== 0) params.frameSizeX = data.frameSizeX;
+  if (data.frameSizeY !== undefined && data.frameSizeY !== 0) params.frameSizeY = data.frameSizeY;
+  if (data.panelWidth !== undefined && data.panelWidth !== 0) params.panelWidth = data.panelWidth;
+  if (data.topOffset !== undefined && data.topOffset !== 0) params.topOffset = data.topOffset;
+  if (data.versionExtra !== undefined && data.versionExtra !== 0) params.versionExtra = data.versionExtra;
   if (data.parts.length > 0) {
     params.parts = data.parts.map(part => ({
       params: openingParams(part),
@@ -1339,7 +1361,13 @@ export function columnFromRow(row: SemanticsRow): ColumnData | null {
     vertices.push({ x, y, bulge: numberFrom(value.bulge) ?? 0 });
   }
   if (vertices.length < 2) return null;
-  return { position, vertices, height };
+  return {
+    position, vertices, height,
+    planStyle: integerFrom(params.planStyle) ?? 0,
+    sectionShape: integerFrom(params.sectionShape) ?? 0,
+    flags: integerFrom(params.flags) ?? 0,
+    insulationThickness: numberFrom(params.insulationThickness) ?? 0,
+  };
 }
 
 
@@ -1369,6 +1397,8 @@ export function wallFromRow(row: SemanticsRow): WallData | null {
     material: numberFrom(params.material) ?? 0,
     insulation: numberFrom(params.insulation) ?? 0,
     openings: integerFrom(params.openings) ?? 0,
+    kind: integerFrom(params.kind) ?? 0,
+    flags: integerFrom(params.flags) ?? 0,
     scale: unitScale(row.units),
   };
 }
@@ -1384,6 +1414,33 @@ export function openingFromRow(row: SemanticsRow): OpeningData | null {
   const parts = openingPartsFromRow(row, params);
   if (parts === null) return null;
   const source = row.source as SemanticsSource | undefined;
+  let bayStyle: number | undefined;
+  let bayDepth: number | undefined;
+  let bayWidth: number | undefined;
+  let bayAux: number | undefined;
+  let bayRadius: number | undefined;
+  if (params.bay !== null && typeof params.bay === 'object' && !Array.isArray(params.bay)) {
+    const bay = params.bay as Record<string, unknown>;
+    const style = numberFrom(bay.style);
+    const depth = numberFrom(bay.depth);
+    const widthValue = numberFrom(bay.width);
+    const aux = numberFrom(bay.aux);
+    const radius = numberFrom(bay.radius);
+    if (style !== null && depth !== null && widthValue !== null && aux !== null && radius !== null) {
+      bayStyle = style;
+      bayDepth = depth;
+      bayWidth = widthValue;
+      bayAux = aux;
+      bayRadius = radius;
+    }
+  }
+  const panelWidth = numberFrom(params.panelWidth);
+  const topOffset = numberFrom(params.topOffset);
+  const versionExtra = numberFrom(params.versionExtra);
+  const modeFlags = numberFrom(params.modeFlags);
+  const slabThickness = numberFrom(params.slabThickness);
+  const frameSizeX = numberFrom(params.frameSizeX);
+  const frameSizeY = numberFrom(params.frameSizeY);
   return {
     wall: refHandle(row.refs, 'wall'),
     cut: { x: position.x, y: position.y, width },
@@ -1403,6 +1460,16 @@ export function openingFromRow(row: SemanticsRow): OpeningData | null {
     labelX: 0,
     labelY: 0,
     flags: integerFrom(params.flags) ?? 0,
+    ...(panelWidth !== null ? { panelWidth } : {}),
+    ...(topOffset !== null ? { topOffset } : {}),
+    ...(versionExtra !== null ? { versionExtra } : {}),
+    ...(bayStyle !== undefined
+      ? { bayStyle, bayDepth, bayWidth, bayAux, bayRadius }
+      : {}),
+    ...(modeFlags !== null ? { modeFlags } : {}),
+    ...(slabThickness !== null ? { slabThickness } : {}),
+    ...(frameSizeX !== null ? { frameSizeX } : {}),
+    ...(frameSizeY !== null ? { frameSizeY } : {}),
     segments,
     parts,
     scale: unitScale(row.units),

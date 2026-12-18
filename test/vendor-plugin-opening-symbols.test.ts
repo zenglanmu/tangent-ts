@@ -179,7 +179,7 @@ test('a door with both leaf flags emits threshold segments on both wall faces', 
   assert.ok(opening);
   assert.equal(opening.label, 'M1');
   const primitives = openingPrimitives(opening, new Map([[wallHandle, wall]]), reasons);
-  assert.equal(primitives.length, 3, 'block insert plus two threshold segments');
+  assert.equal(primitives.length, 4, 'block insert, two threshold segments and the label');
   assert.equal(primitives[0].kind, 5);
   const left = primitives[1];
   const right = primitives[2];
@@ -191,6 +191,8 @@ test('a door with both leaf flags emits threshold segments on both wall faces', 
   assert.deepEqual(right.points.map(point => [point.x, point.y]), [[4, -2], [6, -2]]);
   assert.equal(reasons.get('vendor.tch.opening_thresholds'), 2);
   assert.equal(reasons.get('vendor.tch.opening_symbols'), 1);
+  assert.equal(primitives[3].kind, 4);
+  if (primitives[3].kind === 4) assert.equal(primitives[3].text, 'M1');
 });
 
 test('a single leaf flag emits only its own threshold segment', () => {
@@ -220,7 +222,7 @@ test('a single leaf flag emits only its own threshold segment', () => {
 // Band windows
 // ---------------------------------------------------------------------------
 
-test('a band window offsets every segment and keeps concentric arcs', () => {
+test('a band window emits the native wall-face and inner-offset band lines', () => {
   const wallHandle = 0x502n;
   const reasons = new Map<string, number>();
   const wall = buildWall(reasons, wallHandle, 0.5, 0.5);
@@ -247,29 +249,21 @@ test('a band window offsets every segment and keeps concentric arcs', () => {
   assert.equal(opening.block2d, 0x777n);
   assert.equal(opening.segments.length, 2);
   const primitives = openingPrimitives(opening, new Map([[wallHandle, wall]]), reasons);
-  assert.equal(primitives.length, 5, 'one straight line primitive plus four concentric arcs');
-
-  const lines = primitives[0];
-  assert.equal(lines.kind, 1);
-  if (lines.kind !== 1) return;
-  assert.equal(lines.points.length, 8, 'four offsets for the straight segment');
-  // n = (0, 1); t = -0.5, -1/6, 1/6, 0.5.
-  assert.deepEqual(lines.points.slice(0, 2).map(point => [point.x, point.y]), [[4, -0.5], [5, -0.5]]);
-  assert.deepEqual(lines.points.slice(6, 8).map(point => [point.x, point.y]), [[4, 0.5], [5, 0.5]]);
-
-  // A positive bulge adjusts the radius by -t and keeps the same sweep.
-  const arcs = primitives.slice(1);
-  assert.equal(arcs.length, 4);
-  for (const arc of arcs) {
-    assert.equal(arc.kind, 2);
-    if (arc.kind !== 2) continue;
-    assert.ok(arc.radius > 0);
-    assert.ok(Math.abs(arc.sweep - Math.PI / 2) < 1e-9);
-    assert.ok(Math.abs(arc.cx - 5.5) < 1e-9);
-    assert.ok(Math.abs(arc.cy - 0.5) < 1e-9);
-  }
+  assert.equal(primitives.length, 4, 'two inner offsets and two wall faces');
+  const offsets = [1 / 6, -1 / 6, 0.5, -0.5];
+  primitives.forEach((primitive, index) => {
+    assert.equal(primitive.kind, 1);
+    if (primitive.kind !== 1) return;
+    assert.equal(primitive.points.length, 2);
+    assert.ok(Math.abs(primitive.points[0].x - 4) < 1e-9);
+    assert.ok(Math.abs(primitive.points[1].x - 6) < 1e-9);
+    assert.ok(Math.abs(primitive.points[0].y - offsets[index]) < 1e-9);
+    assert.ok(Math.abs(primitive.points[1].y - offsets[index]) < 1e-9);
+    assert.equal(primitive.points[0].z, 0);
+    assert.equal(primitive.points[1].z, 0);
+  });
   assert.equal(reasons.get('vendor.tch.opening_band_symbols'), 1);
-  assert.equal(reasons.get('vendor.tch.opening_native_2d_dispatch_pending'), 1);
+  assert.equal(reasons.get('vendor.tch.opening_native_2d_dispatch_pending'), undefined);
 });
 
 test('a band window without its owning wall is rejected explicitly', () => {
@@ -327,12 +321,14 @@ test('a group opening emits one block insert per child part', () => {
   assert.equal(opening.label, 'ZU1');
 
   const primitives = openingPrimitives(opening, new Map([[wallHandle, wall]]), reasons);
-  assert.equal(primitives.length, 2);
+  assert.equal(primitives.length, 3);
   assert.equal(primitives[0].kind, 5);
   assert.equal(primitives[1].kind, 5);
   if (primitives[0].kind !== 5 || primitives[1].kind !== 5) return;
   assert.equal(primitives[0].block, 0xD001n);
   assert.equal(primitives[1].block, 0xD002n);
+  assert.equal(primitives[2].kind, 4);
+  if (primitives[2].kind === 4) assert.equal(primitives[2].text, 'ZU1');
   assert.equal(reasons.get('vendor.tch.opening_group_parts'), 2);
   assert.equal(reasons.get('vendor.tch.opening_symbols'), 2);
   assert.equal(reasons.get('vendor.tch.opening_thresholds'), undefined);
@@ -368,9 +364,10 @@ test('a group opening with blockless children falls back to the built-in symbols
   assert.deepEqual(opening.parts.map(part => part.block2d), [0n, 0n]);
   assert.equal(reasons.get('vendor.tch.opening_group_part_block_missing'), 2);
   const primitives = openingPrimitives(opening, new Map([[wallHandle, wall]]), reasons);
-  assert.equal(primitives.length, 2);
+  assert.equal(primitives.length, 3);
   assert.equal(primitives[0].kind, 1);
   assert.equal(primitives[1].kind, 1);
+  assert.equal(primitives[2].kind, 4);
   assert.equal(reasons.get('vendor.tch.opening_builtin_symbol'), 2);
   assert.equal(reasons.get('vendor.tch.opening_group_parts'), 2);
 });

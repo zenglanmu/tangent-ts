@@ -214,10 +214,12 @@ test('AC1018 wall + opening cuts the wall with an inline label', () => {
     buildRecordsFrame(45n, 46n, [wall, opening]),
   );
   assert.ok(!diagnostics.some(line => line.includes('text_stream_unsupported')));
-  assert.equal(primitives.length, 2, 'wall cut plus built-in door symbol');
+  assert.equal(primitives.length, 3, 'wall cut, built-in door symbol and opening label');
   assert.equal(primitives[0].points?.length, 16);
   assert.equal(primitives[1].kind, 1);
   assert.ok((primitives[1].points?.length ?? 0) > 4);
+  assert.equal(primitives[2].kind, 4);
+  if (primitives[2].kind === 4) assert.equal(primitives[2].text, 'M1');
 });
 
 test('AC1018 merged-map HVAC duct decodes without a text stream', () => {

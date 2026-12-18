@@ -1,13 +1,13 @@
-// `TCH_FLOORPIPE` (TDbFloorPipe, tch_pipewire ).
+// `TCH_FLOORPIPE` (TDbFloorPipe).
 //
 // TDbEntity base, class version < 6. The T30 save-version-21 fixture uses the
 // version-5 branch: data version, two point3d fields, one double, two uint16
 // values, four doubles, then (version > 2) two doubles, a bool, a double, a
 // uint16, two doubles and a bool. The batch of TEntityFields values
-// (`AlterDrawEntryPt`, `DrawEntryPt`, `ReturnLayer`, …) is part of the shared
+// shared attribute bag is part of the shared
 // base-14 header and exposed through the attribute table.
 //
-// `ExplodeOrDraw2d` builds the floor-heating coil from the stored routing
+// The native 2D draw builds the floor-heating coil from the stored routing
 // fields. The coil path itself is not reconstructed here; this decoder exposes
 // all parsed fields and emits the base segment between the two stored points
 // with `vendor.tch.floorpipe_coil_approx`.

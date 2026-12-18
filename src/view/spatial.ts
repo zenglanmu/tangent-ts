@@ -16,32 +16,50 @@
 import type { Point3 } from '../core/bit-reader.ts';
 import type { DecodedEntity, Primitive } from '../abi/types.ts';
 import { mvInsertViewPrimitive } from '../entities/architecture/mvinsert.ts';
-import { openingFrameSegments, openingSourceBlockPrimitives } from '../entities/architecture/opening.ts';
-import { slabOcsBasis, slabOcsPoint } from '../entities/architecture/slab.ts';
+import { ductNodeSpatialSegments } from '../entities/hvac/ductnode.ts';
+import { cableTraySpatialPrimitives } from '../entities/electric/cabletray.ts';
+import {
+  openingFrameSegments,
+  openingNative3d,
+  openingSourceBlockPrimitives,
+} from '../entities/architecture/opening.ts';
+import { slabWireframe } from '../entities/architecture/slab.ts';
+import { vertSlabWireframe } from '../entities/architecture/vertslab.ts';
 import { handrailWireSegments } from '../entities/architecture/handrail.ts';
+import { lineStairViewSegments, rectStairViewSegments } from '../entities/architecture/stair.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
-import { railBlockPlacements } from '../entities/architecture/rail.ts';
+import { railBlockPlacements, railPlacementPrimitive } from '../entities/architecture/rail.ts';
+import { waterTankShape2CoverBlocks } from './block-affine.ts';
+import { BLOCK_FIT_ANCHOR_CENTER_XY, blockFitPrimitive } from './block-fit.ts';
 import type { WallData } from '../entities/architecture/wall.ts';
 import {
   airletsViewSegments, apronViewSegments, areaRedLineViewSegments, ascentViewSegments,
   extinguisherViewSegments, eEquipmentViewPrism,
   evacPathViewSegments, fireViewSegments, openingSlotViewSegments, poolViewSegments,
-  rectStairViewPrism, struHangerViewSegments,
+  struHangerViewSegments,
   struBarViewSegments, struPlainNumberViewSegments, struReinBarViewSegments,
   struSelfBaseViewSegments, struStirrupViewSegments, struSymFocusViewSegments,
   struSymbInsituViewSegments, struWColuViewSegments, reinIndexDimViewSegments,
-  beamViewSegments, ductViewSegments, flangeViewSegments, landformViewSegments,
-  pipeViewSegments, pumpViewSegments, struHoleViewSegments, trenchFittingViewSegments,
+  beamViewSegments, ductViewSegments, flangeViewContext, landformViewSegments,
+  pipeFittingViewContext, pipeViewContext, struHoleViewSegments, trenchFittingViewSegments,
   radiatorViewSegments, roofViewSegments, slopeViewSegments, ventPipeViewSegments,
   floorRectViewSegments, roofExtraViewSegments, sectionPathSignViewSegments, spaceViewSegments,
-  verticalSectionFeedViewSegments, verticalSectionViewSegments, wallPatchViewSegments,
+  verticalSectionFeedViewSegments, wallPatchViewSegments,
   struSectStairViewSegments, struSlabViewSegments, trenchViewSegments, wallPrism,
   wellViewSegments,
 } from './view.ts';
+import { pipe3dSegments, pipeFittingSpatialSegments } from '../entities/water/pipe.ts';
+import { flangeViewSegments } from '../entities/water/flange.ts';
+import { eEquipment3dPrimitives } from '../entities/electric/eequipment.ts';
+import { eFitting3dPrimitives } from '../entities/electric/efit.ts';
+import { pumpSpatialPrimitive } from '../entities/water/pump.ts';
 import { poly2dPrimitives } from '../core/poly2d.ts';
 import { tchBuiltinBlock3d } from '../blocks/tchsys3d.ts';
 import type { CeilingScreenData } from '../entities/hvac/ceilingscreen.ts';
 import type { Model } from './view.ts';
+import { columnOutlinePath } from '../entities/architecture/column.ts';
+import { wallCenterlinePrimitive, wallViewGeometry } from '../entities/architecture/wall.ts';
+import { hvacFittingWireSegments } from '../entities/hvac/fitting-geometry.ts';
 
 type Push = (handle: bigint, primitive: Primitive) => void;
 
@@ -65,6 +83,90 @@ function emitPrism(handle: bigint, base: Point3[], height: number, push: Push): 
       { x: a.x, y: a.y, z: z0 }, { x: next.x, y: next.y, z: z0 },
       { x: a.x, y: a.y, z: z1 }, { x: next.x, y: next.y, z: z1 },
       { x: a.x, y: a.y, z: z0 }, { x: a.x, y: a.y, z: z1 },
+    );
+  }
+  push(handle, { kind: 1, points });
+}
+
+/** Prism edges plus one cap diagonal at each end, omitting zero-length edges. */
+function emitPrismWithCapDiagonals(
+  handle: bigint,
+  base: Point3[],
+  height: number,
+  push: Push,
+): void {
+  if (base.length < 3 || !(height > 0)) return;
+  const z0 = base[0].z;
+  const z1 = z0 + height;
+  const points: Point3[] = [];
+  const segment = (a: Point3, b: Point3): void => {
+    if (a.x === b.x && a.y === b.y && a.z === b.z) return;
+    points.push(a, b);
+  };
+  for (let index = 0; index < base.length; index += 1) {
+    const next = base[(index + 1) % base.length];
+    const a = base[index];
+    const aLow = { x: a.x, y: a.y, z: z0 };
+    const bLow = { x: next.x, y: next.y, z: z0 };
+    const aHigh = { x: a.x, y: a.y, z: z1 };
+    const bHigh = { x: next.x, y: next.y, z: z1 };
+    segment(aLow, bLow);
+    segment(aHigh, bHigh);
+    segment(aLow, aHigh);
+  }
+  if (base.length === 4) {
+    const first = base[0];
+    const opposite = base[2];
+    segment(
+      { x: first.x, y: first.y, z: z0 },
+      { x: opposite.x, y: opposite.y, z: z0 },
+    );
+    segment(
+      { x: first.x, y: first.y, z: z1 },
+      { x: opposite.x, y: opposite.y, z: z1 },
+    );
+  }
+  if (points.length > 0) push(handle, { kind: 1, points });
+}
+
+/** Axis-aligned vertical box edges between two Z levels (open faces as wireframe). */
+function emitBoxEdges(handle: bigint, outline: Point3[], lowZ: number, highZ: number, push: Push): void {
+  if (outline.length < 3) return;
+  const points: Point3[] = [];
+  for (let index = 0; index < outline.length; index += 1) {
+    const a = outline[index];
+    const b = outline[(index + 1) % outline.length];
+    const aLow = { x: a.x, y: a.y, z: lowZ };
+    const bLow = { x: b.x, y: b.y, z: lowZ };
+    const aHigh = { x: a.x, y: a.y, z: highZ };
+    const bHigh = { x: b.x, y: b.y, z: highZ };
+    points.push(aLow, bLow, aHigh, bHigh, aLow, aHigh);
+  }
+  push(handle, { kind: 1, points });
+}
+
+/** Four edges of a horizontal face at one Z level. */
+function emitFaceEdges(handle: bigint, outline: Point3[], z: number, push: Push): void {
+  if (outline.length < 3) return;
+  const points: Point3[] = [];
+  for (let index = 0; index < outline.length; index += 1) {
+    const a = outline[index];
+    const b = outline[(index + 1) % outline.length];
+    points.push({ x: a.x, y: a.y, z }, { x: b.x, y: b.y, z });
+  }
+  push(handle, { kind: 1, points });
+}
+
+/** Side-wall wireframe of a faceted cylinder between two matching rings. */
+function emitRingWall(handle: bigint, lowRing: Point3[], highRing: Point3[], push: Push): void {
+  if (lowRing.length !== highRing.length || lowRing.length < 3) return;
+  const points: Point3[] = [];
+  for (let index = 0; index < lowRing.length; index += 1) {
+    const next = (index + 1) % lowRing.length;
+    points.push(
+      lowRing[index], lowRing[next],
+      highRing[index], highRing[next],
+      lowRing[index], highRing[index],
     );
   }
   push(handle, { kind: 1, points });
@@ -137,25 +239,6 @@ function emitCurvedWall(handle: bigint, wall: WallData, push: Push): void {
   push(handle, { kind: 1, points: endpoints });
 }
 
-/** Vertical panel: the same rectangle the projected views use, in world space. */
-function emitPanel(handle: bigint, panel: Model['vertslabs'][number]['data'], push: Push): void {
-  const half = panel.width / 2;
-  const x0 = panel.center.x - half;
-  const x1 = panel.center.x + half;
-  const y = panel.center.y;
-  const z0 = panel.baseZ;
-  const z1 = panel.baseZ + panel.height;
-  push(handle, {
-    kind: 1,
-    points: [
-      { x: x0, y, z: z0 }, { x: x1, y, z: z0 },
-      { x: x0, y, z: z1 }, { x: x1, y, z: z1 },
-      { x: x0, y, z: z0 }, { x: x0, y, z: z1 },
-      { x: x1, y, z: z0 }, { x: x1, y, z: z1 },
-    ],
-  });
-}
-
 /** Railing: the top polyline plus one vertical post at every vertex. */
 function emitRail(
   handle: bigint,
@@ -186,13 +269,7 @@ function emitRailArray(handle: bigint, data: RailData, push: Push): number {
     return 0;
   }
   for (const placement of blockArray.placements) {
-    push(handle, {
-      kind: 5,
-      block: data.unitId ?? 0n,
-      origin: placement.origin,
-      scale: { x: placement.scaleX, y: 1, z: 1 },
-      rotation: placement.rotation,
-    });
+    push(handle, railPlacementPrimitive(data.unitId ?? 0n, placement));
   }
   return blockArray.slopePending;
 }
@@ -299,14 +376,128 @@ export function renderSpatial(model: Model): SpatialResult {
     else byHandle.set(handle, [primitive]);
   };
 
+  const wallOpenings = new Map<bigint, Array<{
+    position: Point3; width: number; height: number; kind?: number; topOffset?: number;
+  }>>();
+  for (const opening of model.openings) {
+    const wallHandle = opening.data.wall ?? 0n;
+    if (wallHandle === 0n) continue;
+    const list = wallOpenings.get(wallHandle);
+    if (list) list.push(opening.data);
+    else wallOpenings.set(wallHandle, [opening.data]);
+  }
+  const wallPending = new Map<string, number>();
+  const fittingPending = new Map<string, number>();
+  const equipmentPending = new Map<string, number>();
+  const hvacFittingPending = new Map<string, number>();
+  const suppressed = new Set<bigint>();
+  const ductNodePending = new Map<string, number>();
+  const cableTrayPending = new Map<string, number>();
+  for (const node of model.ductNodes ?? []) {
+    const result = ductNodeSpatialSegments(node.data);
+    for (const code of result.pending) {
+      ductNodePending.set(code, (ductNodePending.get(code) ?? 0) + 1);
+    }
+    if (result.segments.length > 0) {
+      const points: Point3[] = [];
+      for (const [from, to] of result.segments) points.push(from, to);
+      push(node.handle, { kind: 1, points });
+    } else if (result.replace) {
+      suppressed.add(node.handle);
+    }
+  }
+  for (const tray of model.cabletrays ?? []) {
+    const reasons = new Map<string, number>();
+    const primitives = cableTraySpatialPrimitives(tray.data, reasons);
+    for (const [code, count] of reasons) {
+      cableTrayPending.set(code, (cableTrayPending.get(code) ?? 0) + count);
+    }
+    if (primitives.length > 0) {
+      for (const primitive of primitives) push(tray.handle, primitive);
+    } else {
+      suppressed.add(tray.handle);
+    }
+  }
+  const accumulateWallPending = (source: ReadonlyMap<string, number>): void => {
+    for (const [code, count] of source) {
+      wallPending.set(code, (wallPending.get(code) ?? 0) + count);
+    }
+  };
+
   for (const wall of model.walls) {
-    emitPrism(wall.handle, wallPrism(wall.data).base, wall.data.height, push);
+    if (wall.data.kind === 3) {
+      const center = wallCenterlinePrimitive(wall.data);
+      if (center) push(wall.handle, center);
+      continue;
+    }
+    const geometry = wallViewGeometry(wall.data, wallOpenings.get(wall.handle) ?? []);
+    accumulateWallPending(geometry.pending);
+    if (geometry.primitives.length === 0 &&
+        (geometry.pending.has('wall_height_rejected') || geometry.pending.has('wall_geometry_invalid'))) {
+      suppressed.add(wall.handle);
+    }
+    for (const primitive of geometry.primitives) push(wall.handle, primitive);
   }
   for (const wall of model.curvedWalls) {
-    emitCurvedWall(wall.handle, wall.data, push);
+    if (wall.data.kind === 3) {
+      const center = wallCenterlinePrimitive(wall.data);
+      if (center) push(wall.handle, center);
+      continue;
+    }
+    const geometry = wallViewGeometry(wall.data, wallOpenings.get(wall.handle) ?? []);
+    accumulateWallPending(geometry.pending);
+    if (geometry.primitives.length === 0 &&
+        (geometry.pending.has('wall_height_rejected') || geometry.pending.has('wall_geometry_invalid'))) {
+      suppressed.add(wall.handle);
+    }
+    for (const primitive of geometry.primitives) push(wall.handle, primitive);
   }
+  let columnFortifiedSkipped = 0;
+  let columnHeightRejected = 0;
+  let columnShellPending = 0;
   for (const column of model.columns) {
-    emitPrism(column.handle, column.data.outline, column.data.height, push);
+    const flags = column.data.flags ?? 0;
+    if ((flags & 1) !== 0) {
+      columnFortifiedSkipped += 1;
+      suppressed.add(column.handle);
+      continue;
+    }
+    if (!(column.data.height > 1e-9) || !Number.isFinite(column.data.height)) {
+      columnHeightRejected += 1;
+      suppressed.add(column.handle);
+      continue;
+    }
+    if ((flags & 6) !== 0) columnShellPending += 1;
+    const vertices = column.data.vertices;
+    const bulged = vertices?.some(vertex => vertex.bulge !== 0) ?? false;
+    if (!vertices || !bulged) {
+      emitPrism(column.handle, column.data.outline, column.data.height, push);
+      continue;
+    }
+    const reasons = new Map<string, number>();
+    const basePath = columnOutlinePath(vertices, column.data.position.z, reasons);
+    if (!basePath) {
+      emitPrism(column.handle, column.data.outline, column.data.height, push);
+      continue;
+    }
+    const z0 = column.data.position.z;
+    const z1 = z0 + column.data.height;
+    for (const primitive of basePath) {
+      if (primitive.kind === 0) {
+        push(column.handle, { kind: 0, points: primitive.points.map(point => ({ ...point, z: z0 })) });
+        push(column.handle, { kind: 0, points: primitive.points.map(point => ({ ...point, z: z1 })) });
+      } else if (primitive.kind === 2) {
+        push(column.handle, { ...primitive, cz: z0 });
+        push(column.handle, { ...primitive, cz: z1 });
+      } else {
+        push(column.handle, primitive);
+      }
+    }
+    const posts: Point3[] = [];
+    for (const vertex of vertices) {
+      posts.push({ x: vertex.x, y: vertex.y, z: z0 }, { x: vertex.x, y: vertex.y, z: z1 });
+    }
+    if (posts.length >= 2) push(column.handle, { kind: 1, points: posts });
   }
   for (const screen of model.ceilingscreens) {
     emitCeilingScreen(screen.handle, screen.data, push);
@@ -317,10 +508,8 @@ export function renderSpatial(model: Model): SpatialResult {
   let waterTankCoverApproximations = 0;
   let waterTankCoverPending = 0;
   let waterTankCoverMissing = 0;
-  let sumpPitBoxApproximations = 0;
   let sumpPitHoleApproximations = 0;
-  let sumpPitPumpApproximations = 0;
-  let sumpPitPumpBlockPending = 0;
+  let rectStairChildrenPending = 0;
   for (const pit of model.sumppits) {
     const data = pit.data;
     if (!(data.length > 0) || !(data.width > 0) || !(data.height > 0) ||
@@ -340,8 +529,21 @@ export function renderSpatial(model: Model): SpatialResult {
       y: center.y + x * halfX * sin + y * halfY * cos,
       z: center.z,
     });
-    emitPrism(pit.handle, [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], data.height, push);
-    sumpPitBoxApproximations += 1;
+    const pitOutline = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    const topZ = data.position.z;
+    emitBoxEdges(pit.handle, pitOutline, topZ - data.height, topZ, push);
+    const coverHalfX = halfX + data.coverOffset;
+    const coverHalfY = halfY + data.coverOffset;
+    if (coverHalfX > 0 && coverHalfY > 0) {
+      const coverCorner = (x: number, y: number): Point3 => ({
+        x: center.x + x * coverHalfX * cos - y * coverHalfY * sin,
+        y: center.y + x * coverHalfX * sin + y * coverHalfY * cos,
+        z: topZ,
+      });
+      emitFaceEdges(pit.handle, [
+        coverCorner(-1, -1), coverCorner(1, -1), coverCorner(1, 1), coverCorner(-1, 1),
+      ], topZ, push);
+    }
     const holeHeight = data.holeHeight > 0 ? data.holeHeight : data.height;
     if (data.showHole && data.holeCount > 0 && data.holeSize > 0 &&
         Number.isFinite(data.holeSize) && Number.isFinite(holeHeight) && holeHeight > 0) {
@@ -364,7 +566,8 @@ export function renderSpatial(model: Model): SpatialResult {
               z: point.z,
             });
           }
-          emitPrism(pit.handle, base, holeHeight, push);
+          emitBoxEdges(pit.handle, base, point.z, point.z + holeHeight, push);
+          sumpPitHoleApproximations += 1;
         } else {
           const half = data.holeSize * 0.5;
           const holeCorner = (x: number, y: number): Point3 => ({
@@ -372,14 +575,12 @@ export function renderSpatial(model: Model): SpatialResult {
             y: point.y + x * half * sin + y * half * cos,
             z: point.z,
           });
-          emitPrism(
+          emitBoxEdges(
             pit.handle,
             [holeCorner(-1, -1), holeCorner(1, -1), holeCorner(1, 1), holeCorner(-1, 1)],
-            holeHeight,
-            push,
+            point.z, point.z + holeHeight, push,
           );
         }
-        sumpPitHoleApproximations += 1;
       }
     }
     if (data.pumpVisible && data.pumpCount > 0 && data.pumpPositions.length > 0) {
@@ -396,31 +597,15 @@ export function renderSpatial(model: Model): SpatialResult {
             continue;
           }
           if ((data.pump3dHandle ?? 0n) !== 0n) {
-            push(pit.handle, {
-              kind: 5,
+            const primitive = blockFitPrimitive({
               block: data.pump3dHandle ?? 0n,
               origin: { x: point.x, y: point.y, z: point.z },
-              scale: { x: pumpLength, y: pumpWidth, z: pumpHeight },
+              targetSize: { x: pumpLength, y: pumpWidth, z: pumpHeight },
               rotation: data.angle,
+              anchor: BLOCK_FIT_ANCHOR_CENTER_XY,
             });
-            sumpPitPumpBlockPending += 1;
-            sumpPitPumpApproximations += 1;
-            continue;
+            if (primitive) push(pit.handle, primitive);
           }
-          const halfLength = pumpLength * 0.5;
-          const halfWidth = pumpWidth * 0.5;
-          const pumpCorner = (x: number, y: number): Point3 => ({
-            x: point.x + x * halfLength * cos - y * halfWidth * sin,
-            y: point.y + x * halfLength * sin + y * halfWidth * cos,
-            z: point.z,
-          });
-          emitPrism(
-            pit.handle,
-            [pumpCorner(-1, -1), pumpCorner(1, -1), pumpCorner(1, 1), pumpCorner(-1, 1)],
-            pumpHeight,
-            push,
-          );
-          sumpPitPumpApproximations += 1;
       }
     }
   }
@@ -442,17 +627,45 @@ export function renderSpatial(model: Model): SpatialResult {
     if (tank.data.shapeType === 0) {
       const baseZ = center.z + dimensions.width * 1000;
       const radius = halfLength;
-      const sides = 32;
-      const points: Point3[] = [];
+      const sides = 8;
+      const lowRing: Point3[] = [];
+      const highRing: Point3[] = [];
       for (let index = 0; index < sides; index += 1) {
-        const angle = dimensions.rotation + index * (Math.PI * 2 / sides);
-        points.push({
+        const angle = index * (Math.PI * 2 / sides);
+        lowRing.push({
           x: center.x + Math.cos(angle) * radius,
           y: center.y + Math.sin(angle) * radius,
           z: baseZ,
         });
+        highRing.push({
+          x: center.x + Math.cos(angle) * radius,
+          y: center.y + Math.sin(angle) * radius,
+          z: baseZ + height,
+        });
       }
-      emitPrism(tank.handle, points, height, push);
+      emitRingWall(tank.handle, lowRing, highRing, push);
+      if (tank.data.bools[1] && tank.data.sleeperNum > 0 && dimensions.sleeperWidth > 0) {
+        const legCount = Math.min(tank.data.sleeperNum, 64);
+        const legRadius = dimensions.sleeperWidth * 1000;
+        const legCenterRadius = radius - legRadius;
+        if (legRadius > 0 && legCenterRadius > 0) {
+          for (let leg = 0; leg < legCount; leg += 1) {
+            const legAngle = dimensions.rotation + leg * (Math.PI * 2 / legCount);
+            const legX = center.x + Math.cos(legAngle) * legCenterRadius;
+            const legY = center.y + Math.sin(legAngle) * legCenterRadius;
+            const legLow: Point3[] = [];
+            const legHigh: Point3[] = [];
+            for (let side = 0; side < 8; side += 1) {
+              const angle = side * (Math.PI * 2 / 8);
+              const x = legX + Math.cos(angle) * legRadius;
+              const y = legY + Math.sin(angle) * legRadius;
+              legLow.push({ x, y, z: center.z });
+              legHigh.push({ x, y, z: baseZ });
+            }
+            emitRingWall(tank.handle, legLow, legHigh, push);
+          }
+        }
+      }
       if ((tank.data.block3dHandle ?? 0n) !== 0n) {
         const coverScale = dimensions.length * 500;
         push(tank.handle, {
@@ -485,27 +698,57 @@ export function renderSpatial(model: Model): SpatialResult {
       const radius = halfLength;
       const halfAxis = height * 0.5;
       const axisZ = center.z + dimensions.length * 500 + dimensions.width * 1000;
-      const sides = 32;
-      const points: Point3[] = [];
+      const sides = 8;
+      const lowRing: Point3[] = [];
+      const highRing: Point3[] = [];
       for (let index = 0; index < sides; index += 1) {
-        const theta = index * (Math.PI * 2 / sides);
-        const next = (index + 1) * (Math.PI * 2 / sides);
-        const offset = (angle: number): Point3 => ({
-          x: center.x - sine * Math.cos(angle) * radius,
-          y: center.y + cosine * Math.cos(angle) * radius,
-          z: axisZ + Math.sin(angle) * radius,
+        const angle = index * (Math.PI * 2 / sides);
+        const radialX = -sine * Math.cos(angle) * radius;
+        const radialY = cosine * Math.cos(angle) * radius;
+        const radialZ = Math.sin(angle) * radius;
+        lowRing.push({
+          x: center.x + radialX - cosine * halfAxis,
+          y: center.y + radialY - sine * halfAxis,
+          z: axisZ + radialZ,
         });
-        const a = offset(theta);
-        const b = offset(next);
-        const a0 = { x: a.x - cosine * halfAxis, y: a.y - sine * halfAxis, z: a.z };
-        const a1 = { x: a.x + cosine * halfAxis, y: a.y + sine * halfAxis, z: a.z };
-        const b0 = { x: b.x - cosine * halfAxis, y: b.y - sine * halfAxis, z: b.z };
-        const b1 = { x: b.x + cosine * halfAxis, y: b.y + sine * halfAxis, z: b.z };
-        points.push(a0, a1, b0, b1, a0, b0, a1, b1);
+        highRing.push({
+          x: center.x + radialX + cosine * halfAxis,
+          y: center.y + radialY + sine * halfAxis,
+          z: axisZ + radialZ,
+        });
       }
-      push(tank.handle, { kind: 1, points });
+      emitRingWall(tank.handle, lowRing, highRing, push);
+      if (tank.data.bools[1] && dimensions.holeWidth > 0) {
+        const supportHalfX = dimensions.holeWidth * 250;
+        const supportHalfY = dimensions.length * 400;
+        const supportZ = center.z + dimensions.width * 2000;
+        if (supportHalfX > 0 && supportHalfY > 0) {
+          for (const sign of [-1, 1]) {
+            const supportCenter = {
+              x: center.x + cosine * sign * halfAxis * 0.5,
+              y: center.y + sine * sign * halfAxis * 0.5,
+              z: center.z,
+            };
+            const supportCorner = (x: number, y: number): Point3 => ({
+              x: supportCenter.x + x * supportHalfX * cosine - y * supportHalfY * sine,
+              y: supportCenter.y + x * supportHalfX * sine + y * supportHalfY * cosine,
+              z: center.z,
+            });
+            emitBoxEdges(tank.handle, [
+              supportCorner(-1, -1), supportCorner(1, -1),
+              supportCorner(1, 1), supportCorner(-1, 1),
+            ], center.z, supportZ, push);
+          }
+        }
+      }
       if ((tank.data.block3dHandle ?? 0n) !== 0n) {
-        waterTankCoverPending += 2;
+        const covers = waterTankShape2CoverBlocks(tank.data);
+        if (covers.length > 0) {
+          for (const cover of covers) push(tank.handle, cover);
+          waterTankCoverApproximations += covers.length;
+        } else {
+          waterTankCoverMissing += 1;
+        }
       } else {
         waterTankCoverMissing += 1;
       }
@@ -518,22 +761,31 @@ export function renderSpatial(model: Model): SpatialResult {
       y: center.y + x * halfLength * sine + y * halfWidth * cosine,
       z: baseZ,
     });
-    emitPrism(tank.handle, [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], height, push);
+    emitPrismWithCapDiagonals(
+      tank.handle,
+      [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)],
+      height,
+      push,
+    );
     if (tank.data.bools[0] && dimensions.holeWidth > 0) {
       const hole = tank.data.points[1];
       const holeZ = hole.z + dimensions.sleeperWidth * 1000 + height;
       const holeRadius = dimensions.holeWidth * 500;
       if (tank.data.holeRect) {
-        const base: Point3[] = [];
-        for (let side = 0; side < 24; side += 1) {
-          const angle = side * (Math.PI * 2 / 24);
-          base.push({
-            x: hole.x + Math.cos(angle) * holeRadius,
-            y: hole.y + Math.sin(angle) * holeRadius,
-            z: holeZ,
+        const lowRing: Point3[] = [];
+        const highRing: Point3[] = [];
+        for (let side = 0; side < 8; side += 1) {
+          const angle = side * (Math.PI * 2 / 8);
+          const x = hole.x + Math.cos(angle) * holeRadius;
+          const y = hole.y + Math.sin(angle) * holeRadius;
+          lowRing.push({
+            x, y, z: holeZ,
+          });
+          highRing.push({
+            x, y, z: holeZ + 100,
           });
         }
-        emitPrism(tank.handle, base, 100, push);
+        emitRingWall(tank.handle, lowRing, highRing, push);
       } else {
         const halfHole = dimensions.holeWidth * 500;
         const holeCorner = (x: number, y: number): Point3 => ({
@@ -541,7 +793,7 @@ export function renderSpatial(model: Model): SpatialResult {
           y: hole.y + x * halfHole * sine + y * halfHole * cosine,
           z: holeZ,
         });
-        emitPrism(
+        emitPrismWithCapDiagonals(
           tank.handle,
           [holeCorner(-1, -1), holeCorner(1, -1), holeCorner(1, 1), holeCorner(-1, 1)],
           100, push,
@@ -550,7 +802,7 @@ export function renderSpatial(model: Model): SpatialResult {
       waterTankHoleApproximations += 1;
     }
     if (tank.data.bools[1] && tank.data.sleeperNum >= 2 &&
-        dimensions.spare > 0 && dimensions.sleeperWidth > 0) {
+        dimensions.sleeperWidth > 0) {
       const count = Math.min(tank.data.sleeperNum, 64);
       const orientation = tank.data.sleeperOrientation;
       const sleeperLength = (orientation === 0 ? dimensions.length : dimensions.width) + 0.1;
@@ -572,7 +824,7 @@ export function renderSpatial(model: Model): SpatialResult {
           y: py + x * halfSleeperLength * sleeveSin + y * halfSleeperWidth * sleeveCos,
           z: center.z,
         });
-        emitPrism(
+        emitPrismWithCapDiagonals(
           tank.handle,
           [
             sleeperCorner(-1, -1), sleeperCorner(1, -1),
@@ -587,52 +839,45 @@ export function renderSpatial(model: Model): SpatialResult {
   }
   let openingNativePending = 0;
   let openingSourceBlockPending = 0;
+  const openingPending = new Map<string, number>();
+  const openingHandled = new Set<bigint>();
+  const wallByHandle = new Map<bigint, WallData>();
+  for (const wall of model.walls) wallByHandle.set(wall.handle, wall.data);
+  for (const wall of model.curvedWalls) wallByHandle.set(wall.handle, wall.data);
   for (const opening of model.openings) {
-    if (opening.data.kind >= 2 && opening.data.kind <= 7) openingNativePending += 1;
     if ((opening.data.block2d ?? 0n) !== 0n || (opening.data.block3d ?? 0n) !== 0n) {
       openingSourceBlockPending += 1;
     }
+    if (opening.data.kind >= 3 && opening.data.kind <= 7) {
+      openingHandled.add(opening.handle);
+      const native = openingNative3d(
+        opening.data,
+        wallByHandle.get(opening.data.wall ?? 0n),
+      );
+      for (const code of native.pending) {
+        openingPending.set(code, (openingPending.get(code) ?? 0) + 1);
+      }
+      for (const primitive of native.primitives) push(opening.handle, primitive);
+      continue;
+    }
+    if (opening.data.kind === 2) openingNativePending += 1;
     emitOpening(opening.handle, opening.data, push);
   }
-  let slabNormalPending = 0;
+  const slabPending = new Map<string, number>();
+  const vertslabPending = new Map<string, number>();
   for (const slab of model.slabs) {
-    const normal = slab.data.normal;
-    const normalMagnitude = normal
-      ? Math.hypot(normal.x, normal.y, normal.z) : 0;
-    const pendingNormal = !!normal && normalMagnitude > 1e-9 &&
-      (Math.abs(normal.x) > 1e-6 || Math.abs(normal.y) > 1e-6 ||
-        normal.z <= 0);
-    const basis = pendingNormal ? slabOcsBasis(normal) : null;
-    if (pendingNormal) {
-      slabNormalPending += 1;
-    }
-    if (basis) {
-      emitOrientedPrism(
-        slab.handle,
-        slab.data.base.map(point => slabOcsPoint(point, basis)),
-        slab.data.height,
-        basis.zAxis,
-        push,
-      );
-    } else {
-      emitPrism(slab.handle, slab.data.base, slab.data.height, push);
-    }
-    for (const hole of slab.data.holes ?? []) {
-      if (basis) {
-        emitOrientedPrism(
-          slab.handle,
-          hole.map(point => slabOcsPoint(point, basis)),
-          slab.data.height,
-          basis.zAxis,
-          push,
-        );
-      } else {
-        emitPrism(slab.handle, hole, slab.data.height, push);
-      }
+    const result = slabWireframe(slab.data);
+    for (const primitive of result.primitives) push(slab.handle, primitive);
+    for (const code of result.pending) {
+      slabPending.set(code, (slabPending.get(code) ?? 0) + 1);
     }
   }
   for (const panel of model.vertslabs) {
-    emitPanel(panel.handle, panel.data, push);
+    const result = vertSlabWireframe(panel.data);
+    for (const primitive of result.primitives) push(panel.handle, primitive);
+    for (const code of result.pending) {
+      vertslabPending.set(code, (vertslabPending.get(code) ?? 0) + 1);
+    }
   }
   let railSlopePending = 0;
   let railUnitUnresolved = 0;
@@ -673,8 +918,29 @@ export function renderSpatial(model: Model): SpatialResult {
     const primitive = mvInsertViewPrimitive(equipment.data);
     if (primitive) push(equipment.handle, primitive);
   }
+  let pipeFittingsUnresolved = 0;
+  let pipeConfigFallback = 0;
+  const pipeContext = pipeViewContext(model);
+  const flangeContext = flangeViewContext(model);
+  const fittingContext = pipeFittingViewContext(model);
+  const pipeFittingPending = new Map<string, number>();
+  const flangePending = new Map<string, number>();
+  for (const fitting of model.pipeFittingData ?? []) {
+    const reasons = new Map<string, number>();
+    const segments = pipeFittingSpatialSegments(fitting.data, fittingContext, reasons);
+    for (const [code, count] of reasons) {
+      pipeFittingPending.set(code, (pipeFittingPending.get(code) ?? 0) + count);
+    }
+    if (segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(fitting.handle, { kind: 1, points });
+  }
   for (const pipe of model.pipes ?? []) {
-    const segments = pipeViewSegments(pipe.data);
+    const geometry = pipe3dSegments(pipe.data, pipeContext);
+    pipeFittingsUnresolved += geometry.unresolvedFittings;
+    pipeConfigFallback += geometry.configFallback;
+    const segments = geometry.segments;
     if (segments.length === 0) continue;
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
@@ -686,6 +952,16 @@ export function renderSpatial(model: Model): SpatialResult {
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(duct.handle, { kind: 1, points });
+  }
+  for (const fitting of model.fittings ?? []) {
+    const geometry = hvacFittingWireSegments(fitting.data);
+    for (const code of geometry.pending) {
+      hvacFittingPending.set(code, (hvacFittingPending.get(code) ?? 0) + 1);
+    }
+    if (geometry.segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of geometry.segments) points.push(from, to);
+    push(fitting.handle, { kind: 1, points });
   }
   for (const roof of model.roofs ?? []) {
     const segments = roofViewSegments(roof.data);
@@ -744,8 +1020,19 @@ export function renderSpatial(model: Model): SpatialResult {
     push(item.handle, { kind: 1, points });
   }
   for (const stair of model.rectStairs ?? []) {
-    const prism = rectStairViewPrism(stair.data);
-    if (prism) emitPrism(stair.handle, prism.base, prism.height, push);
+    if (stair.data.floor !== 2) rectStairChildrenPending += 1;
+    const segments = rectStairViewSegments(stair.data);
+    if (segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
+  }
+  for (const stair of model.lineStairs ?? []) {
+    const segments = lineStairViewSegments(stair.data);
+    if (segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of segments) points.push(from, to);
+    push(stair.handle, { kind: 1, points });
   }
   for (const landform of model.landforms ?? []) {
     const segments = landformViewSegments(landform.data);
@@ -775,15 +1062,20 @@ export function renderSpatial(model: Model): SpatialResult {
     for (const [from, to] of segments) points.push(from, to);
     push(slope.handle, { kind: 1, points });
   }
+  const pumpPending = new Map<string, number>();
   for (const pump of model.pumps ?? []) {
-    const segments = pumpViewSegments(pump.data);
-    if (segments.length === 0) continue;
-    const points: Point3[] = [];
-    for (const [from, to] of segments) points.push(from, to);
-    push(pump.handle, { kind: 1, points });
+    const result = pumpSpatialPrimitive(pump.data);
+    if (result.primitive) push(pump.handle, result.primitive);
+    if (result.pending) {
+      pumpPending.set(result.pending, (pumpPending.get(result.pending) ?? 0) + 1);
+    }
   }
   for (const flange of model.flanges ?? []) {
-    const segments = flangeViewSegments(flange.data);
+    const reasons = new Map<string, number>();
+    const segments = flangeViewSegments(flange.data, flangeContext, reasons);
+    for (const [code, count] of reasons) {
+      flangePending.set(code, (flangePending.get(code) ?? 0) + count);
+    }
     if (segments.length === 0) continue;
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
@@ -825,8 +1117,27 @@ export function renderSpatial(model: Model): SpatialResult {
     push(sign.handle, { kind: 1, points });
   }
   for (const equip of model.eEquipments ?? []) {
-    const prism = eEquipmentViewPrism(equip.data);
-    if (prism) emitPrism(equip.handle, prism.base, prism.height, push);
+    if (equip.data.native) {
+      const reasons = new Map<string, number>();
+      const faces = eEquipment3dPrimitives(equip.data, reasons);
+      for (const [code, count] of reasons) {
+        equipmentPending.set(code, (equipmentPending.get(code) ?? 0) + count);
+      }
+      for (const face of faces) push(equip.handle, face);
+    } else {
+      const prism = eEquipmentViewPrism(equip.data);
+      if (prism) emitPrism(equip.handle, prism.base, prism.height, push);
+    }
+  }
+  for (const fitting of model.eFittings ?? []) {
+    if (!fitting.data.native) continue;
+    const reasons = new Map<string, number>();
+    const primitives = eFitting3dPrimitives(fitting.data, reasons);
+    for (const [code, count] of reasons) {
+      fittingPending.set(code, (fittingPending.get(code) ?? 0) + count);
+    }
+    for (const primitive of primitives) push(fitting.handle, primitive);
+    suppressed.add(fitting.handle);
   }
   for (const fire of model.fires ?? []) {
     const segments = fireViewSegments(fire.data);
@@ -963,12 +1274,10 @@ export function renderSpatial(model: Model): SpatialResult {
     for (const [from, to] of segments) points.push(from, to);
     push(item.handle, { kind: 1, points });
   }
+  let verticalSectionPlanOnly = 0;
   for (const item of model.verticalSections ?? []) {
-    const segments = verticalSectionViewSegments(item.data);
-    if (segments.length === 0) continue;
-    const points: Point3[] = [];
-    for (const [from, to] of segments) points.push(from, to);
-    push(item.handle, { kind: 1, points });
+    suppressed.add(item.handle);
+    verticalSectionPlanOnly += 1;
   }
   for (const item of model.verticalSectionFeeds ?? []) {
     const segments = verticalSectionFeedViewSegments(item.data);
@@ -986,18 +1295,17 @@ export function renderSpatial(model: Model): SpatialResult {
     replaced.add(handle);
     entities.push({ handle, primitives });
   }
+  for (const handle of openingHandled) replaced.add(handle);
+  for (const handle of suppressed) replaced.add(handle);
   const diagnostics = [...model.diagnostics];
-  if (sumpPitBoxApproximations > 0) {
-    diagnostics.push(`vendor.tch.sumppit_spatial: box_approximations=${sumpPitBoxApproximations}`);
-  }
   if (sumpPitHoleApproximations > 0) {
     diagnostics.push(`vendor.tch.sumppit_spatial: hole_approximations=${sumpPitHoleApproximations}`);
   }
-  if (sumpPitPumpApproximations > 0) {
-    diagnostics.push(`vendor.tch.sumppit_spatial: pump_approximations=${sumpPitPumpApproximations}`);
+  if (verticalSectionPlanOnly > 0) {
+    diagnostics.push(`vendor.tch.verticalsection_spatial: plan_only=${verticalSectionPlanOnly}`);
   }
-  if (sumpPitPumpBlockPending > 0) {
-    diagnostics.push(`vendor.tch.sumppit_spatial: pump_block_extent_pending=${sumpPitPumpBlockPending}`);
+  if (rectStairChildrenPending > 0) {
+    diagnostics.push(`vendor.tch.rectstair_spatial: handrail_curvemesh_pending=${rectStairChildrenPending}`);
   }
   if (railSlopePending > 0) {
     diagnostics.push(`vendor.tch.rail_spatial: slope_shear_pending=${railSlopePending}`);
@@ -1008,8 +1316,29 @@ export function renderSpatial(model: Model): SpatialResult {
   if (railUnitUnresolved > 0) {
     diagnostics.push(`vendor.tch.rail_spatial: unit_id_unresolved=${railUnitUnresolved}`);
   }
-  if (slabNormalPending > 0) {
-    diagnostics.push(`vendor.tch.slab_spatial: normal_orientation_pending=${slabNormalPending}`);
+  for (const [code, count] of [...slabPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.slab_spatial: ${code}=${count}`);
+  }
+  for (const [code, count] of [...ductNodePending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.ductnode_spatial_pending: ${code}=${count}`);
+  }
+  for (const [code, count] of [...cableTrayPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.cabletray_spatial_pending: ${code}=${count}`);
+  }
+  for (const [code, count] of [...vertslabPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.vertslab_spatial: ${code}=${count}`);
+  }
+  for (const [code, count] of [...wallPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.wall_spatial: ${code}=${count}`);
+  }
+  if (columnFortifiedSkipped > 0) {
+    diagnostics.push(`vendor.tch.column_spatial: fortified_skipped=${columnFortifiedSkipped}`);
+  }
+  if (columnHeightRejected > 0) {
+    diagnostics.push(`vendor.tch.column_spatial: height_rejected=${columnHeightRejected}`);
+  }
+  if (columnShellPending > 0) {
+    diagnostics.push(`vendor.tch.column_spatial: shell_visibility_pending=${columnShellPending}`);
   }
   if (openingSlotPending > 0) {
     diagnostics.push(`vendor.tch.openingSlot_spatial: native_dispatch_pending=${openingSlotPending}`);
@@ -1032,11 +1361,38 @@ export function renderSpatial(model: Model): SpatialResult {
   if (waterTankCoverMissing > 0) {
     diagnostics.push(`vendor.tch.watertank_spatial: cover_block_missing=${waterTankCoverMissing}`);
   }
+  for (const [code, count] of [...pumpPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.pump_spatial: ${code}=${count}`);
+  }
   if (openingNativePending > 0) {
     diagnostics.push(`vendor.tch.opening_native_dispatch_pending: ${openingNativePending}`);
   }
   if (openingSourceBlockPending > 0) {
     diagnostics.push(`vendor.tch.opening_source_block_pending: ${openingSourceBlockPending}`);
+  }
+  if (pipeFittingsUnresolved > 0) {
+    diagnostics.push(`vendor.tch.pipe_spatial: fitting_unresolved=${pipeFittingsUnresolved}`);
+  }
+  for (const [code, count] of [...equipmentPending.entries()].sort()) {
+    diagnostics.push(`${code}: ${count}`);
+  }
+  for (const [code, count] of [...fittingPending.entries()].sort()) {
+    diagnostics.push(`${code}: ${count}`);
+  }
+  if (pipeConfigFallback > 0) {
+    diagnostics.push(`vendor.tch.pipe_spatial: config_fallback=${pipeConfigFallback}`);
+  }
+  for (const [code, count] of [...pipeFittingPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.pipefitting_spatial: ${code}=${count}`);
+  }
+  for (const [code, count] of [...flangePending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.flange_spatial: ${code}=${count}`);
+  }
+  for (const [code, count] of [...hvacFittingPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.hvacfitting_spatial: ${code}=${count}`);
+  }
+  for (const [code, count] of [...openingPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.${code}: ${count}`);
   }
   diagnostics.push(`vendor.tch.view_spatial: ${entities.length}`);
   return { entities, replaced, diagnostics };

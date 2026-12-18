@@ -37,7 +37,7 @@ test('base4 circletext fixture walls/arrows/circletext all draw', () => {
   assert.deepEqual(decodeAll('circletext.frames.txt', 'TCH_WALL'), { total: 163, ok: 163 });
   assert.deepEqual(decodeAll('circletext.frames.txt', 'TCH_ARROW'), { total: 10, ok: 10 });
   assert.deepEqual(decodeAll('circletext.frames.txt', 'TCH_CIRCLETEXT'), { total: 80, ok: 80 });
-  assert.deepEqual(decodeAll('circletext.frames.txt', 'TCH_RECTSTAIR'), { total: 6, ok: 5 });
+  assert.deepEqual(decodeAll('circletext.frames.txt', 'TCH_RECTSTAIR'), { total: 6, ok: 6 });
 });
 
 test('TCH demo fixtures decode representative frames', () => {
@@ -52,7 +52,6 @@ test('TCH demo fixtures decode representative frames', () => {
     ['hvac-vent.frames.txt', 'TCH_AIRLETS'],
     ['water-pump.frames.txt', 'TCH_FLANGE'],
     ['water-pump.frames.txt', 'TCH_WATERTANK'],
-    ['mep.frames.txt', 'TCH_PIPEFITTING'],
     ['mep.frames.txt', 'TCH_HANDRAIL'],
     ['circletext.frames.txt', 'TCH_CIRCLETEXT'],
     ['circletext.frames.txt', 'TCH_WALL'],
@@ -124,7 +123,9 @@ test('all fixture classes except the known context/data classes draw', () => {
     }
   }
   const zero = [...seen].filter(className => !drawn.has(className)).sort();
-  assert.deepEqual(zero, ['TCH_ERRORMSG']);
+  // TCH_PIPEFITTING has no native 2D plan geometry (3D-only tube); keep it
+  // with the valid no-display classes in the plan pass.
+  assert.deepEqual(zero, ['TCH_ERRORMSG', 'TCH_PIPEFITTING']);
 });
 test('extractSemantics accepts every fixture frame', () => {
   let count = 0;

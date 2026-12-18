@@ -1,6 +1,6 @@
 // `TCH_CURTAIN_WALL`: wall body plus curtain-wall grid parameters.
 //
-// `TDbCurtainWall::dwgInFields` first runs the full `TDbWall` reader, then
+// The `TDbCurtainWall` body first runs the full `TDbWall` reader, then
 // appends its own fields to the same stream:
 //   version(byte, <3) → byte → six doubles → two bytes → optional lists.
 //

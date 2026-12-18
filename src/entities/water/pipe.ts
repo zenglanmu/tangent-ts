@@ -40,6 +40,62 @@ export interface PipeData {
   width: number;
   bendRatio: number;
   doubleLine: boolean;
+  /** Second riser circle radius field (0 when unused). */
+  riserRadius2?: number;
+  /** Horizontal 2D line width field. */
+  wallWidth?: number;
+  /** Handle of the adjacent start node, when serialized. */
+  startNode?: bigint;
+  /** Handle of the adjacent end node, when serialized. */
+  endNode?: bigint;
+  /** Attached symbols reported by the record, when serialized. */
+  attachments?: bigint[];
+  /** Outer diameter override carried by entity fields, when present. */
+  outerDiameter?: number;
+  /** Global unit-scale flag: divide the 3D diameter by 1000. */
+  configScaleMeter?: boolean;
+  /** Global 3D tube snap count (default 8). */
+  showGrade?: number;
+  /** Double-line pipe flange outer diameter field (outer diameter of the flange disc). */
+  flangeOuter?: number;
+  /** Double-line pipe flange thickness field (one flange disc thickness). */
+  flangeThickness?: number;
+}
+
+export interface PipeNativeConfig {
+  scaleMeter?: boolean;
+  showGrade?: number;
+}
+
+export interface PipeViewContext {
+  /** Resolved adjacent fitting locations keyed by handle. */
+  fittings?: ReadonlyMap<bigint, Point3>;
+  /** Record handles known to the model, used to tell missing nodes from non-fittings. */
+  knownHandles?: ReadonlySet<bigint>;
+  /** Document-level pipe config, when available. */
+  config?: PipeNativeConfig;
+  /** Adjacent corner/elbow flange anchors and arm lengths for double-line trimming. */
+  flangeNodes?: ReadonlyMap<bigint, { anchor: Point3; armLength: number }>;
+}
+
+/** Attachment symbol resolved for plan-view break gaps. */
+export interface PipePlanValve {
+  handle: bigint;
+  point: Point3;
+  hideHalfWidth: number;
+}
+
+/** Drawing context used by native plan pipes (break gaps and opened risers). */
+export interface PipePlanContext {
+  valves?: ReadonlyMap<bigint, PipePlanValve>;
+  fittings?: ReadonlyMap<bigint, PipeFittingData>;
+  pipeHandle?: bigint;
+}
+
+export interface PipeViewGeometry {
+  segments: Array<[Point3, Point3]>;
+  unresolvedFittings: number;
+  configFallback: number;
 }
 
 export function parsePipe(record: VendorRecord, reasons: Map<string, number>): PipeData | null {
@@ -61,9 +117,9 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
     if (streams.inline) readInline(streams);
     main.readByte();
     main.readByte();
+    const attachmentCount = main.readByte();
     main.readByte();
-    main.readByte();
-    main.readByte();
+    const extraListCount = main.readByte();
     const labelHeight = main.readBitDouble();
     const label = main.read3BitDouble();
     const showLabel = main.readBit() !== 0;
@@ -73,9 +129,9 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
       return null;
     }
     const riserRadius = main.readBitDouble();
-    main.readBitDouble();
+    const riserRadius2 = main.readBitDouble();
     const diameter = main.readBitDouble();
-    main.readBitDouble();
+    const wallWidth = main.readBitDouble();
     main.readBitShort();
     let prefix = '';
     if (streams.inline) prefix = readInline(streams);
@@ -88,6 +144,8 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
     }
     let width = 0;
     let bendRatio = 1;
+    let flangeOuter = 0;
+    let flangeThickness = 0;
     if (doubleLine) {
       const doubleVersion = main.readByte();
       if (doubleVersion >= 3) {
@@ -97,8 +155,8 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
       width = main.readBitDouble();
       bendRatio = main.readBitDouble();
       main.readBitShort();
-      main.readBitDouble();
-      main.readBitDouble();
+      flangeOuter = main.readBitDouble();
+      flangeThickness = main.readBitDouble();
       main.readBitDouble();
     }
     if (main.remaining !== 0) {
@@ -126,6 +184,8 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
       bump(reasons, 'vendor.tch.pipe_geometry');
       return null;
     }
+    const outerDiameter = base.map.number('PIPE_OUTER_DN');
+    const nodes = readPipeNodeReferences(record, attachmentCount, extraListCount);
     return {
       start,
       end,
@@ -144,6 +204,16 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
       width,
       bendRatio,
       doubleLine,
+      riserRadius2,
+      wallWidth,
+      startNode: nodes.startNode,
+      endNode: nodes.endNode,
+      attachments: nodes.attachments,
+      ...(doubleLine && Number.isFinite(flangeOuter) && flangeOuter > 0
+        ? { flangeOuter } : {}),
+      ...(doubleLine && Number.isFinite(flangeThickness) && flangeThickness > 0
+        ? { flangeThickness } : {}),
+      ...(outerDiameter !== undefined && Number.isFinite(outerDiameter) ? { outerDiameter } : {}),
     };
   } catch (error) {
     throwOrBump(error, reasons, 'vendor.tch.pipe');
@@ -153,115 +223,416 @@ export function parsePipe(record: VendorRecord, reasons: Map<string, number>): P
 
 export function decodePipe(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
   const pipe = parsePipe(record, reasons);
-  return pipe ? buildPipe(pipe) : null;
+  return pipe ? buildPipe(pipe, reasons) : null;
 }
 
-export function buildPipe(pipe: PipeData): Primitive[] {
+export function buildPipe(pipe: PipeData, reasons?: Map<string, number>, context?: PipePlanContext): Primitive[] {
   const out: Primitive[] = [];
-  if (pipe.doubleLine) {
-    buildDoubleLine(out, pipe);
-    return out;
-  }
-  const isRiser = Math.abs(pipe.start.x - pipe.end.x) < 1e-6 && Math.abs(pipe.start.y - pipe.end.y) < 1e-6;
-  if (isRiser) {
-    if (pipe.riserRadius > 0) {
-      out.push({
-        kind: 3,
-        cx: pipe.start.x,
-        cy: pipe.start.y,
-        cz: pipe.start.z,
-        radius: pipe.riserRadius * pipe.scale,
-      });
-    }
-  } else if (Math.abs(pipe.sweep) > 1e-9) {
-    const arc = pipeArc(pipe, 0);
-    if (arc) out.push(arc);
+  const isVertical = pipeIsVertical(pipe);
+  if (isVertical) {
+    buildVerticalPlan(out, pipe, reasons, context);
+  } else if (pipe.doubleLine) {
+    buildDoubleLinePlan(out, pipe, reasons, context);
   } else {
-    out.push({ kind: 0, points: [{ ...pipe.start }, { ...pipe.end }] });
+    buildHorizontalPlan(out, pipe, reasons, context);
   }
-  if (pipe.label) {
+  if (pipe.label && !isVertical) {
     const diameter = formatG(pipe.diameter);
     const value = `${pipe.labelPrefix}${diameter}${pipe.labelSuffix}`;
     if (value.length > 0) {
       let rotation = 0;
-      if (!isRiser) {
-        rotation = Math.atan2(pipe.end.y - pipe.start.y, pipe.end.x - pipe.start.x);
-        if (rotation > Math.PI / 2 + 1e-9) rotation -= Math.PI;
-        else if (rotation <= -Math.PI / 2 + 1e-9) rotation += Math.PI;
-      }
+      rotation = Math.atan2(pipe.end.y - pipe.start.y, pipe.end.x - pipe.start.x);
+      if (rotation > Math.PI / 2 + 1e-9) rotation -= Math.PI;
+      else if (rotation <= -Math.PI / 2 + 1e-9) rotation += Math.PI;
       out.push(text(pipe.labelX, pipe.labelY, 0, pipe.labelHeight * pipe.scale, rotation, value, 5));
     }
   }
   return out;
 }
 
-function buildDoubleLine(out: Primitive[], pipe: PipeData): void {
-  const half = pipe.width / 2;
+function pipeIsVertical(pipe: PipeData): boolean {
+  if (Math.abs(pipe.sweep) > 1e-9) return false;
+  return Math.abs(pipe.end.x - pipe.start.x) < 0.1 &&
+    Math.abs(pipe.end.y - pipe.start.y) < 0.1;
+}
+
+function buildVerticalPlan(
+  out: Primitive[],
+  pipe: PipeData,
+  reasons?: Map<string, number>,
+  context?: PipePlanContext,
+): void {
+  const scale = pipe.scale > 0 && Number.isFinite(pipe.scale) ? pipe.scale : 1;
+  const radius2Field = Number.isFinite(pipe.riserRadius2) ? (pipe.riserRadius2 ?? 0) : 0;
+  const radius1 = pipe.doubleLine ? pipe.width / 2 : pipe.riserRadius * scale;
+  const radius2 = radius2Field * scale;
+  const cx = pipe.start.x;
+  const cy = pipe.end.y;
+  if (Math.abs(radius2Field) <= 0.001) {
+    const opened = openedRiserArc(pipe, radius1, context);
+    if (opened) {
+      out.push(opened);
+      return;
+    }
+    if (reasons && !context?.fittings &&
+        ((pipe.startNode ?? 0n) !== 0n || (pipe.endNode ?? 0n) !== 0n)) {
+      bump(reasons, 'vendor.tch.pipe_vertical_opened_pending');
+    }
+    if (radius1 > 0 && Number.isFinite(radius1)) {
+      out.push({ kind: 3, cx, cy, cz: 0, radius: radius1 });
+    }
+  } else if (radius2 > 0.001) {
+    if (radius1 > 0 && Number.isFinite(radius1)) {
+      out.push({ kind: 3, cx, cy, cz: 0, radius: radius1 });
+    }
+    if (radius2 > 0 && Number.isFinite(radius2)) {
+      out.push({ kind: 3, cx, cy, cz: 0, radius: radius2 });
+    }
+  } else if (Math.abs(radius2Field + 1) <= 0.001 || Math.abs(radius2Field + 3) <= 0.001) {
+    if (reasons) bump(reasons, 'vendor.tch.pipe_vertical_ring_pending');
+    if (radius1 > 0 && Number.isFinite(radius1)) {
+      out.push({ kind: 3, cx, cy, cz: 0, radius: radius1 });
+    }
+  } else if (radius1 > 0 && Number.isFinite(radius1)) {
+    out.push({ kind: 3, cx, cy, cz: 0, radius: radius1 });
+  }
+}
+
+function openedRiserArc(
+  pipe: PipeData,
+  radius: number,
+  context?: PipePlanContext,
+): Primitive | null {
+  if (!(radius > 0) || !Number.isFinite(radius)) return null;
+  const nodeHandle = pipe.end.z >= pipe.start.z ? pipe.endNode : pipe.startNode;
+  if (nodeHandle === undefined || nodeHandle === 0n) return null;
+  const fitting = context?.fittings?.get(nodeHandle);
+  if (!fitting || fitting.interfaces.length !== 2) return null;
+  const others = fitting.interfaces.filter(item =>
+    item.handle !== context?.pipeHandle && Math.hypot(item.direction.x, item.direction.y) > 1e-9);
+  const reference = others[0] ?? fitting.interfaces.find(item =>
+    Math.hypot(item.direction.x, item.direction.y) > 1e-9);
+  if (!reference) return null;
+  const angle = Math.atan2(reference.direction.y, reference.direction.x);
+  let startAngle = angle + Math.PI / 4;
+  while (startAngle < 0) startAngle += Math.PI * 2;
+  while (startAngle >= Math.PI * 2) startAngle -= Math.PI * 2;
+  return {
+    kind: 2,
+    cx: pipe.start.x,
+    cy: pipe.end.y,
+    cz: 0,
+    radius,
+    startAngle,
+    sweep: (Math.PI * 3) / 2,
+  };
+}
+
+function buildHorizontalPlan(
+  out: Primitive[],
+  pipe: PipeData,
+  reasons?: Map<string, number>,
+  context?: PipePlanContext,
+): void {
+  if (reasons) {
+    if ((pipe.attachments?.length ?? 0) > 0 && !context?.valves) {
+      bump(reasons, 'vendor.tch.pipe_broken_curve_pending');
+    }
+    if ((pipe.startNode ?? 0n) !== 0n || (pipe.endNode ?? 0n) !== 0n) {
+      bump(reasons, 'vendor.tch.pipe_psconfig_leader_pending');
+    }
+  }
+  emitPlanCurvePieces(out, pipe, context, false);
+}
+
+function visibleCurveWindow(pipe: PipeData, totalLength: number): [number, number] | null {
+  if (!(totalLength > 1e-9)) return null;
+  const middle = pipe.visibleMiddle;
+  const length = pipe.visibleLength;
+  if (Number.isFinite(middle) && Number.isFinite(length) &&
+      Math.abs(middle) > 0.001 && Math.abs(length) > 0.001) {
+    const half = Math.abs(length) / 2;
+    const t0 = Math.max(0, Math.min(totalLength, middle - half));
+    const t1 = Math.max(0, Math.min(totalLength, middle + half));
+    if (!(t1 - t0 > 1e-9)) return null;
+    return [t0, t1];
+  }
+  return [0, totalLength];
+}
+
+interface PipeArcGeometry {
+  cx: number;
+  cy: number;
+  radius: number;
+  startAngle: number;
+  sweep: number;
+}
+
+function pipeArcGeometry(start: Point3, end: Point3, sweep: number): PipeArcGeometry | null {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const chord = Math.hypot(dx, dy);
+  const half = Math.abs(sweep) / 2;
+  if (!(chord >= 1e-9) || !(half > 1e-9) || !Number.isFinite(sweep)) return null;
+  const radius = chord / 2 / Math.sin(half);
+  const toCentre = (chord / 2 / Math.tan(half)) * (sweep > 0 ? 1 : -1);
+  const cx = (start.x + end.x) / 2 - (dy / chord) * toCentre;
+  const cy = (start.y + end.y) / 2 + (dx / chord) * toCentre;
+  const startAngle = Math.atan2(start.y - cy, start.x - cx);
+  if (![cx, cy, radius, startAngle, sweep].every(Number.isFinite) || !(radius > 0)) return null;
+  return { cx, cy, radius, startAngle, sweep };
+}
+
+interface PipeNodeReferences {
+  startNode: bigint;
+  endNode: bigint;
+  attachments: bigint[];
+}
+
+function readPipeNodeReferences(
+  record: VendorRecord,
+  attachmentCount: number,
+  extraCount: number,
+): PipeNodeReferences {
+  const handles: bigint[] = [];
+  try {
+    const stream = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    while (stream.remaining >= 8) {
+      const before = stream.position;
+      try {
+        handles.push(stream.readHandle(record.handle));
+      } catch {
+        break;
+      }
+      if (stream.position <= before) break;
+    }
+  } catch {
+    return { startNode: 0n, endNode: 0n, attachments: [] };
+  }
+  const needed = 4 + attachmentCount + extraCount;
+  if (handles.length < needed) return { startNode: 0n, endNode: 0n, attachments: [] };
+  const offset = handles.length - needed;
+  return {
+    startNode: handles[offset],
+    endNode: handles[offset + 1],
+    attachments: handles.slice(offset + 2, offset + 2 + attachmentCount),
+  };
+}
+
+function buildDoubleLinePlan(
+  out: Primitive[],
+  pipe: PipeData,
+  reasons?: Map<string, number>,
+  context?: PipePlanContext,
+): void {
+  if (reasons) {
+    if ((pipe.attachments?.length ?? 0) > 0 && !context?.valves) {
+      bump(reasons, 'vendor.tch.pipe_broken_curve_pending');
+    }
+    if ((pipe.startNode ?? 0n) !== 0n || (pipe.endNode ?? 0n) !== 0n) {
+      bump(reasons, 'vendor.tch.pipe_psconfig_leader_pending');
+    }
+  }
+  emitPlanCurvePieces(out, pipe, context, true);
+}
+
+interface PlanPieceProjection {
+  totalLength: number;
+  project: (point: Point3) => number;
+}
+
+function planAttachmentGaps(
+  pipe: PipeData,
+  context: PipePlanContext | undefined,
+  projection: PlanPieceProjection,
+): Array<[number, number]> {
+  const gaps: Array<[number, number]> = [];
+  const seen = new Set<bigint>();
+  const handles = [pipe.startNode ?? 0n, pipe.endNode ?? 0n, ...(pipe.attachments ?? [])];
+  for (const handle of handles) {
+    if (handle === 0n || seen.has(handle)) continue;
+    seen.add(handle);
+    const valve = context?.valves?.get(handle);
+    if (!valve || !(valve.hideHalfWidth > 1e-9) || !Number.isFinite(valve.hideHalfWidth)) continue;
+    const position = projection.project(valve.point);
+    if (!Number.isFinite(position)) continue;
+    const clamped = Math.max(0, Math.min(projection.totalLength, position));
+    const low = Math.max(0, clamped - valve.hideHalfWidth);
+    const high = Math.min(projection.totalLength, clamped + valve.hideHalfWidth);
+    if (high - low > 1e-9) gaps.push([low, high]);
+  }
+  return gaps;
+}
+
+function visiblePlanPieces(
+  window: [number, number],
+  gaps: ReadonlyArray<[number, number]>,
+): Array<[number, number]> {
+  const sorted = gaps
+    .map(([low, high]): [number, number] => [
+      Math.max(window[0], low),
+      Math.min(window[1], high),
+    ])
+    .filter(([low, high]) => high - low > 1e-9)
+    .sort((a, b) => a[0] - b[0]);
+  let pieces: Array<[number, number]> = [[window[0], window[1]]];
+  for (const [gapLow, gapHigh] of sorted) {
+    const next: Array<[number, number]> = [];
+    for (const [start, end] of pieces) {
+      if (gapHigh <= start + 1e-9 || gapLow >= end - 1e-9) {
+        next.push([start, end]);
+        continue;
+      }
+      if (gapLow > start + 1e-9) next.push([start, gapLow]);
+      if (gapHigh < end - 1e-9) next.push([gapHigh, end]);
+    }
+    pieces = next;
+  }
+  return pieces.filter(([start, end]) => end - start > 1e-9);
+}
+
+function emitPlanCurvePieces(
+  out: Primitive[],
+  pipe: PipeData,
+  context: PipePlanContext | undefined,
+  doubleLine: boolean,
+): void {
+  if (Math.abs(pipe.sweep) > 1e-9) {
+    const geometry = pipeArcGeometry(pipe.start, pipe.end, pipe.sweep);
+    if (!geometry) return;
+    const arcLength = geometry.radius * Math.abs(pipe.sweep);
+    const window = visibleCurveWindow(pipe, arcLength);
+    if (!window) return;
+    const direction = geometry.sweep >= 0 ? 1 : -1;
+    const projection: PlanPieceProjection = {
+      totalLength: arcLength,
+      project: (point) => {
+        let delta = direction * (Math.atan2(point.y - geometry.cy, point.x - geometry.cx) - geometry.startAngle);
+        const turn = Math.PI * 2;
+        delta = ((delta % turn) + turn) % turn;
+        const fraction = Math.min(1, delta / Math.abs(pipe.sweep));
+        return fraction * arcLength;
+      },
+    };
+    const pieces = visiblePlanPieces(window, planAttachmentGaps(pipe, context, projection));
+    for (const [start, end] of pieces) {
+      const startAngle = geometry.startAngle + geometry.sweep * (start / arcLength);
+      const sweep = geometry.sweep * ((end - start) / arcLength);
+      if (Math.abs(sweep) <= 1e-12) continue;
+      const offsets = doubleLine ? [0, pipe.width / 2, -pipe.width / 2] : [0];
+      for (const offset of offsets) {
+        const radius = geometry.radius + offset;
+        if (!(radius > 0) || ![geometry.cx, geometry.cy, radius, startAngle, sweep].every(finite)) continue;
+        out.push({ kind: 2, cx: geometry.cx, cy: geometry.cy, cz: 0, radius, startAngle, sweep });
+      }
+    }
+    return;
+  }
   const dx = pipe.end.x - pipe.start.x;
   const dy = pipe.end.y - pipe.start.y;
   const length = Math.hypot(dx, dy);
-  if (!(length >= 1e-9)) return;
-  if (Math.abs(pipe.sweep) > 1e-9) {
-    for (const offset of [-half, half]) {
-      const arc = pipeArc(pipe, offset);
-      if (arc) out.push(arc);
-    }
-    const centre = pipeArc(pipe, 0);
-    if (centre) out.push(centre);
-    return;
-  }
+  if (!(length > 1e-9)) return;
+  const window = visibleCurveWindow(pipe, length);
+  if (!window) return;
   const ux = dx / length;
   const uy = dy / length;
-  let t0 = 0;
-  let t1 = length;
-  if (pipe.visibleLength > 1e-9 && Number.isFinite(pipe.visibleMiddle)) {
-    t0 = Math.max(0, pipe.visibleMiddle - pipe.visibleLength / 2);
-    t1 = Math.min(length, pipe.visibleMiddle + pipe.visibleLength / 2);
-  }
-  if (t1 - t0 < 1e-9) return;
-  const at = (t: number, offset: number): Point3 => ({
-    x: pipe.start.x + ux * t - uy * offset,
-    y: pipe.start.y + uy * t + ux * offset,
-    z: pipe.start.z,
-  });
-  out.push({ kind: 0, points: [at(t0, 0), at(t1, 0)] });
-  out.push({ kind: 0, points: [at(t0, half), at(t1, half)] });
-  out.push({ kind: 0, points: [at(t0, -half), at(t1, -half)] });
-}
-
-function pipeArc(pipe: PipeData, offset: number): Primitive | null {
-  const dx = pipe.end.x - pipe.start.x;
-  const dy = pipe.end.y - pipe.start.y;
-  const chord = Math.hypot(dx, dy);
-  const half = Math.abs(pipe.sweep) / 2;
-  if (!(chord >= 1e-9) || !(half > 1e-9)) return null;
-  const radius = chord / 2 / Math.sin(half);
-  const toCentre = (chord / 2 / Math.tan(half)) * (pipe.sweep > 0 ? 1 : -1);
-  const cx = (pipe.start.x + pipe.end.x) / 2 - (dy / chord) * toCentre;
-  const cy = (pipe.start.y + pipe.end.y) / 2 + (dx / chord) * toCentre;
-  const startAngle = Math.atan2(pipe.start.y - cy, pipe.start.x - cx);
-  const target = radius + offset;
-  if (!(target > 0) || ![cx, cy, target, startAngle, pipe.sweep].every(finite)) return null;
-  return {
-    kind: 2,
-    cx,
-    cy,
-    cz: pipe.start.z,
-    radius: target,
-    startAngle,
-    sweep: pipe.sweep,
+  const projection: PlanPieceProjection = {
+    totalLength: length,
+    project: (point) => (point.x - pipe.start.x) * ux + (point.y - pipe.start.y) * uy,
   };
+  const pieces = visiblePlanPieces(window, planAttachmentGaps(pipe, context, projection));
+  const half = pipe.width / 2;
+  for (const [start, end] of pieces) {
+    const offsets = doubleLine ? [0, half, -half] : [0];
+    for (const offset of offsets) {
+      out.push({
+        kind: 0,
+        points: [
+          {
+            x: pipe.start.x + ux * start - uy * offset,
+            y: pipe.start.y + uy * start + ux * offset,
+            z: 0,
+          },
+          {
+            x: pipe.start.x + ux * end - uy * offset,
+            y: pipe.start.y + uy * end + ux * offset,
+            z: 0,
+          },
+        ],
+      });
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Pipe fittings (valid, no display)
 // ---------------------------------------------------------------------------
 
-export function decodePipeFitting(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
+export interface PipeFittingInterface {
+  handle: bigint;
+  point: Point3;
+  /** Direction vector from the fitting point to the other endpoint of the adjacent pipe. */
+  direction: Point3;
+}
+
+export interface PipeFittingData {
+  point: Point3;
+  version: number;
+  scale: number;
+  interfaces: PipeFittingInterface[];
+}
+
+/** Read the shared fitting-node interface list while keeping each node's two points. */
+export function readPipeInterfaceNodes(streams: T20Streams): Array<{ point: Point3; direction: Point3 }> {
+  const main = streams.main;
+  if (main.readByte() >= 2) throw new T20LayoutError('vendor.tch.pipe_node_version');
+  main.readByte();
+  const count = main.readByte();
+  const nodes: Array<{ point: Point3; direction: Point3 }> = [];
+  for (let index = 0; index < count; index += 1) {
+    const version = main.readByte();
+    if (version > 2) throw new T20LayoutError('vendor.tch.pipe_node_version');
+    for (let k = 0; k < 4; k += 1) main.readByte();
+    streams.text.next();
+    const point = main.read3BitDouble();
+    const direction = main.read3BitDouble();
+    if (version >= 2) streams.text.next();
+    nodes.push({ point, direction });
+  }
+  streams.text.next();
+  return nodes;
+}
+
+function pipeHandleReferences(record: VendorRecord, count: number): bigint[] {
+  if (count <= 0) return [];
+  const handles: bigint[] = [];
+  try {
+    const stream = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    while (stream.remaining >= 8) {
+      const before = stream.position;
+      try {
+        handles.push(stream.readHandle(record.handle));
+      } catch {
+        break;
+      }
+      if (stream.position <= before) break;
+    }
+  } catch {
+    return new Array<bigint>(count).fill(0n);
+  }
+  const out = new Array<bigint>(count).fill(0n);
+  const offset = Math.max(0, handles.length - count);
+  for (let index = 0; index < Math.min(count, handles.length); index += 1) {
+    out[index] = handles[offset + index];
+  }
+  return out;
+}
+
+export function parsePipeFitting(record: VendorRecord, reasons: Map<string, number>): PipeFittingData | null {
   try {
     const streams = openRecord(record);
-    readBase6(streams);
-    readPipeNode(streams);
+    const base = readBase6(streams);
+    const nodes = readPipeInterfaceNodes(streams);
     if (streams.main.readByte() >= 2) {
       bump(reasons, 'vendor.tch.pipefitting_unsupported_version');
       return null;
@@ -275,15 +646,432 @@ export function decodePipeFitting(record: VendorRecord, reasons: Map<string, num
       bump(reasons, 'vendor.tch.pipefitting_geometry_invalid');
       return null;
     }
-    const size = 50;
-    return [
-      { kind: 0, points: [{ x: point.x - size, y: point.y, z: point.z }, { x: point.x + size, y: point.y, z: point.z }] },
-      { kind: 0, points: [{ x: point.x, y: point.y - size, z: point.z }, { x: point.x, y: point.y + size, z: point.z }] },
-    ];
+    const handles = pipeHandleReferences(record, nodes.length);
+    return {
+      point,
+      version: 1,
+      scale: base.scale,
+      interfaces: nodes.map((node, index) => ({
+        handle: handles[index] ?? 0n,
+        point: node.point,
+        direction: node.direction,
+      })),
+    };
   } catch (error) {
     throwOrBump(error, reasons, 'vendor.tch.pipefitting');
     return null;
   }
+}
+
+export function parsePipeFittingPoint(record: VendorRecord, reasons: Map<string, number>): Point3 | null {
+  return parsePipeFitting(record, reasons)?.point ?? null;
+}
+
+export function decodePipeFitting(record: VendorRecord, reasons: Map<string, number>): Primitive[] | null {
+  // The native 2D drawing branch emits nothing for a pipe fitting; only the
+  // 3D branch draws its tube, so plan keeps the record as valid no-display.
+  const fitting = parsePipeFitting(record, reasons);
+  return fitting ? [] : null;
+}
+
+export interface PipeFittingContext {
+  /** Adjacent pipe diameters keyed by pipe handle (already unit-scaled). */
+  diameters?: ReadonlyMap<bigint, number>;
+}
+
+function fittingUnit(value: Point3): Point3 | null {
+  const length = Math.hypot(value.x, value.y, value.z);
+  if (!(length > 1e-12) || !Number.isFinite(length)) return null;
+  return { x: value.x / length, y: value.y / length, z: value.z / length };
+}
+
+function octagonRing(center: Point3, side: Point3, top: Point3, radius: number): Point3[] {
+  const ring: Point3[] = [];
+  for (let index = 0; index < 8; index += 1) {
+    const angle = index * (Math.PI / 4);
+    const cosine = Math.cos(angle) * radius;
+    const sine = Math.sin(angle) * radius;
+    ring.push({
+      x: center.x + side.x * cosine + top.x * sine,
+      y: center.y + side.y * cosine + top.y * sine,
+      z: center.z + side.z * cosine + top.z * sine,
+    });
+  }
+  return ring;
+}
+
+function ringSegments(ring: Point3[], output: Array<[Point3, Point3]>): void {
+  for (let index = 0; index < 8; index += 1) output.push([ring[index], ring[(index + 1) % 8]]);
+}
+
+function tubeBandSegments(ringA: Point3[], ringB: Point3[], output: Array<[Point3, Point3]>): void {
+  ringSegments(ringA, output);
+  ringSegments(ringB, output);
+  for (let index = 0; index < 8; index += 1) output.push([ringA[index], ringB[index]]);
+}
+
+/** Native T30 3D fitting tube: straight, 90-degree elbow or (pending) multi-branch. */
+export function pipeFittingSpatialSegments(
+  data: PipeFittingData,
+  context: PipeFittingContext = {},
+  reasons?: Map<string, number>,
+): Array<[Point3, Point3]> {
+  const interfaces = data.interfaces;
+  if (interfaces.length === 0) return [];
+  const diameterOf = (handle: bigint): number | undefined => {
+    if (handle === 0n) return undefined;
+    const value = context.diameters?.get(handle);
+    return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
+  };
+  if (interfaces.length === 1) {
+    const diameter = diameterOf(interfaces[0].handle);
+    const dir = fittingUnit(interfaces[0].direction);
+    if (diameter === undefined || !dir) {
+      if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
+      return [];
+    }
+    const radius = diameter / 2;
+    if (!(radius > 0)) {
+      if (reasons) bump(reasons, 'vendor.tch.pipefitting_geometry_invalid');
+      return [];
+    }
+    const up = Math.abs(dir.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+    const side = pipeNormalize(pipeCross(dir, up));
+    const top = side ? pipeNormalize(pipeCross(dir, side)) : null;
+    if (!side || !top) return [];
+    const start = data.point;
+    const end = { x: start.x + dir.x * diameter, y: start.y + dir.y * diameter, z: start.z + dir.z * diameter };
+    const ringA = octagonRing(start, side, top, radius);
+    const ringB = octagonRing(end, side, top, radius);
+    const segments: Array<[Point3, Point3]> = [];
+    tubeBandSegments(ringA, ringB, segments);
+    // Native one-ended pipe fittings include an eight-triangle end cap at the
+    // fitting point; its edges are the ring plus eight center spokes.
+    for (let index = 0; index < 8; index += 1) segments.push([start, ringA[index]]);
+    return segments;
+  }
+  if (interfaces.length === 2) {
+    const diameters = interfaces.map(item => diameterOf(item.handle));
+    const dirs = interfaces.map(item => fittingUnit(item.direction));
+    if (diameters.some(value => value === undefined) || dirs.some(value => !value)) {
+      if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
+      return [];
+    }
+    const d0 = diameters[0] as number;
+    const d1 = diameters[1] as number;
+    if (Math.abs(d0 - d1) > 1e-6 && reasons) bump(reasons, 'vendor.tch.pipefitting_reducing_elbow_pending');
+    const u = dirs[0] as Point3;
+    const v = dirs[1] as Point3;
+    const diameter = Math.max(d0, d1);
+    const radius = diameter / 2;
+    const bendRadius = diameter;
+    const dot = Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y + u.z * v.z));
+    if (Math.abs(dot) > 0.05) {
+      if (reasons) bump(reasons, 'vendor.tch.pipefitting_nonorthogonal_pending');
+      return [];
+    }
+    const n = pipeNormalize(pipeCross(u, v));
+    if (!n) return [];
+    const bendCenter = {
+      x: data.point.x + u.x * bendRadius + v.x * bendRadius,
+      y: data.point.y + u.y * bendRadius + v.y * bendRadius,
+      z: data.point.z + u.z * bendRadius + v.z * bendRadius,
+    };
+    const segments: Array<[Point3, Point3]> = [];
+    const stations = 4;
+    const rings: Point3[][] = [];
+    for (let station = 0; station < stations; station += 1) {
+      const theta = (station / (stations - 1)) * (Math.PI / 2);
+      const cosine = Math.cos(theta);
+      const sine = Math.sin(theta);
+      const center = {
+        x: bendCenter.x - (v.x * cosine + u.x * sine) * bendRadius,
+        y: bendCenter.y - (v.y * cosine + u.y * sine) * bendRadius,
+        z: bendCenter.z - (v.z * cosine + u.z * sine) * bendRadius,
+      };
+      const tangentRaw = {
+        x: v.x * sine - u.x * cosine,
+        y: v.y * sine - u.y * cosine,
+        z: v.z * sine - u.z * cosine,
+      };
+      const tangent = pipeNormalize(tangentRaw);
+      if (!tangent) return [];
+      const radial = pipeNormalize(pipeCross(tangent, n));
+      if (!radial) return [];
+      rings.push(octagonRing(center, n, radial, radius));
+    }
+    for (let index = 0; index + 1 < rings.length; index += 1) {
+      tubeBandSegments(rings[index], rings[index + 1], segments);
+    }
+    return segments;
+  }
+  // Three or more interfaces: one open-ended 8-sided straight tube per
+  // interface, length equal to that adjacent pipe's diameter.
+  const segments: Array<[Point3, Point3]> = [];
+  for (const item of interfaces) {
+    const diameter = diameterOf(item.handle);
+    const dir = fittingUnit(item.direction);
+    if (diameter === undefined || !dir) {
+      if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
+      continue;
+    }
+    const radius = diameter / 2;
+    const up = Math.abs(dir.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+    const side = pipeNormalize(pipeCross(dir, up));
+    const top = side ? pipeNormalize(pipeCross(dir, side)) : null;
+    if (!side || !top) continue;
+    const start = data.point;
+    const end = { x: start.x + dir.x * diameter, y: start.y + dir.y * diameter, z: start.z + dir.z * diameter };
+    tubeBandSegments(
+      octagonRing(start, side, top, radius),
+      octagonRing(end, side, top, radius),
+      segments,
+    );
+  }
+  return segments;
+}
+
+// ---------------------------------------------------------------------------
+// Shared 3D tube geometry (spatial and projected views)
+// ---------------------------------------------------------------------------
+
+/** Native 3D radius/diameter selection: entity outer diameter wins when valid. */
+function effectivePipeDiameter(data: PipeData): number {
+  const internal = Number.isFinite(data.diameter) ? data.diameter : 0;
+  const outer = data.outerDiameter;
+  if (outer !== undefined && Number.isFinite(outer) && outer >= 0.001 && outer + 0.001 >= internal) {
+    return outer;
+  }
+  return internal;
+}
+
+function pipeShowGrade(raw: number | undefined): number {
+  if (raw === undefined || !Number.isFinite(raw) || raw < 3) return 8;
+  return Math.floor(raw);
+}
+
+function pipeVector(from: Point3, to: Point3): Point3 {
+  return { x: to.x - from.x, y: to.y - from.y, z: to.z - from.z };
+}
+
+function pipeCross(a: Point3, b: Point3): Point3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function pipeNormalize(value: Point3): Point3 | null {
+  const magnitude = Math.hypot(value.x, value.y, value.z);
+  if (!(magnitude > 1e-12) || !Number.isFinite(magnitude)) return null;
+  return { x: value.x / magnitude, y: value.y / magnitude, z: value.z / magnitude };
+}
+
+function pipeAdd(a: Point3, b: Point3): Point3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function pipeSub(a: Point3, b: Point3): Point3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function pipeScale(value: Point3, factor: number): Point3 {
+  return { x: value.x * factor, y: value.y * factor, z: value.z * factor };
+}
+
+function pipePointClose(a: Point3, b: Point3): boolean {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= 1e-3;
+}
+
+function lineTubeRingBasis(direction: Point3): { side: Point3; top: Point3 } | null {
+  const up = Math.abs(direction.z) < 0.9
+    ? { x: 0, y: 0, z: 1 }
+    : { x: 1, y: 0, z: 0 };
+  const side = pipeNormalize(pipeCross(direction, up));
+  if (!side) return null;
+  const top = pipeNormalize(pipeCross(direction, side));
+  if (!top) return null;
+  return { side, top };
+}
+
+function lineTubeSegments(
+  start: Point3,
+  end: Point3,
+  radius: number,
+  sides: number,
+): Array<[Point3, Point3]> {
+  const delta = pipeVector(start, end);
+  const direction = pipeNormalize(delta);
+  if (!direction) return [];
+  if (!(radius > 0) || !Number.isFinite(radius)) return [[{ ...start }, { ...end }]];
+  const basis = lineTubeRingBasis(direction);
+  if (!basis) return [[{ ...start }, { ...end }]];
+  const offsets: Point3[] = [];
+  for (let index = 0; index < sides; index += 1) {
+    const angle = index * (Math.PI * 2 / sides);
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    offsets.push({
+      x: basis.side.x * cosine + basis.top.x * sine,
+      y: basis.side.y * cosine + basis.top.y * sine,
+      z: basis.side.z * cosine + basis.top.z * sine,
+    });
+  }
+  const startRing = offsets.map(offset => pipeAdd(start, pipeScale(offset, radius)));
+  const endRing = offsets.map(offset => pipeAdd(end, pipeScale(offset, radius)));
+  const segments: Array<[Point3, Point3]> = [];
+  for (let index = 0; index < sides; index += 1) {
+    const next = (index + 1) % sides;
+    segments.push(
+      [startRing[index], endRing[index]],
+      [startRing[index], startRing[next]],
+      [endRing[index], endRing[next]],
+    );
+  }
+  return segments;
+}
+
+function arcTubeSegments(
+  data: PipeData,
+  diameter: number,
+  sides: number,
+): Array<[Point3, Point3]> {
+  const geometry = pipeArcGeometry(data.start, data.end, data.sweep);
+  if (!geometry) return [];
+  const arcLength = geometry.radius * Math.abs(data.sweep);
+  if (!(arcLength > 1e-9)) return [];
+  const trimRequest = diameter > 0 && Number.isFinite(diameter) ? diameter : 0;
+  const trim = Math.min(trimRequest, arcLength * 0.499999);
+  const t0 = trim / arcLength;
+  const t1 = 1 - t0;
+  if (!(t1 - t0 > 1e-9)) return [];
+  const startAngle = geometry.startAngle + geometry.sweep * t0;
+  const sweep = geometry.sweep * (t1 - t0);
+  const zStart = data.start.z + (data.end.z - data.start.z) * t0;
+  const zEnd = data.start.z + (data.end.z - data.start.z) * t1;
+  const radius = diameter > 0 && Number.isFinite(diameter) ? diameter * 0.5 : 0;
+  if (!(radius > 0)) {
+    const points: Point3[] = [];
+    const samples = 90;
+    for (let index = 0; index <= samples; index += 1) {
+      const ratio = index / samples;
+      const angle = startAngle + sweep * ratio;
+      points.push({
+        x: geometry.cx + Math.cos(angle) * geometry.radius,
+        y: geometry.cy + Math.sin(angle) * geometry.radius,
+        z: zStart + (zEnd - zStart) * ratio,
+      });
+    }
+    const segments: Array<[Point3, Point3]> = [];
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      segments.push([points[index], points[index + 1]]);
+    }
+    return segments;
+  }
+  const samples = 90;
+  const rows: Point3[][] = [];
+  for (let station = 0; station <= samples; station += 1) {
+    const ratio = station / samples;
+    const angle = startAngle + sweep * ratio;
+    const radial = { x: Math.cos(angle), y: Math.sin(angle), z: 0 };
+    const normal = { x: 0, y: 0, z: 1 };
+    const center = {
+      x: geometry.cx + radial.x * geometry.radius,
+      y: geometry.cy + radial.y * geometry.radius,
+      z: zStart + (zEnd - zStart) * ratio,
+    };
+    const ring: Point3[] = [];
+    for (let side = 0; side < sides; side += 1) {
+      const phi = side * (Math.PI * 2 / sides);
+      const cosine = Math.cos(phi) * radius;
+      const sine = Math.sin(phi) * radius;
+      ring.push({
+        x: center.x + radial.x * cosine + normal.x * sine,
+        y: center.y + radial.y * cosine + normal.y * sine,
+        z: center.z + radial.z * cosine + normal.z * sine,
+      });
+    }
+    rows.push(ring);
+  }
+  const segments: Array<[Point3, Point3]> = [];
+  for (const ring of rows) {
+    for (let side = 0; side < sides; side += 1) {
+      segments.push([ring[side], ring[(side + 1) % sides]]);
+    }
+  }
+  for (let row = 0; row + 1 < rows.length; row += 1) {
+    for (let side = 0; side < sides; side += 1) {
+      segments.push([rows[row][side], rows[row + 1][side]]);
+    }
+  }
+  return segments;
+}
+
+/** Build the native-faithful 3D tube wireframe for one pipe run. */
+export function pipe3dSegments(data: PipeData, context: PipeViewContext = {}): PipeViewGeometry {
+  const hasConfig = context.config !== undefined ||
+    data.configScaleMeter !== undefined || data.showGrade !== undefined;
+  const scaleMeter = context.config?.scaleMeter ?? data.configScaleMeter ?? false;
+  const sides = pipeShowGrade(context.config?.showGrade ?? data.showGrade);
+  let unresolvedFittings = 0;
+  const fitHandle = (handle: bigint): Point3 | undefined => {
+    if (handle === 0n) return undefined;
+    const point = context.fittings?.get(handle);
+    if (point) return point;
+    if (!context.knownHandles?.has(handle)) unresolvedFittings += 1;
+    return undefined;
+  };
+  const rawDiameter = effectivePipeDiameter(data);
+  const diameter = scaleMeter ? rawDiameter / 1000 : rawDiameter;
+  const isArc = Math.abs(data.sweep) > 1e-9;
+  if (isArc) {
+    const segments = arcTubeSegments(data, diameter, sides);
+    return { segments, unresolvedFittings, configFallback: hasConfig ? 0 : 1 };
+  }
+  const originalStart = { ...data.start };
+  const originalEnd = { ...data.end };
+  let start = { ...data.start };
+  let end = { ...data.end };
+  const delta = pipeVector(start, end);
+  const direction = pipeNormalize(delta);
+  if (!direction) {
+    return { segments: [], unresolvedFittings, configFallback: hasConfig ? 0 : 1 };
+  }
+  if (data.doubleLine) {
+    const thickness = Number.isFinite(data.flangeThickness) ? (data.flangeThickness ?? 0) : 0;
+    for (const handle of [data.startNode ?? 0n, data.endNode ?? 0n]) {
+      if (handle === 0n) continue;
+      const node = context.flangeNodes?.get(handle);
+      if (!node) continue;
+      const trim = node.armLength + 2 * thickness;
+      if (!(trim > 0) || !Number.isFinite(trim)) continue;
+      const offset = pipeScale(direction, trim);
+      if (pipePointClose(node.anchor, originalStart)) start = pipeAdd(start, offset);
+      else end = pipeSub(end, offset);
+    }
+  } else if (diameter > 0 && Number.isFinite(diameter)) {
+    const offset = pipeScale(direction, diameter);
+    for (const handle of [data.startNode ?? 0n, data.endNode ?? 0n]) {
+      const fittingPoint = fitHandle(handle);
+      if (!fittingPoint) continue;
+      if (pipePointClose(fittingPoint, originalStart)) start = pipeAdd(start, offset);
+      else end = pipeSub(end, offset);
+    }
+  } else {
+    fitHandle(data.startNode ?? 0n);
+    fitHandle(data.endNode ?? 0n);
+  }
+  let radius = diameter > 0 && Number.isFinite(diameter) ? diameter * 0.5 : 0;
+  if (!(radius > 0) && data.doubleLine && data.width > 0 && Number.isFinite(data.width)) {
+    radius = data.width * 0.5;
+  }
+  if (!(radius > 0) && data.riserRadius > 0 && Number.isFinite(data.riserRadius)) {
+    const scale = data.scale > 0 && Number.isFinite(data.scale) ? data.scale : 1;
+    radius = data.riserRadius * scale;
+  }
+  const segments = lineTubeSegments(start, end, radius, sides);
+  return { segments, unresolvedFittings, configFallback: hasConfig ? 0 : 1 };
 }
 
 // ---------------------------------------------------------------------------
@@ -297,6 +1085,8 @@ export interface BlockPlacement {
   scaleY: number;
   rotation: number;
   builtinName?: string;
+  /** Half-length along the pipe of the native plan break gap around a valve. */
+  hideHalfWidth?: number;
 }
 
 export function parseEquipment(record: VendorRecord, reasons: Map<string, number>): BlockPlacement | null {
@@ -375,7 +1165,7 @@ export function parsePipeValve(record: VendorRecord, reasons: Map<string, number
     // Same inline/threaded name slot as equipment (empty in the real sample).
     const className = streams.text.next();
     const scale = main.readBitDouble();
-    main.readBitDouble();
+    const widthFactor = main.readBitDouble();
     main.readBit();
     const quadrant = main.readByte();
     let scaleY = 0;
@@ -404,6 +1194,12 @@ export function parsePipeValve(record: VendorRecord, reasons: Map<string, number
       'vendor.tch.pipevalve_geometry',
     );
     if (placement && className) placement.builtinName = className;
+    if (placement) {
+      const hideHalfWidth = widthFactor * scale * 0.5;
+      if (Number.isFinite(hideHalfWidth) && hideHalfWidth > 0) {
+        placement.hideHalfWidth = hideHalfWidth;
+      }
+    }
     return placement;
   } catch (error) {
     throwOrBump(error, reasons, 'vendor.tch.pipevalve');

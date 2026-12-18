@@ -1,8 +1,8 @@
 // `TCH_HVACDIMENSIONEX` (TDbHvacDimensionEx,
 // T30 ).
 //
-// The serializer calls TDbEntity::dwgInFields (handled by the shared base-14
-// header) and then only reads a BitShort class version (T30 fixture: 1). There
+// The shared base-14 header is followed only by a BitShort class version
+// (T30 fixture: 1). There
 // are no persisted geometry fields; the class inherits the HVAC-dimension draw
 // implementation and populates dimensions from its runtime grouping. The
 // decoder exposes the persisted version and reports no-display.

@@ -4,7 +4,7 @@
 // TDbFireExtinguisher scalar block: readBool, readDouble, readInt32,
 // readDouble, readInt32, readBool, readInt32, readDouble, readInt16
 // (BitShort), readPoint3d, readDouble, handles, readVector3d and readUInt8.
-// `ExplodeOrDraw2d` draws the repeated extinguisher symbol along a wall;
+// The native 2D draw places the repeated extinguisher symbol along a wall;
 // this decoder exposes the fields and emits one approximate symbol circle at
 // the stored point (`fire_extinguisher_approx`).
 

@@ -52,11 +52,22 @@ per entity:
                          u8 attachment (1..9), u16 text_len, UTF-8 bytes
     5 = block insert:    u64 block_handle, f64 ox, oy, oz,
                          f64 sx, sy, sz, f64 rotation
+    6 = affine block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 xx, xy, xz, f64 yx, yy, yz, f64 zx, zy, zz
+                         (3x3 basis columns; fixed 105-byte payload)
+    7 = fitted block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 tx, ty, tz, f64 rotation, u8 anchor, u8 flags
+                         (fixed 67-byte payload; host measures block extents:
+                          positive target fits that world size, non-positive is
+                          explicit scale with -1 = unit; anchor 0 origin,
+                          1 XY bbox centre, 2 XY bottom-centre; flag bit0
+                          makes Y follow fitted X for tall blocks)
 ```
 
-Limits: records frame <= 64 MiB; result <= 4 MiB; diagnostics <= 16 entries of
+Limits: records frame <= 64 MiB; result <= 32 MiB; diagnostics <= 16 entries of
 <= 512 B; `applied` <= 2,000,000; total primitives <= 2,000,000; points in one
-primitive <= 1,000,000.
+primitive <= 1,000,000. The 32 MiB result cap matches the semantics-frame bound;
+full-drawing spatial results for the largest fixtures reach about 6.8 MiB.
 
 The host enforces `applied == primitive_count`. A pass with records that returns
 `status=0, applied=0` is rejected as `vendor.empty_success`; `status=1` carrying
@@ -221,8 +232,8 @@ primitive of classes without a 3D model, so a 3D camera supplies elevation, side
 isometric and orbit views. An unknown kind throws `vendor.tch.view_kind: <kind>`;
 `section` without a numeric `sectionY` throws `vendor.tch.view_section_plane`.
 
-> Note: Tianzheng's native T30 multi-view is per-class `ExplodeOrDraw2d` /
-> `ExplodeOrDraw3d` plus object-stored fixed-view selectors (see
+> Note: Tianzheng's native T30 multi-view is per-class 2D/3D draw dispatch
+> plus object-stored fixed-view selectors (see
 > `../docs/tianzheng-views.md`); `elevation`/`section`/`axon` here are an
 > optional host-side parameter projection, not a reconstruction of that native
 > dispatch.

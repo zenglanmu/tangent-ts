@@ -61,7 +61,7 @@ test('TCH_SPACE round-trips through semantics', () => {
   assert.deepEqual(fromRows.entities.map(entity => entity.primitives.length), [3]);
 });
 
-test('TCH_SLAB draws the outline and hole at the stored elevation', () => {
+test('TCH_SLAB draws the 2D boundary at zero and the hole at the stored elevation', () => {
   const main = new BitWriter();
   base(main);
   main.byte(1);
@@ -76,9 +76,8 @@ test('TCH_SLAB draws the outline and hole at the stored elevation', () => {
   const result = parseResult(decode(buildRecordsFrame(5n, 6n, [record])));
   assert.equal(result.status, 0);
   assert.equal(result.applied, 2);
-  for (const primitive of result.entities[0].primitives) {
-    assert.equal(primitive.points[0].z, 500);
-  }
+  assert.equal(result.entities[0].primitives[0].points[0].z, 0);
+  assert.equal(result.entities[0].primitives[1].points[0].z, 500);
 });
 
 test('TCH_STEP draws its outline at the elevation', () => {
@@ -334,12 +333,12 @@ test('TCH_VERTSLAB draws its panel footprint', () => {
   main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
   main.bitDouble(3000); main.bitDouble(0); main.bitDouble(0);
   main.bitDouble(200); main.bitDouble(3000); main.bitDouble(0);
-  main.byte(0);
+  main.byte(1);
   const record = makeRecord('TCH_VERTSLAB', 0x90fn, main);
   const result = parseResult(decode(buildRecordsFrame(41n, 42n, [record])));
   assert.equal(result.status, 0);
   const points = result.entities[0].primitives[0].points;
-  assert.equal(points.length, 5);
+  assert.equal(points.length, 8);
   assert.equal(points[0].y, 100);
   assert.equal(points[0].x, 0);
 });

@@ -2,7 +2,7 @@
 //
 // Shared base-14 layout: TDbEntity base, version < 2, one byte field, one
 // interface count and per-interface TPipeInterface records, then a trailing
-// plain string. The class has no ExplodeOrDraw2d/3d implementation of its own
+// plain string. The class has no 2D/3D draw implementation of its own
 // (it is the pipe-node base), so the display builder is empty.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';

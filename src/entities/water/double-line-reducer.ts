@@ -4,7 +4,7 @@
 // TDbEquipment base-14 base then class version 2:
 //   dataVersion, point3d, nine encrypted doubles, two encrypted shorts,
 //   one double, one short, one double and one plain trailing string.
-// `ExplodeOrDraw2d` draws a tapered double-line reducer; the exact pipe/arc
+// The native 2D draw renders a tapered double-line reducer; the exact pipe/arc
 // construction is not reconstructed here. All parsed fields are exposed and a
 // base connector segment between the anchor and the reducer point is emitted
 // with `vendor.tch.doublelinepipereducer_approx`.

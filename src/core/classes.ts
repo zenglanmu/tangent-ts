@@ -267,12 +267,10 @@ const NO_DISPLAY: Readonly<Record<string, TchDomain>> = {
  * The earlier inventory also listed `TCH_FLOORLINE`, `TCH_BOUNDARY`,
  * `TCH_FLA`, `TCH_DYN`, `TCH_WDTABLE`, `TCH_SOLID`, `TCH_SOLID_PART`,
  * `TCH_TAB`, the `TCH_ASD*` family and the legacy `TCH_ARC*`/`TCH_ARCH*`/
- * `TCH_LABEL`/`TCH_NUMBER`/`TCH_SUNANA` names. A T30 V1.0 class-dictionary
- * dump and a scan of every T30 product payload module show those are not
- * registered AcRx classes: the binaries only carry the symbol/layer names
- * `_TCH_ASD`, `_TCH_SUNANA`, `_TCH_ARCH`, ... and `TCH_BOUNDARY` is a command
- * prompt. They cannot appear as vendor records, so they are not counted as
- * pending classes here.
+ * `TCH_LABEL`/`TCH_NUMBER`/`TCH_SUNANA` names. Those are not registered T30
+ * classes: T30 only uses the symbol/layer names `_TCH_ASD`, `_TCH_SUNANA`,
+ * `_TCH_ARCH`, ... and `TCH_BOUNDARY` is a command prompt. They cannot appear
+ * as vendor records, so they are not counted as pending classes here.
  */
 const PENDING: Readonly<Record<TchDomain, readonly string[]>> = {
   arch: [

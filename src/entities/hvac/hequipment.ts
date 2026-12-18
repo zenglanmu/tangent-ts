@@ -2,7 +2,7 @@
 //
 // The base-14 fixture is the shared THDbEquipment object already used by
 // TCH_FAN / TCH_FANCOIL / TCH_WATERALLOT: TDbPipeNode + TLabelStyle +
-// version-2 equipment fields. `ExplodeOrDraw2d` inserts block2d and draws
+// version-2 equipment fields. The native 2D draw inserts block2d and draws
 // pipe-interface lines/labels; the fixture has block2d=0 and no interfaces.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
