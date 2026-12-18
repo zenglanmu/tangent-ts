@@ -227,3 +227,101 @@ test('TCH_VPIPEDIM real frame emits the two lines and placed label with no 3D', 
   approx(label.origin.y, 27879.277283445233, 'vpipe text y');
   assert.deepEqual(spatialPrimitives(input, 0x5704n), []);
 });
+
+test('TCH_COMPOSING real frame emits the row box and script-split label runs', () => {
+  const input = frame('vertical-section', 'TCH_COMPOSING', '414d4');
+  const prims = planPrimitives(input, 0x414d4n);
+  const lines = prims.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  const texts = prims.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+  assert.equal(lines.length, 5);
+  assert.equal(texts.length, 9);
+  approx(lines[0].points[0].x, 1110583.4682315341, 'composing leader x');
+  approx(lines[0].points[1].x, 1110598.6693930868, 'composing leader end x');
+  approx(lines[1].points[0].x, 1110598.6693930868, 'composing row right');
+  approx(lines[1].points[1].x, 1110544.2072987815, 'composing row left');
+  assert.deepEqual(texts.map(item => item.text), [
+    '303.05(', '设计路面', '.)',
+    '301.91(', '涵顶', ')',
+    '299.41(', '涵内底', ')',
+  ]);
+  approx(texts[0].origin.x, 1110545.7072987815, 'composing text x');
+  approx(texts[0].origin.y, 2406240.6438881154, 'composing text y');
+  assert.deepEqual(spatialPrimitives(input, 0x414d4n), []);
+});
+
+test('TCH_COORD real frame emits both labels and the native base line', () => {
+  const input = frame('vertical-section', 'TCH_COORD', '41559');
+  const prims = planPrimitives(input, 0x41559n);
+  assert.equal(prims.length, 4);
+  const lines = prims.filter((p): p is Extract<Primitive, { kind: 1 }> => p.kind === 1);
+  assert.equal(lines.length, 2);
+  approx(lines[0].points[1].x, 1110985.5436837333, 'coord turn x');
+  approx(lines[1].points[1].x, 1110942.6788008022, 'coord base end x');
+  const texts = prims.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+  assert.deepEqual(texts.map(item => item.text), ['X=2406899.644', 'Y=1110885.560']);
+  approx(texts[0].origin.x, 1110942.6788008022, 'coord x label');
+  approx(texts[0].origin.y, 2406202.1028253217, 'coord x label y');
+  approx(texts[1].origin.y, 2406193.7028253214, 'coord y label y');
+  assert.deepEqual(spatialPrimitives(input, 0x41559n), []);
+});
+
+test('TCH_DRAWINGNAME real frame emits both texts and the single underline', () => {
+  const input = frame('vertical-section', 'TCH_DRAWINGNAME', '415ba');
+  const prims = planPrimitives(input, 0x415ban);
+  assert.equal(prims.length, 3);
+  const texts = prims.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+  assert.deepEqual(texts.map(item => item.text), ['排水管道总平面图（一）', '1:1500']);
+  approx(texts[0].origin.x, 1110844.0242981252, 'drawing name x');
+  approx(texts[0].origin.z, -11994.401517882921, 'drawing name z');
+  approx(texts[1].origin.x, 1110964.4613059992, 'drawing scale x');
+  const line = prims.find((p): p is Extract<Primitive, { kind: 1 }> => p.kind === 1);
+  assert.ok(line);
+  approx(line.points[1].x, 1110959.0613059993, 'drawing line end');
+  assert.deepEqual(spatialPrimitives(input, 0x415ban), []);
+});
+
+test('TCH_TRENCH real frame emits the trench sides, brackets and four-face body', () => {
+  const input = frame('electrical', 'TCH_TRENCH', '864d');
+  const plan = planPrimitives(input, 0x864dn);
+  assert.equal(plan.length, 8);
+  const seeded = plan.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  assert.equal(seeded.length, 8);
+  approx(seeded[0].points[0].x, 0, 'trench side origin');
+  approx(seeded[0].points[1].x, 145209.04738923177, 'trench right top');
+  approx(seeded[1].points[1].x, 144709.04738923177, 'trench left top');
+  approx(seeded[4].points[0].x, 144709.04738923177, 'trench bracket start');
+  const spatial = spatialPrimitives(input, 0x864dn);
+  assert.equal(spatial.length, 4);
+  const first = spatial[0];
+  assert.ok(first.kind === 0);
+  approx(first.points[0].x, 145209.04738923177, 'trench face x');
+  approx(first.points[2].z, -800, 'trench face depth');
+});
+
+test('TCH_DBHEQUIPMENT real frame emits the six 3D equipment box faces', () => {
+  const input = frame('mep', 'TCH_DBHEQUIPMENT', '61bd');
+  const spatial = spatialPrimitives(input, 0x61bdn);
+  const faces = spatial.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+  assert.equal(faces.length, 6);
+  const xs = faces.flatMap(face => face.points.map(item => item.x));
+  const ys = faces.flatMap(face => face.points.map(item => item.y));
+  const zs = faces.flatMap(face => face.points.map(item => item.z));
+  approx(Math.min(...xs), 70401.00168340943, 'equipment box min x');
+  approx(Math.max(...xs), 70801.00168340943, 'equipment box max x');
+  approx(Math.min(...ys), -8.763545213267207, 'equipment box min y');
+  approx(Math.max(...ys), 391.2364547867328, 'equipment box max y');
+  approx(Math.min(...zs), 2300, 'equipment box z0');
+  approx(Math.max(...zs), 2400, 'equipment box z1');
+});
+
+test('TCH_MULTILEADER real frame keeps literal toggles and upper anchor pending', () => {
+  const input = frame('hvac-vent', 'TCH_MULTILEADER', '79f');
+  const result = readResultFrame(decode(input));
+  const entity = result.entities.find(entry => entry.handle === 0x79fn);
+  assert.ok(entity);
+  const texts = entity.primitives.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+  assert.equal(texts.length, 2);
+  assert.equal(texts[1].text, '风量(1000m^U3^U/h)');
+  assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.multileader_upper_anchor_pending')));
+  assert.deepEqual(spatialPrimitives(input, 0x79fn), []);
+});

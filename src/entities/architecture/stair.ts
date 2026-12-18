@@ -15,6 +15,8 @@ import type { Point3 } from '../../core/bit-reader.ts';
 import { add, bump } from '../../core/diagnostics.ts';
 import { local, text } from '../../core/geometry.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
+import { offsetPolyline2d } from '../general/curve-mesh-plain.ts';
+import type { HandRailData } from './handrail.ts';
 
 const DEG = Math.PI / 180;
 const MAX_POINT_ABS = 1e12;
@@ -337,7 +339,149 @@ export function decodeLineStair(
   return data ? buildLineStair(data) : null;
 }
 
-export function buildLineStair(data: LineStairData): Primitive[] {
+/** Closed handrail trace ring for one base segment (rail width offset). */
+export type HandrailTraceQuad = Point3[];
+
+/** Build the handrail side-strip quads used to clip other plan curves. */
+export function handrailTraceQuads(data: HandRailData): HandrailTraceQuad[] {
+  if (!(data.width > 0) || data.vertices.length < 2) return [];
+  if (data.vertices.some(vertex => vertex.sweepAngle !== 0)) return [];
+  let baseline = data.vertices.map(vertex => ({ x: vertex.x, y: vertex.y }));
+  if (baseline.length > 1) {
+    const first = baseline[0];
+    const last = baseline[baseline.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) baseline.pop();
+  }
+  if (baseline.length < 2) return [];
+  const offsets: [number, number] = data.alignment === 1
+    ? [0, data.width]
+    : data.alignment === 2
+      ? [-data.width, 0]
+      : [-data.width / 2, data.width / 2];
+  const sideA = offsetPolyline2d(baseline, data.closed, offsets[0]);
+  const sideB = offsetPolyline2d(baseline, data.closed, offsets[1]);
+  const count = Math.min(sideA.length, sideB.length);
+  if (count < 2) return [];
+  const quads: HandrailTraceQuad[] = [];
+  const segments = data.closed ? count : count - 1;
+  for (let index = 0; index < segments; index += 1) {
+    const next = (index + 1) % count;
+    quads.push([
+      point(sideB[index].x, sideB[index].y),
+      point(sideB[next].x, sideB[next].y),
+      point(sideA[next].x, sideA[next].y),
+      point(sideA[index].x, sideA[index].y),
+    ]);
+  }
+  return quads;
+}
+
+const TRACE_BOUNDARY_TOLERANCE = 1e-11;
+const TRACE_MIN_LENGTH = 1e-3;
+
+function pointToSegmentDistance(point: Point3, a: Point3, b: Point3): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length2 = dx * dx + dy * dy;
+  if (!(length2 > 0)) return Math.hypot(point.x - a.x, point.y - a.y);
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
+  return Math.hypot(point.x - (a.x + dx * t), point.y - (a.y + dy * t));
+}
+
+function segmentOnPolygonBoundary(a: Point3, b: Point3, polygon: readonly Point3[]): boolean {
+  for (let index = 0; index < polygon.length; index += 1) {
+    const c = polygon[index];
+    const d = polygon[(index + 1) % polygon.length];
+    const ex = d.x - c.x;
+    const ey = d.y - c.y;
+    const edgeLength = Math.hypot(ex, ey);
+    if (!(edgeLength > 0)) continue;
+    const distanceA = (a.x - c.x) * ey - (a.y - c.y) * ex;
+    const distanceB = (b.x - c.x) * ey - (b.y - c.y) * ex;
+    if (Math.abs(distanceA) / edgeLength > TRACE_BOUNDARY_TOLERANCE) continue;
+    if (Math.abs(distanceB) / edgeLength > TRACE_BOUNDARY_TOLERANCE) continue;
+    if (pointToSegmentDistance(a, c, d) > TRACE_BOUNDARY_TOLERANCE) continue;
+    if (pointToSegmentDistance(b, c, d) > TRACE_BOUNDARY_TOLERANCE) continue;
+    return true;
+  }
+  return false;
+}
+
+function splitSegmentByPolygon(a: Point3, b: Point3, polygon: readonly Point3[]): Array<[Point3, Point3]> {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length2 = dx * dx + dy * dy;
+  if (!(length2 > 0)) return [];
+  const params = [0, 1];
+  for (let index = 0; index < polygon.length; index += 1) {
+    const c = polygon[index];
+    const d = polygon[(index + 1) % polygon.length];
+    const ex = d.x - c.x;
+    const ey = d.y - c.y;
+    const denominator = dx * ey - dy * ex;
+    if (Math.abs(denominator) > 1e-14 * Math.hypot(dx, dy) * Math.hypot(ex, ey)) {
+      const ox = c.x - a.x;
+      const oy = c.y - a.y;
+      const t = (ox * ey - oy * ex) / denominator;
+      const u = (ox * dy - oy * dx) / denominator;
+      if (t > 1e-12 && t < 1 - 1e-12 && u >= -1e-9 && u <= 1 + 1e-9) params.push(t);
+    } else {
+      const edgeLength = Math.hypot(ex, ey);
+      if (!(edgeLength > 0)) continue;
+      const offset = Math.abs((c.x - a.x) * dy - (c.y - a.y) * dx) / Math.hypot(dx, dy);
+      if (offset > 1e-9) continue;
+      const tc = ((c.x - a.x) * dx + (c.y - a.y) * dy) / length2;
+      const td = ((d.x - a.x) * dx + (d.y - a.y) * dy) / length2;
+      const lo = Math.max(0, Math.min(tc, td));
+      const hi = Math.min(1, Math.max(tc, td));
+      if (hi > lo + 1e-12) {
+        if (lo > 1e-12 && lo < 1 - 1e-12) params.push(lo);
+        if (hi > 1e-12 && hi < 1 - 1e-12) params.push(hi);
+      }
+    }
+  }
+  params.sort((left, right) => left - right);
+  const pieces: Array<[Point3, Point3]> = [];
+  let previous = params[0];
+  for (let index = 1; index < params.length; index += 1) {
+    const next = params[index];
+    if (next - previous <= 1e-12) continue;
+    pieces.push([
+      { x: a.x + dx * previous, y: a.y + dy * previous, z: a.z + (b.z - a.z) * previous },
+      { x: a.x + dx * next, y: a.y + dy * next, z: a.z + (b.z - a.z) * next },
+    ]);
+    previous = next;
+  }
+  return pieces;
+}
+
+/** Clip plan segments by handrail trace strips: split at strip edges and drop coincident boundary pieces. */
+export function clipSegmentsByTraces(
+  segments: readonly [Point3, Point3][],
+  quads: readonly HandrailTraceQuad[],
+  options: { dropBoundary?: boolean } = {},
+): Array<[Point3, Point3]> {
+  if (quads.length === 0) return segments.map(segment => [segment[0], segment[1]]);
+  let current: Array<[Point3, Point3]> = segments.map(segment => [segment[0], segment[1]]);
+  for (const quad of quads) {
+    const next: Array<[Point3, Point3]> = [];
+    for (const [a, b] of current) {
+      for (const [pieceA, pieceB] of splitSegmentByPolygon(a, b, quad)) {
+        const length = Math.hypot(pieceB.x - pieceA.x, pieceB.y - pieceA.y);
+        if (length < TRACE_MIN_LENGTH) continue;
+        if (options.dropBoundary && segmentOnPolygonBoundary(pieceA, pieceB, quad)) continue;
+        next.push([pieceA, pieceB]);
+      }
+    }
+    current = next;
+  }
+  return current;
+}
+
+export function buildLineStair(
+  data: LineStairData,
+  handrailTraces: readonly HandrailTraceQuad[] = [],
+): Primitive[] {
   const flags = data.breakMode;
   const mode2d = flags & 0xf;
   if (mode2d === 0) return [];
@@ -376,7 +520,7 @@ export function buildLineStair(data: LineStairData): Primitive[] {
     preliminary.push([along(s0e, distance), along(s1e, distance)]);
   }
   if (mode2d === 1) {
-    const primitive = linePairs(preliminary);
+    const primitive = linePairs(clipSegmentsByTraces(preliminary, handrailTraces));
     return primitive ? [primitive] : [];
   }
 
@@ -498,7 +642,7 @@ export function buildLineStair(data: LineStairData): Primitive[] {
     trimmed.push([a, b]);
   }
   segments.length = 0;
-  segments.push(...trimmed);
+  segments.push(...clipSegmentsByTraces(trimmed, handrailTraces));
   for (let index = 0; index + 1 < section.length; index += 1) {
     segments.push([section[index], section[index + 1]]);
   }
@@ -1229,7 +1373,7 @@ export function buildRectStair(data: RectStairData, reasons: Map<string, number>
     if (data.floor !== 2) {
       const tip = yCutCenter - T / 2;
       localArrows.push({
-        points: [point(xcArrow, f1.y0 - T / 2), point(xcArrow, tip - head), point(xcArrow, tip)],
+        points: [point(xcArrow, f1.y0 - T / 2), point(xcArrow, tip), point(xcArrow, tip - head)],
         value: '上',
       });
     }

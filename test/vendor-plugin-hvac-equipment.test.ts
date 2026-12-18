@@ -568,7 +568,7 @@ test('base-4 TCH_STAKE draws its marker and label', () => {
   const parsed = parseResult(buildRecordsFrame(183n, 184n, [record]));
   assert.equal(parsed.applied, 3);
 });
-test('base-4 TCH_PIPEMULTDIM draws its line and label', () => {
+test('base-4 TCH_PIPEMULTDIM draws its definition lines and fallback label', () => {
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
   main.byte(3); main.bitDouble(1); main.bitDouble(1); main.bitShort(7);
@@ -577,7 +577,9 @@ test('base-4 TCH_PIPEMULTDIM draws its line and label', () => {
   main.bitShort(0); writeInlineText(main, 'D1');
   const record = makeRecord('TCH_PIPEMULTDIM', 0xbd30n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(185n, 186n, [record]));
-  assert.equal(parsed.applied, 2);
+  // Four line primitives (span, tick, zero-length end mark, dimension line)
+  // plus the stored fallback label when the referenced pipe is absent.
+  assert.equal(parsed.applied, 5);
 });
 test('base-4 TCH_WELL draws its block reference and label', () => {
   const main = new BitWriter();
@@ -770,23 +772,24 @@ test('base-4 TCH_TRENCHFITTING is a valid no-display record', () => {
 });
 test('base-4 TCH_TRENCH reads prototype/pipe/canal fields', () => {
   const main = new BitWriter();
-  main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
-  main.byte(1); main.byte(0); main.byte(0); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  main.bitDouble(1000); main.bitDouble(0); main.bitDouble(0);
+  writeBase(main);
+  main.byte(1); main.byte(0); main.byte(0); main.byte(1);
+  for (const value of [0, 0, 0, 1000, 0, 0]) main.bitDouble(value);
   main.bitDouble(0); writeInlineText(main, '');
   main.byte(0); main.byte(0); main.byte(0); main.byte(0); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  main.pushBit(0);
-  main.byte(1); main.bitDouble(200); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
+  main.bitDouble(3); main.bitDouble(500); main.bitDouble(500); main.bitDouble(0); main.pushBit(0);
+  main.byte(2);
+  for (const value of [30, 0, 0, 0.35]) main.bitDouble(value);
   main.bitShort(0); writeInlineText(main, ''); main.bitDouble(0); main.bitDouble(0);
-  main.byte(1); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  main.bitShort(0); main.bitShort(0); writeInlineText(main, '');
-  main.byte(1); main.bitDouble(100); main.bitShort(0); main.bitDouble(0); main.bitDouble(0); main.bitDouble(0);
-  main.bitShort(0); main.bitDouble(0); writeInlineText(main, ''); writeInlineText(main, '');
+  main.bitDouble(0); writeInlineText(main, '');
+  main.byte(1); main.bitDouble(500); main.bitDouble(800); main.bitDouble(800);
+  main.bitDouble(0); main.bitShort(0); main.bitShort(0); writeInlineText(main, '');
+  main.byte(1); main.bitDouble(0.2); main.bitShort(2); main.bitDouble(250);
+  main.bitDouble(800); main.bitDouble(0.35); main.bitShort(0); main.bitDouble(0);
+  writeInlineText(main, ''); writeInlineText(main, '');
   const record = makeRecord('TCH_TRENCH', 0xbe10n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(211n, 212n, [record]));
-  assert.equal(parsed.applied, 1);
+  assert.equal(parsed.applied, 6);
 });
 test('base-4 TCH_FIRE draws its extinguisher marker', () => {
   const main = new BitWriter();

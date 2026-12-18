@@ -23,6 +23,28 @@ export interface WallData {
   base?: number;
   /** TCH class version (12 for the base-14 wall). */
   classVersion?: number;
+  /** Stored patch count (handle-stream slots sit before the trailing slots). */
+  patches?: number;
+  /** Connection handles decoded from the record handle stream. */
+  handles?: WallHandles;
+}
+
+export interface WallHandles {
+  startColumn?: bigint;
+  endColumn?: bigint;
+  leftStart?: bigint;
+  rightStart?: bigint;
+  leftEnd?: bigint;
+  rightEnd?: bigint;
+}
+
+export interface WallPlanColumn {
+  vertices: ReadonlyArray<{ x: number; y: number; bulge: number }>;
+}
+
+export interface WallPlanContext {
+  walls?: ReadonlyMap<bigint, WallData>;
+  columns?: ReadonlyMap<bigint, WallPlanColumn>;
 }
 
 export function parseWall(record: VendorRecord, reasons: Map<string, number>): WallData | null {
@@ -56,6 +78,9 @@ export function parseWallAt(
   const base = main.readByte();
   if (base === 4) {
     const legacy = parseWallBase4(main, reasons);
+    if (legacy && !allowTrailing) {
+      legacy.handles = decodeWallHandles(record, legacy.openings, legacy.patches ?? 0);
+    }
     return legacy ? { data: legacy, main } : null;
   }
   if (base !== 6 && base !== 5) {
@@ -158,13 +183,14 @@ export function parseWallAt(
     bump(reasons, 'vendor.tch.wall_geometry_invalid');
     return null;
   }
-  return {
-    data: {
-      start, end, left, right, height, joins, openings, length, angle, material,
-      insulation, scale, kind, flags,
-    },
-    main,
+  const data: WallData = {
+    start, end, left, right, height, joins, openings, length, angle, material,
+    insulation, scale, kind, flags, patches,
   };
+  if (!allowTrailing) {
+    data.handles = decodeWallHandles(record, openings, patches);
+  }
+  return { data, main };
 }
 
 
@@ -240,9 +266,200 @@ function parseWallBase14(
     data: {
       start, end, left, right, height, joins, openings, length, angle, material,
       insulation, scale: stream.scale, base: 14, classVersion, kind, flags,
+      patches,
     },
     main,
   };
+}
+
+function readWallHandleValues(record: VendorRecord): bigint[] | null {
+  if (record.handleBits < 8) return null;
+  try {
+    const handles = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    const values: bigint[] = [];
+    while (handles.remaining >= 8) {
+      const start = handles.position;
+      try {
+        const value = handles.readHandle(record.handle);
+        if (handles.position > handles.bitLength) {
+          handles.position = start;
+          break;
+        }
+        values.push(value);
+      } catch {
+        handles.position = start;
+        break;
+      }
+    }
+    return values;
+  } catch {
+    return null;
+  }
+}
+
+function decodeWallHandles(
+  record: VendorRecord,
+  openings: number,
+  patches: number,
+): WallHandles | undefined {
+  const values = readWallHandleValues(record);
+  if (!values) return undefined;
+  const classEnd = values.length - 6 - patches - openings;
+  if (classEnd < 6 || classEnd > values.length) return undefined;
+  const slots = values.slice(classEnd - 6, classEnd);
+  return {
+    startColumn: slots[0],
+    endColumn: slots[1],
+    leftStart: slots[2],
+    rightStart: slots[3],
+    leftEnd: slots[4],
+    rightEnd: slots[5],
+  };
+}
+
+interface WallPlanPoint { x: number; y: number }
+
+function wallSideFacePoint(wall: WallData, side: number, t: number): Point3 {
+  const ux = (wall.end.x - wall.start.x) / wall.length;
+  const uy = (wall.end.y - wall.start.y) / wall.length;
+  const nx = -uy;
+  const ny = ux;
+  const baseX = wall.start.x + ux * t;
+  const baseY = wall.start.y + uy * t;
+  const z = wall.start.z + (wall.end.z - wall.start.z) * (wall.length > 1e-9 ? t / wall.length : 0);
+  if (side === 0) {
+    return { x: baseX + nx * wall.left, y: baseY + ny * wall.left, z };
+  }
+  return { x: baseX - nx * wall.right, y: baseY - ny * wall.right, z };
+}
+
+function wallLineIntersection(
+  a: WallPlanPoint, b: WallPlanPoint,
+  c: WallPlanPoint, d: WallPlanPoint,
+): (WallPlanPoint & { u: number; v: number }) | null {
+  const rx = b.x - a.x;
+  const ry = b.y - a.y;
+  const sx = d.x - c.x;
+  const sy = d.y - c.y;
+  const den = rx * sy - ry * sx;
+  const magnitude = Math.hypot(rx, ry) * Math.hypot(sx, sy);
+  if (!(magnitude > 1e-12) || Math.abs(den) <= 1e-6 * magnitude) return null;
+  const qx = c.x - a.x;
+  const qy = c.y - a.y;
+  const u = (qx * sy - qy * sx) / den;
+  const v = (qx * ry - qy * rx) / den;
+  return { x: a.x + u * rx, y: a.y + u * ry, u, v };
+}
+
+function wallPointOnSegmentDistance(point: WallPlanPoint, a: WallPlanPoint, b: WallPlanPoint): number {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const length = Math.hypot(vx, vy);
+  if (!(length > 1e-12)) return Math.hypot(point.x - a.x, point.y - a.y);
+  return Math.abs(vx * (point.y - a.y) - vy * (point.x - a.x)) / length;
+}
+
+function wallPointInOrOnPolygon(poly: readonly WallPlanPoint[], point: WallPlanPoint): boolean {
+  let inside = false;
+  for (let index = 0, previous = poly.length - 1; index < poly.length; previous = index, index += 1) {
+    const a = poly[previous];
+    const b = poly[index];
+    if (wallPointOnSegmentDistance(point, a, b) <= 1e-3) {
+      const dot = ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) /
+        Math.max(1e-12, (b.x - a.x) ** 2 + (b.y - a.y) ** 2);
+      if (dot >= -1e-6 && dot <= 1 + 1e-6) return true;
+    }
+    if (((b.y > point.y) !== (a.y > point.y)) &&
+        (point.x < ((a.x - b.x) * (point.y - b.y)) / (a.y - b.y) + b.x)) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function clipWallSpanByPolygon(
+  tStart: number,
+  tEnd: number,
+  pointAt: (t: number) => Point3,
+  poly: readonly WallPlanPoint[],
+): Array<[number, number]> {
+  if (!(tEnd > tStart + 1e-9) || poly.length < 3) return [[tStart, tEnd]];
+  const a = pointAt(tStart);
+  const b = pointAt(tEnd);
+  const split: number[] = [tStart, tEnd];
+  for (let index = 0; index < poly.length; index += 1) {
+    const c = poly[index];
+    const d = poly[(index + 1) % poly.length];
+    const hit = wallLineIntersection(a, b, c, d);
+    if (hit) {
+      if (hit.v >= -1e-6 && hit.v <= 1 + 1e-6 && hit.u > 1e-9 && hit.u < 1 - 1e-9) {
+        split.push(tStart + (tEnd - tStart) * hit.u);
+      }
+      continue;
+    }
+    if (wallPointOnSegmentDistance(c, a, b) <= 1e-3 &&
+        wallPointOnSegmentDistance(d, a, b) <= 1e-3) {
+      for (const point of [c, d]) {
+        const u = ((point.x - a.x) * (b.x - a.x) + (point.y - a.y) * (b.y - a.y)) /
+          Math.max(1e-12, (b.x - a.x) ** 2 + (b.y - a.y) ** 2);
+        if (u > 1e-9 && u < 1 - 1e-9) split.push(tStart + (tEnd - tStart) * u);
+      }
+    }
+  }
+  split.sort((left, right) => left - right);
+  const unique: number[] = [];
+  for (const value of split) {
+    if (!unique.length || value - unique[unique.length - 1] > 1e-6) unique.push(value);
+  }
+  const kept: Array<[number, number]> = [];
+  for (let index = 0; index + 1 < unique.length; index += 1) {
+    const lo = unique[index];
+    const hi = unique[index + 1];
+    if (!(hi > lo + 1e-9)) continue;
+    const middle = pointAt((lo + hi) / 2);
+    if (!wallPointInOrOnPolygon(poly, middle)) kept.push([lo, hi]);
+  }
+  return kept;
+}
+
+function extendWallSideRange(
+  wall: WallData,
+  side: number,
+  start: number,
+  end: number,
+  context: WallPlanContext | undefined,
+): { start: number; end: number } {
+  const handles = wall.handles;
+  if (!handles || !context?.walls) return { start, end };
+  const tolerance = Math.max(5, wall.length * 0.01);
+  const ux = (wall.end.x - wall.start.x) / wall.length;
+  const uy = (wall.end.y - wall.start.y) / wall.length;
+  let extendedStart = start;
+  let extendedEnd = end;
+  const extend = (
+    handle: bigint | undefined,
+    wallPoint: Point3,
+    atStart: boolean,
+  ): void => {
+    if (!handle) return;
+    const neighbor = context.walls?.get(handle);
+    if (!neighbor) return;
+    const near = Math.hypot(neighbor.start.x - wallPoint.x, neighbor.start.y - wallPoint.y) <= tolerance ||
+      Math.hypot(neighbor.end.x - wallPoint.x, neighbor.end.y - wallPoint.y) <= tolerance;
+    if (!near) return;
+    const p1 = wallSideFacePoint(wall, side, 0);
+    const p2 = wallSideFacePoint(wall, side, wall.length);
+    const q1 = wallSideFacePoint(neighbor, side, 0);
+    const q2 = wallSideFacePoint(neighbor, side, neighbor.length);
+    const hit = wallLineIntersection(p1, p2, q1, q2);
+    if (!hit) return;
+    const t = (hit.x - wall.start.x) * ux + (hit.y - wall.start.y) * uy;
+    if (atStart && t < extendedStart - 1e-6) extendedStart = t;
+    if (!atStart && t > extendedEnd + 1e-6) extendedEnd = t;
+  };
+  extend(side === 0 ? handles.leftStart : handles.rightStart, wall.start, true);
+  extend(side === 0 ? handles.leftEnd : handles.rightEnd, wall.end, false);
+  return { start: extendedStart, end: extendedEnd };
 }
 
 /** Build the wall body, splitting both sides around merged opening intervals. */
@@ -250,6 +467,7 @@ export function wallPrimitives(
   data: WallData,
   openings: readonly OpeningCut[],
   reasons: Map<string, number>,
+  context?: WallPlanContext,
 ): Primitive[] {
   if (data.kind === 3) {
     const center = wallCenterlinePrimitive(data);
@@ -258,11 +476,13 @@ export function wallPrimitives(
   if (((data.flags ?? 0) & 0x60) !== 0) {
     bump(reasons, 'vendor.tch.wall_insulation_side_pending');
   }
-  // Real drawings draw wall plan side lines from the origin through joined
-  // side endpoints (with attached wall/column clipping); until that branch is
-  // reproduced, the plan keeps the closed side/cut outline and reports it.
-  bump(reasons, 'vendor.tch.wall_plan_native_side_pending');
-  if (data.angle !== 0) return wallArcPrimitives(data, openings, reasons);
+  if (data.handles && !context) {
+    bump(reasons, 'vendor.tch.wall_plan_native_side_pending');
+  }
+  if (data.angle !== 0) {
+    bump(reasons, 'vendor.tch.wall_plan_native_side_pending');
+    return wallArcPrimitives(data, openings, reasons);
+  }
   const { start, end, left, right, joins, length } = data;
   const dx = end.x - start.x;
   const dy = end.y - start.y;
@@ -292,17 +512,10 @@ export function wallPrimitives(
   };
 
   const tol = 1e-6;
-  const sidePoint = (a: Point3, b: Point3, from: number, to: number, t: number): Point3 => {
-    if (to - from < 1e-9) return a;
-    const k = (Math.min(Math.max(t, from), to) - from) / (to - from);
-    return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z };
-  };
   const leftFrom = joins[0];
   const leftTo = length - joins[1];
   const rightFrom = joins[2];
   const rightTo = length - joins[3];
-  const leftAt = (t: number): Point3 => sidePoint(p0, p1, leftFrom, leftTo, t);
-  const rightAt = (t: number): Point3 => sidePoint(p3, p2, rightFrom, rightTo, t);
 
   const intervals: Array<[number, number]> = [];
   let used = 0;
@@ -325,29 +538,69 @@ export function wallPrimitives(
   if (used > 0) add(reasons, 'vendor.tch.opening_cuts', used);
   if (data.openings > 0 && used === 0) bump(reasons, 'vendor.tch.wall_openings_unmatched');
 
-  const points: Point3[] = [];
-  const addSide = (at: (t: number) => Point3, from: number, to: number): void => {
-    if (to - from < 1e-9) return;
-    let cursor = from;
-    for (const [c0, c1] of cuts) {
-      if (c1 <= cursor || c0 >= to) continue;
-      if (c0 > cursor + tol) points.push(at(cursor), at(c0));
-      cursor = Math.max(cursor, c1);
+  const columns: WallPlanColumn[] = [];
+  const seenColumns = new Set<bigint>();
+  for (const handle of [data.handles?.startColumn, data.handles?.endColumn]) {
+    if (!handle || seenColumns.has(handle)) continue;
+    seenColumns.add(handle);
+    const column = context?.columns?.get(handle);
+    if (!column) continue;
+    if (column.vertices.some(vertex => Math.abs(vertex.bulge) > 1e-9)) {
+      bump(reasons, 'vendor.tch.wall_column_clip_pending');
+      continue;
     }
-    if (cursor < to - tol) points.push(at(cursor), at(to));
-  };
-  addSide(leftAt, leftFrom, leftTo);
-  addSide(rightAt, rightFrom, rightTo);
+    columns.push(column);
+  }
+
+  const points: Point3[] = [];
+  for (const side of [0, 1]) {
+    const baseFrom = side === 0 ? leftFrom : rightFrom;
+    const baseTo = side === 0 ? leftTo : rightTo;
+    const range = extendWallSideRange(data, side, baseFrom, baseTo, context);
+    if (!(range.end > range.start + tol)) continue;
+    const spans: Array<[number, number]> = [];
+    let cursor = range.start;
+    for (const [cutLo, cutHi] of cuts) {
+      if (cutHi <= cursor || cutLo >= range.end) continue;
+      if (cutLo > cursor + tol) spans.push([cursor, Math.min(cutLo, range.end)]);
+      cursor = Math.max(cursor, cutHi);
+    }
+    if (cursor < range.end - tol) spans.push([cursor, range.end]);
+    const pointAt = (t: number): Point3 => wallSideFacePoint(data, side, t);
+    for (const [spanLo, spanHi] of spans) {
+      let pieces: Array<[number, number]> = [[spanLo, spanHi]];
+      for (const column of columns) {
+        const poly = column.vertices.map(vertex => ({ x: vertex.x, y: vertex.y }));
+        const next: Array<[number, number]> = [];
+        for (const [lo, hi] of pieces) {
+          next.push(...clipWallSpanByPolygon(lo, hi, pointAt, poly));
+        }
+        pieces = next;
+        if (!pieces.length) break;
+      }
+      for (const [lo, hi] of pieces) {
+        if (hi > lo + tol) points.push(pointAt(lo), pointAt(hi));
+      }
+    }
+  }
 
   const jambFrom = Math.max(leftFrom, rightFrom);
   const jambTo = Math.min(leftTo, rightTo);
   for (const [c0, c1] of cuts) {
     for (const t of [c0, c1]) {
-      if (t > jambFrom + tol && t < jambTo - tol) points.push(leftAt(t), rightAt(t));
+      if (t > jambFrom + tol && t < jambTo - tol) {
+        points.push(wallSideFacePoint(data, 0, t), wallSideFacePoint(data, 1, t));
+      }
     }
   }
-  // Both end caps stay unconditional; connection handles are still not read.
-  points.push(p0, p3, p1, p2);
+  const hasHandles = data.handles !== undefined;
+  const connectedStart = hasHandles && Boolean(data.handles?.leftStart || data.handles?.rightStart);
+  const connectedEnd = hasHandles && Boolean(data.handles?.leftEnd || data.handles?.rightEnd);
+  const flags = data.flags ?? 0;
+  const terminalStart = !hasHandles || !connectedStart || (flags & 0x2000) !== 0;
+  const terminalEnd = !hasHandles || !connectedEnd || (flags & 0x4000) !== 0;
+  if (terminalStart) points.push(p0, p3);
+  if (terminalEnd) points.push(p1, p2);
   return [{ kind: 1, points }];
 }
 
@@ -983,7 +1236,7 @@ function parseWallBase4(
     }
     return {
       start, end, left, right, height, joins, openings, length,
-      angle: 0, material, insulation, scale, kind, flags: wallFlags,
+      angle: 0, material, insulation, scale, kind, flags: wallFlags, patches,
     };
   } catch {
     bump(reasons, 'vendor.tch.wall_header_mismatch');

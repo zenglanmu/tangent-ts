@@ -156,6 +156,17 @@ TCH_STAKE/NORTHTHUMB/ERRORMSG/RUPTURE/VPIPEDIM/TRENCHFITTING/MULTILEADER spatial
 handling are aligned. TCH_VERTICALSECTION adds scale arrows/labels and table tail
 (284 prims/52 texts; 230/230 segments; hatch pending). Misc pending: COMPOSING/
 COORD/DRAWINGNAME raw-double/text layout, TRENCH and DBHEQUIPMENT 3D.
+Round 8: clean neutralized (debug-global=1) comparison shows 105 segment_match/
+13 mismatch; raw/origin-artifact differences resolved for pipes/openings. TCH_WALL
+2D decodes six class slots and clips/extents against neighbor walls/columns; TCH_SLAB
+2D trace clipping, TCH_LINESTAIR/RECTSTAIR/CABLETRY neutral 2D exact; TCH_EFITTING,
+DBHFITTING and DBHVACDUCT use true neutral 2D world geometry; TCH_DIMENSION2 emits
+only definition-line segments matching native DIMLINE, TCH_PIPEMULTDIM emits native
+lines/ticks/text; COMPOSING/COORD/DRAWINGNAME/TRENCH/DBHEQUIPMENT aligned;
+MULTILEADER upper-text anchor pending font metrics. Remaining major: TCH_RAIL slope
+anonymous block faces (external DWG block table), TCH_STEP/other pending branches,
+dimension style/extension offsets, MULTILEADER text anchor, and generated stair
+non-default parameter branches.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -168,7 +179,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **716 passed**; the
+Current verification (2026-12-18): the vendor test suite **729 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

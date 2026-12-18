@@ -77,7 +77,9 @@ function runText(
   value: string,
   align: 0 | 1 | 2,
 ): Primitive | null {
-  const clean = stripToggles(value);
+  // Multi-leader text slots keep literal formatting toggles (the host text
+  // object renders them; the stored string is unchanged).
+  const clean = value;
   if (!hasVisibleText(clean)) return null;
   const height = runHeight(nominal, clean);
   if (!(height > 0) || !finite(x) || !finite(y) || !finite(rotation)) return null;
@@ -881,6 +883,9 @@ export function buildMultiLeader(data: MultiLeaderData, reasons: Map<string, num
   }
   const upperY = data.elbowY + gap * nominal;
   const lowerY = data.elbowY - (1 + gap) * nominal;
+  if (data.upper.trim().length > 0) {
+    bump(reasons, 'vendor.tch.multileader_upper_anchor_pending');
+  }
   const upper = runText(nominal, anchor, upperY, 0, data.upper, column as 0 | 1 | 2);
   if (upper) primitives.push(upper);
   const lower = runText(nominal, anchor, lowerY, 0, data.lower, column as 0 | 1 | 2);

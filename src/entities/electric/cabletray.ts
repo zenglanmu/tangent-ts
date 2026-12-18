@@ -192,33 +192,68 @@ function trayBasis(data: CableTrayData): {
   return { start, end, dir, normal, widthDir, length };
 }
 
-function planOrigin(): Point3 {
-  return { x: 0, y: 0, z: 0 };
-}
-
-function planLine(to: Point3): Primitive {
-  return { kind: 0, points: [planOrigin(), { x: to.x, y: to.y, z: 0 }] };
+function planSegment(from: Point3, to: Point3): Primitive {
+  return { kind: 0, points: [
+    { x: from.x, y: from.y, z: 0 },
+    { x: to.x, y: to.y, z: 0 },
+  ] };
 }
 
 function edgeItemLine(points: Point3[]): Primitive | null {
   if (points.length < 2) return null;
   const p0 = points[0];
   const p1 = points[1];
-  const p2 = points[2] ?? p1;
-  if (![p0, p1, p2].every(point => [point.x, point.y, point.z].every(Number.isFinite))) return null;
-  const coincident = Math.hypot(p1.x - p2.x, p1.y - p2.y, p1.z - p2.z) <= EPS;
-  const from = coincident ? planOrigin() : p0;
-  return { kind: 0, points: [
-    { x: from.x, y: from.y, z: 0 },
-    { x: p1.x, y: p1.y, z: 0 },
-  ] };
+  if (![p0, p1].every(point => [point.x, point.y, point.z].every(Number.isFinite))) return null;
+  if (Math.hypot(p1.x - p0.x, p1.y - p0.y) <= EPS) return null;
+  return planSegment(p0, p1);
 }
 
-function planHelperPrimitives(data: CableTrayData, reasons: Map<string, number>): Primitive[] {
+type Segment = [Point3, Point3];
+
+/** Remove portions of `[a, b]` that overlap any emitted stored edge segment. */
+function trimAgainstEdges(a: Point3, b: Point3, edges: readonly Segment[]): Segment[] {
+  if (edges.length === 0) return [[a, b]];
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const length = Math.hypot(dx, dy);
+  if (!(length > EPS)) return [];
+  const ux = dx / length;
+  const uy = dy / length;
+  const intervals: Array<[number, number]> = [];
+  const tolerance = 1e-3;
+  for (const [c, d] of edges) {
+    if (Math.abs((c.x - a.x) * uy - (c.y - a.y) * ux) > tolerance) continue;
+    if (Math.abs((d.x - a.x) * uy - (d.y - a.y) * ux) > tolerance) continue;
+    const tc = (c.x - a.x) * ux + (c.y - a.y) * uy;
+    const td = (d.x - a.x) * ux + (d.y - a.y) * uy;
+    const lo = Math.max(0, Math.min(tc, td));
+    const hi = Math.min(length, Math.max(tc, td));
+    if (hi > lo + tolerance) intervals.push([lo, hi]);
+  }
+  if (intervals.length === 0) return [[a, b]];
+  intervals.sort((left, right) => left[0] - right[0]);
+  const merged: Array<[number, number]> = [];
+  for (const interval of intervals) {
+    const last = merged[merged.length - 1];
+    if (last && interval[0] <= last[1] + tolerance) last[1] = Math.max(last[1], interval[1]);
+    else merged.push([interval[0], interval[1]]);
+  }
+  const at = (distance: number): Point3 => ({ x: a.x + ux * distance, y: a.y + uy * distance, z: 0 });
+  const pieces: Segment[] = [];
+  let cursor = 0;
+  for (const [lo, hi] of merged) {
+    if (lo > cursor + tolerance) pieces.push([at(cursor), at(lo)]);
+    cursor = Math.max(cursor, hi);
+  }
+  if (cursor < length - tolerance) pieces.push([at(cursor), at(length)]);
+  return pieces;
+}
+
+function planHelperSegments(data: CableTrayData, reasons: Map<string, number>): Segment[] | null {
   const basis = trayBasis(data);
   const width = data.width ?? data.segment?.width;
-  if (!basis || width === undefined || !(width > 0) || !Number.isFinite(width)) return [];
-  const out: Primitive[] = [];
+  if (!basis || width === undefined || !(width > 0) || !Number.isFinite(width)) return null;
+  const out: Segment[] = [];
   if (Math.abs(basis.normal.z) < 1 - 1e-6) {
     bump(reasons, 'vendor.tch.cabletray_plan_normal_pending');
   }
@@ -227,23 +262,28 @@ function planHelperPrimitives(data: CableTrayData, reasons: Map<string, number>)
   const bStart = add(basis.start, scale(basis.widthDir, -half));
   const aEnd = add(basis.end, scale(basis.widthDir, half));
   const bEnd = add(basis.end, scale(basis.widthDir, -half));
-  for (const corner of [bEnd, bStart, aStart, aEnd]) out.push(planLine(corner));
+  // Helper outline follows the four closed-rectangle sides in native order.
+  out.push([aEnd, bEnd], [bEnd, bStart], [bStart, aStart], [aStart, aEnd]);
   const segLen = data.segLen;
   if (segLen !== undefined && segLen > 0 && Number.isFinite(segLen) && (data.segShow ?? 0) !== 0) {
-    const segments: Point3[] = [];
+    const segments: Segment[] = [];
     for (let k = 1; k * segLen <= basis.length + 1e-6; k += 1) {
       const at = add(basis.start, scale(basis.dir, k * segLen));
-      segments.push(add(at, scale(basis.widthDir, -half)));
+      segments.push([
+        add(at, scale(basis.widthDir, half)),
+        add(at, scale(basis.widthDir, -half)),
+      ]);
     }
     // The plan pass draws transverse segment curves in both curve passes.
-    for (const endpoint of segments) out.push(planLine(endpoint));
-    for (const endpoint of segments) out.push(planLine(endpoint));
+    for (const item of segments) out.push(item);
+    for (const item of segments) out.push(item);
   }
   return out;
 }
 
 export function cableTrayPrimitives(data: CableTrayData, reasons: Map<string, number>): Primitive[] {
   const out: Primitive[] = [];
+  const storedEdges: Segment[] = [];
   const groups = data.edgeGroups && data.edgeGroups.length > 0
     ? data.edgeGroups
     : (data.items.length > 0 ? [data.items] : []);
@@ -256,12 +296,18 @@ export function cableTrayPrimitives(data: CableTrayData, reasons: Map<string, nu
     for (const group of emitted) {
       for (const points of group) {
         const line = edgeItemLine(points);
-        if (line) out.push(line);
+        if (line) {
+          out.push(line);
+          storedEdges.push([points[0], points[1]]);
+        }
       }
     }
   }
-  if (!hasEdges || style === 2) {
-    out.push(...planHelperPrimitives(data, reasons));
+  const helper = planHelperSegments(data, reasons);
+  if (helper) {
+    for (const [from, to] of helper) {
+      for (const [a, b] of trimAgainstEdges(from, to, storedEdges)) out.push(planSegment(a, b));
+    }
   }
   if (out.length === 0 && data.segment) {
     const { start, end, width } = data.segment;

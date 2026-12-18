@@ -20,7 +20,8 @@ interface ParsedResult { diagnostics: string[]; entities: ParsedEntity[] }
 
 function loadBatch(): ArrayBuffer {
   const lines = fs.readFileSync(framesFile, 'utf8').split('\n').filter(line =>
-    line.startsWith('SYMFRAME TCH_SLAB ') || line.startsWith('SYMFRAME TCH_WALL_PATCH '));
+    line.startsWith('SYMFRAME TCH_SLAB ') || line.startsWith('SYMFRAME TCH_WALL_PATCH ') ||
+    line.startsWith('SYMFRAME TCH_HANDRAIL '));
   assert.ok(lines.length > 0);
   const chunks: Buffer[] = [];
   let recordCount = 0;
@@ -243,18 +244,22 @@ test('real TCH_SLAB 43FB visibility mask filters plan edges and cap triangulatio
   const spatial = parseResult(decodeView(batch, 'spatial'));
   const slabPlan = plan.entities.find(entity => entity.handle === '43fb');
   assert.ok(slabPlan);
-  assert.equal(slabPlan.primitives.length, 4);
+  assert.equal(slabPlan.primitives.length, 5);
   const planSegments = uniqueSegments(slabPlan);
-  assert.equal(planSegments.size, 4);
+  assert.equal(planSegments.size, 5);
   const A = p(59251.13083388863, -55464.107086241245, 0);
   const B = p(59251.130833882286, -57314.10708623612, 0);
   const C = p(62151.130833882286, -57314.10708623612, 0);
   const D = p(62151.13083388223, -55814.10708620795, 0);
   const E = p(60451.13083388202, -55814.10708620818, 0);
   const F = p(60451.130833881994, -55464.107086241245, 0);
+  const B1 = p(59311.13096536888, -57314.10708623612, 0);
+  const E1 = p(60451.130833882, -55524.10708624125, 0);
   assert.ok(hasSegment(planSegments, A, B));
-  assert.ok(hasSegment(planSegments, B, C));
-  assert.ok(hasSegment(planSegments, E, F));
+  assert.ok(hasSegment(planSegments, B1, C));
+  assert.ok(!hasSegment(planSegments, B, B1));
+  assert.ok(hasSegment(planSegments, E, E1));
+  assert.ok(hasSegment(planSegments, E1, F));
   assert.ok(hasSegment(planSegments, F, A));
   assert.ok(!planSegments.has(segmentKey(C, D)));
   assert.ok(!planSegments.has(segmentKey(D, E)));

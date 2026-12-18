@@ -171,16 +171,25 @@ function ofKind(primitives: readonly Primitive[], kind: number): Primitive[] {
   return primitives.filter(primitive => primitive.kind === kind);
 }
 
-test('linear dimension with two spans emits lines, ticks and two texts', () => {
+test('linear dimension with two spans emits definition segments and two texts', () => {
   const reasons = new Map<string, number>();
   const primitives = decodeDimension2(dimensionRecord({ spans: [100, 50] }), reasons);
   assert.ok(primitives);
 
   const lines = ofKind(primitives, 1);
-  // 3 extension lines + 1 dimension line, then 3 ticks as the second segment set.
-  assert.equal(lines.length, 2);
-  assert.equal((lines[0] as { points: unknown[] }).points.length, 8);
-  assert.equal((lines[1] as { points: unknown[] }).points.length, 6);
+  // Per span: two extension lines from the measured points to the dimension
+  // line plus the dimension line itself; no offset, overshoot or tick geometry.
+  assert.equal(lines.length, 1);
+  const points = (lines[0] as { points: Array<{ x: number; y: number; z: number }> }).points;
+  assert.equal(points.length, 12);
+  assert.deepEqual(points[0], { x: 0, y: 0, z: 0 });
+  assert.deepEqual(points[1], { x: 0, y: 2000, z: 0 });
+  assert.deepEqual(points[2], { x: 100, y: 0, z: 0 });
+  assert.deepEqual(points[3], { x: 100, y: 2000, z: 0 });
+  assert.deepEqual(points[4], { x: 0, y: 2000, z: 0 });
+  assert.deepEqual(points[5], { x: 100, y: 2000, z: 0 });
+  assert.deepEqual(points[8], { x: 150, y: 0, z: 0 });
+  assert.deepEqual(points[9], { x: 150, y: 2000, z: 0 });
 
   const texts = ofKind(primitives, 4) as Extract<Primitive, { kind: 4 }>[];
   assert.deepEqual(texts.map(item => item.text), ['100', '50']);
@@ -190,6 +199,7 @@ test('linear dimension with two spans emits lines, ticks and two texts', () => {
     assert.equal(item.attachment, 5);
   }
   assert.equal(reasons.get('vendor.tch.dimension_style_defaults'), 1);
+  assert.equal(reasons.get('vendor.tch.arrow_outline_only'), undefined);
 });
 
 test('override text wins and an explicit text position is honoured', () => {
@@ -207,7 +217,7 @@ test('override text wins and an explicit text position is honoured', () => {
   assert.deepEqual(texts[0].origin, { x: 7, y: 9, z: 0 });
 });
 
-test('arc dimension emits a kind-2 radius arc and degree text', () => {
+test('angular dimension emits center-to-xline definition segments and degree text', () => {
   const reasons = new Map<string, number>();
   const primitives = decodeDimension2(dimensionRecord({
     spans: [Math.PI / 2],
@@ -218,17 +228,21 @@ test('arc dimension emits a kind-2 radius arc and degree text', () => {
   }), reasons);
   assert.ok(primitives);
 
-  const arcs = ofKind(primitives, 2) as Extract<Primitive, { kind: 2 }>[];
-  assert.equal(arcs.length, 1);
-  assert.equal(arcs[0].radius, 200);
-  assert.ok(arcs[0].sweep > 0 && arcs[0].sweep < Math.PI / 2);
+  const lines = ofKind(primitives, 1) as Extract<Primitive, { kind: 1 }>[];
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].points.length, 4);
+  assert.ok(Math.abs(lines[0].points[0].x + 250) < 1e-9);
+  assert.ok(Math.abs(lines[0].points[0].y) < 1e-9);
+  assert.ok(Math.abs(lines[0].points[1].x) < 1e-9);
+  assert.ok(Math.abs(lines[0].points[1].y) < 1e-9);
+  assert.equal(ofKind(primitives, 2).length, 0);
+  assert.equal(ofKind(primitives, 0).length, 0);
 
   const texts = ofKind(primitives, 4) as Extract<Primitive, { kind: 4 }>[];
   assert.equal(texts.length, 1);
   assert.equal(texts[0].text, '90.00\u00b0');
-  // Two filled arrow heads become closed outlines.
-  assert.equal(ofKind(primitives, 0).length, 2);
-  assert.ok((reasons.get('vendor.tch.arrow_outline_only') ?? 0) >= 2);
+  assert.equal(reasons.get('vendor.tch.dimension_style_defaults'), 1);
+  assert.equal(reasons.get('vendor.tch.arrow_outline_only'), undefined);
 });
 
 test('axis label emits per-axis lines, two circles and two labels, mode can hide one end', () => {

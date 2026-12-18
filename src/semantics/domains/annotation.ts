@@ -520,7 +520,7 @@ export function drawingNameSemantics(record: VendorRecord, reasons: Map<string, 
   return {
     status: 'ok', units: scaleUnits(data.scale),
     params: {
-      x: data.x, y: data.y, name: data.name, scaleText: data.scaleText,
+      x: data.x, y: data.y, z: data.z, name: data.name, scaleText: data.scaleText,
       nameHeight: data.nameHeight, scaleHeight: data.scaleHeight,
       lineWidth: data.lineWidth, gap: data.gap, showScale: data.showScale,
       lineMode: data.lineMode, color: data.color,
@@ -540,6 +540,7 @@ export function drawingNameFromRow(row: SemanticsRow): DrawingNameData | null {
       lineWidth === null || gap === null || lineMode === null || color === null) return null;
   return {
     scale: unitScale(row.units), x, y,
+    z: numberFrom(params.z) ?? 0,
     name: typeof params.name === 'string' ? params.name : '',
     scaleText: typeof params.scaleText === 'string' ? params.scaleText : '',
     nameHeight, scaleHeight, lineWidth, gap, showScale: params.showScale === true,

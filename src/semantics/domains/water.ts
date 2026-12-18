@@ -9,7 +9,7 @@ import type { BlockPlacement, PipeData } from '../../entities/water/pipe.ts';
 import { parsePipeLabel } from '../../entities/water/pipelabel.ts';
 import type { PipeLabelData } from '../../entities/water/pipelabel.ts';
 import { parsePipeMultDim } from '../../entities/water/pipemultdim.ts';
-import type { PipeMultDimData } from '../../entities/water/pipemultdim.ts';
+import type { PipeMultDimData, PipeMultDimPipe } from '../../entities/water/pipemultdim.ts';
 import { parsePipeText } from '../../entities/water/pipetext.ts';
 import type { PipeTextData } from '../../entities/water/pipetext.ts';
 import { parsePool } from '../../entities/water/pool.ts';
@@ -90,8 +90,14 @@ export function trenchSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { start: pointJson(data.start), end: pointJson(data.end), width: data.width },
-    refs: [], base: 4, classVersion: data.version,
+    params: {
+      start: pointJson(data.start), end: pointJson(data.end), width: data.width,
+      depth: data.depth ?? 0, canalType: data.canalType ?? 0,
+      lineWidth: data.lineWidth ?? 0, bracketMode: data.bracketMode ?? 0,
+      bracketLength: data.bracketLength ?? 0, bracketSpacing: data.bracketSpacing ?? 0,
+      bracketLineWidth: data.bracketLineWidth ?? 0,
+    },
+    refs: [], base: 6, classVersion: data.version,
   };
 }
 
@@ -102,7 +108,16 @@ export function trenchFromRow(row: SemanticsRow): TrenchData | null {
   const end = pointFrom(params.end);
   const width = numberFrom(params.width);
   if (!start || !end || width === null) return null;
-  return { start, end, width, version: 1, scale: unitScale(row.units) };
+  return {
+    start, end, width, version: 1, scale: unitScale(row.units),
+    depth: numberFrom(params.depth) ?? undefined,
+    canalType: integerFrom(params.canalType) ?? undefined,
+    lineWidth: numberFrom(params.lineWidth) ?? undefined,
+    bracketMode: integerFrom(params.bracketMode) ?? undefined,
+    bracketLength: numberFrom(params.bracketLength) ?? undefined,
+    bracketSpacing: numberFrom(params.bracketSpacing) ?? undefined,
+    bracketLineWidth: numberFrom(params.bracketLineWidth) ?? undefined,
+  };
 }
 
 
@@ -197,14 +212,27 @@ export function pipeMultDimSemantics(
 ): ExtractedParams | null {
   const data = parsePipeMultDim(record, reasons);
   if (!data) return null;
+  const pipe = data.pipe;
+  const refs = data.pipeHandle !== undefined && data.pipeHandle !== 0n
+    ? [{ role: 'pipe', handle: handleHex(data.pipeHandle), kind: 'entity' as const }]
+    : [];
   return {
     status: 'ok', units: scaleUnits(data.scale),
     params: {
       p1: pointJson({ x: data.p1.x, y: data.p1.y, z: 0 }),
       p2: pointJson({ x: data.p2.x, y: data.p2.y, z: 0 }),
       label: data.label,
+      textHeight: data.textHeight ?? 2.5,
+      lineLength: data.lineLength ?? 0,
+      pipe: pipe ? {
+        labelPrefix: pipe.labelPrefix,
+        labelSuffix: pipe.labelSuffix,
+        diameter: pipe.diameter,
+        slope: pipe.slope,
+        length: pipe.length,
+      } : null,
     },
-    refs: [], base: 4, classVersion: data.version,
+    refs, base: 4, classVersion: data.version,
   };
 }
 
@@ -214,10 +242,29 @@ export function pipeMultDimFromRow(row: SemanticsRow): PipeMultDimData | null {
   const p1 = pointFrom(params.p1);
   const p2 = pointFrom(params.p2);
   if (!p1 || !p2) return null;
+  const textHeight = numberFrom(params.textHeight);
+  const lineLength = numberFrom(params.lineLength);
+  let pipe: PipeMultDimPipe | undefined;
+  if (params.pipe && typeof params.pipe === 'object') {
+    const raw = params.pipe as Record<string, unknown>;
+    const diameter = numberFrom(raw.diameter);
+    const slope = numberFrom(raw.slope);
+    const length = numberFrom(raw.length);
+    if (diameter !== null && slope !== null && length !== null) {
+      pipe = {
+        labelPrefix: typeof raw.labelPrefix === 'string' ? raw.labelPrefix : '',
+        labelSuffix: typeof raw.labelSuffix === 'string' ? raw.labelSuffix : '',
+        diameter, slope, length,
+      };
+    }
+  }
+  const pipeHandle = refHandle(row.refs, 'pipe');
   return {
     p1: { x: p1.x, y: p1.y }, p2: { x: p2.x, y: p2.y },
     label: typeof params.label === 'string' ? params.label : '',
     version: 1, scale: unitScale(row.units),
+    textHeight: textHeight ?? 2.5, lineLength: lineLength ?? 0,
+    pipeHandle, pipe,
   };
 }
 

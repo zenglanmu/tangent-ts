@@ -229,6 +229,7 @@ export interface DrawingNameData {
   scale: number;
   x: number;
   y: number;
+  z: number;
   name: string;
   scaleText: string;
   nameHeight: number;
@@ -257,7 +258,7 @@ export function parseDrawingName(
   }
   let x = main.readBitDouble();
   let y = main.readBitDouble();
-  main.readBitDouble();
+  let z = main.readBitDouble();
   const name = classText.next();
   const scaleText = classText.next();
   main.readBitDouble();
@@ -271,7 +272,7 @@ export function parseDrawingName(
   if (version >= 2) {
     x = main.readBitDouble();
     y = main.readBitDouble();
-    main.readBitDouble();
+    z = main.readBitDouble();
   }
 
   if (main.remaining !== 0) {
@@ -305,6 +306,7 @@ export function parseDrawingName(
     scale: base.scale,
     x,
     y,
+    z,
     name,
     scaleText,
     nameHeight,
@@ -323,9 +325,12 @@ export function parseDrawingName(
  * `BuildDrawingName` takes an extent callback, which this plugin has no
  * text-metrics dependency for, so the caller records the approximation.
  */
-function estimateAdvance(value: string, height: number): number {
-  const advance = hasWideChar(value) ? WIDE_HEIGHT * height : height;
-  return advance * charCount(value);
+function drawingNameAdvance(value: string, height: number): number {
+  let width = 0;
+  for (const ch of value) {
+    width += (ch.codePointAt(0)! >= 0x80 ? 0.756478167502429 : 1) * height;
+  }
+  return width;
 }
 
 export function buildDrawingName(data: DrawingNameData, reasons: Map<string, number>): Primitive[] {
@@ -334,43 +339,39 @@ export function buildDrawingName(data: DrawingNameData, reasons: Map<string, num
   const h1 = data.nameHeight * s;
   const h2 = data.scaleHeight * s;
   const line = data.lineWidth * s;
-  const a1 = hasWideChar(data.name) ? WIDE_HEIGHT * h1 : h1;
-  const a2 = hasWideChar(data.scaleText) ? WIDE_HEIGHT * h2 : h2;
   const scale = data.showScale && data.scaleText !== '';
   const name = stripToggles(data.name);
   const scaleText = stripToggles(data.scaleText);
-  const w1 = estimateAdvance(name, h1);
-  const w2 = scale ? estimateAdvance(scaleText, h2) : 0;
-  const total = scale
-    ? w1 + data.gap * h1 + w2 + (data.lineMode === 0 ? 0.2 * h2 : 0)
+  const w1 = drawingNameAdvance(name, h1);
+  const w2 = scale ? drawingNameAdvance(scaleText, h2) : 0;
+  const gap = data.gap * h1;
+  const lineLength = scale && data.lineMode === 0
+    ? w1 + gap + w2 + 0.2 * h2
     : w1 + 0.2 * h1;
-  const left = data.x - total / 2;
+  const z = Number.isFinite(data.z) ? data.z : 0;
 
-  if (hasVisibleText(name) && a1 > 0) {
-    primitives.push(text(left, data.y + a1 / 2, 0, a1, 0, name, ATTACH_MIDDLE_LEFT));
+  if (hasVisibleText(name) && h1 > 0) {
+    primitives.push(text(data.x, data.y, z, h1, 0, name, ATTACH_BOTTOM_LEFT));
     add(reasons, 'vendor.tch.drawingname_text_width_estimate', 1);
   }
-  if (scale && hasVisibleText(scaleText) && a2 > 0) {
+  if (scale && hasVisibleText(scaleText) && h2 > 0) {
     primitives.push(text(
-      left + w1 + data.gap * h1,
-      data.y + a2 / 2,
-      0,
-      a2,
+      data.x + w1 + gap,
+      data.y,
+      z,
+      h2,
       0,
       scaleText,
-      ATTACH_MIDDLE_LEFT,
+      ATTACH_BOTTOM_LEFT,
     ));
   }
 
   // `extent(...).Bottom` is 0 for the deterministic non-TrueType approximation.
   const y = data.y - 2 * line;
-  const length = data.lineMode === 0 && scale
-    ? w1 + data.gap * h1 + w2 + 0.2 * h2
-    : w1 + 0.2 * h1;
-  primitives.push({ kind: 1, points: [point(left, y), point(left + length, y)] });
+  primitives.push({ kind: 1, points: [point(data.x, y), point(data.x + lineLength, y)] });
   if (data.lineMode === 0) {
     const y2 = y - 1.4 * s;
-    primitives.push({ kind: 1, points: [point(left, y2), point(left + length, y2)] });
+    primitives.push({ kind: 1, points: [point(data.x, y2), point(data.x + lineLength, y2)] });
   }
   return primitives;
 }

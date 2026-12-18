@@ -307,22 +307,67 @@ export function eFittingTee2dPoints(
   return [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9];
 }
 
+function teeStyle2LinePairs(
+  data: EFittingData,
+  reasons: Map<string, number>,
+): Array<[Point3, Point3]> | null {
+  if ((data.corner ?? 0) !== 2) {
+    bump(reasons, 'vendor.tch.efitting_2d_tee_pending');
+    return null;
+  }
+  const plan = teeCorePlan(data, reasons);
+  if (!plan) return null;
+  const [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9] = plan.points;
+  const halfMain = plan.length1 / 2;
+  const halfBody = plan.body / 2;
+  const cut = plan.inset + plan.body * Math.tan(Math.PI / 8);
+  const bevel = {
+    x: data.mid.x + plan.u.x * (halfMain - cut) + plan.v.x * (-halfBody),
+    y: data.mid.y + plan.u.y * (halfMain - cut) + plan.v.y * (-halfBody),
+    z: 0,
+  };
+  return [
+    [p4, p5],
+    [p0, p1],
+    [bevel, p0],
+    [p0, p1],
+    [p1, p2],
+    [p2, p3],
+    [p3, p4],
+    [p4, p5],
+    [p5, p6],
+    [p9, bevel],
+    [p6, p7],
+    [p7, p8],
+    [p8, p9],
+  ];
+}
+
+function closedLoopPrimitives(points: Point3[]): Primitive[] {
+  if (points.length < 2) return [];
+  return points.map((point, index) => ({
+    kind: 0,
+    points: [points[(index + points.length - 1) % points.length], point],
+  }) as Primitive);
+}
+
 export function eFittingPrimitives(data: EFittingData, reasons: Map<string, number>): Primitive[] {
   if (data.native) {
     if (data.runtime === 2 && data.elbow === 1) {
       const points = eFittingElbow2dPoints(data, reasons);
-      if (points) {
-        const origin: Point3 = { x: 0, y: 0, z: 0 };
-        return points.map(point => ({ kind: 0, points: [origin, point] }) as Primitive);
-      }
+      if (points) return closedLoopPrimitives(points);
       return [];
     }
     if (data.tee === 1 || data.runtime === 5) {
-      const points = eFittingTee2dPoints(data, reasons);
-      if (points) {
-        const origin: Point3 = { x: 0, y: 0, z: 0 };
-        return points.map(point => ({ kind: 0, points: [origin, point] }) as Primitive);
+      if ((data.style ?? 0) === 2) {
+        const pairs = teeStyle2LinePairs(data, reasons);
+        if (pairs) {
+          return pairs.map(([from, to]) => ({ kind: 0, points: [from, to] }) as Primitive);
+        }
+        return [];
       }
+      const points = eFittingTee2dPoints(data, reasons);
+      if (points) return closedLoopPrimitives(points);
       return [];
     }
     bump(reasons, 'vendor.tch.efitting_2d_runtime_pending');

@@ -58,6 +58,8 @@ import {
 } from './view.ts';
 import { spaceSpatialPrimitives } from '../entities/architecture/space.ts';
 import { pipe3dSegments, pipeFittingSpatialSegments } from '../entities/water/pipe.ts';
+import { trenchSpatialPrimitives } from '../entities/water/trench.ts';
+import { buildHvacEquipment, hvacEquipmentBoxFaces } from '../entities/hvac/hvac.ts';
 import { flangeViewSegments } from '../entities/water/flange.ts';
 import { eEquipment3dPrimitives } from '../entities/electric/eequipment.ts';
 import { eFitting3dPrimitives } from '../entities/electric/efit.ts';
@@ -1036,11 +1038,20 @@ export function renderSpatial(model: Model): SpatialResult {
     push(stair.handle, { kind: 1, points });
   }
   for (const trench of model.trenches ?? []) {
+    const faces = trenchSpatialPrimitives(trench.data);
+    if (faces.length > 0) {
+      for (const primitive of faces) push(trench.handle, primitive);
+      continue;
+    }
     const segments = trenchViewSegments(trench.data);
     if (segments.length === 0) continue;
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(trench.handle, { kind: 1, points });
+  }
+  for (const equipment of model.hvacEquipments ?? []) {
+    for (const primitive of buildHvacEquipment(equipment.data)) push(equipment.handle, primitive);
+    for (const primitive of hvacEquipmentBoxFaces(equipment.data)) push(equipment.handle, primitive);
   }
   for (const pool of model.pools ?? []) {
     const segments = poolViewSegments(pool.data);

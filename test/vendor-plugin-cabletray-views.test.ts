@@ -1,5 +1,5 @@
 // Cable tray plan and spatial geometry regressions from real fixture frames.
-// Coordinates pin the world-space tray body and the origin-anchored plan edges.
+// Coordinates pin the world-space tray body and true neutralized plan segments.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -106,91 +106,102 @@ function segment(a: Point, b: Point): string {
   return [...set][0];
 }
 
-function planEndpoints(frame: ArrayBuffer): Point[] {
+function planPairs(frame: ArrayBuffer): Array<[Point, Point]> {
   const decoded = readResult(decode(frame));
   return decoded.primitives.map(primitive => {
     assert.equal(primitive.kind, 0);
     assert.equal(primitive.points?.length, 2);
-    const [from, to] = primitive.points!;
-    assert.deepEqual(from, { x: 0, y: 0, z: 0 });
-    return to;
+    return primitive.points! as [Point, Point];
   });
 }
 
 function planKeys(frame: ArrayBuffer): Set<string> {
   const set = new Set<string>();
-  for (const to of planEndpoints(frame)) addSegment(set, { x: 0, y: 0, z: 0 }, to);
+  for (const [from, to] of planPairs(frame)) addSegment(set, from, to);
   return set;
 }
 
-test('cable tray plan draws origin-anchored outline and engine partition lines', () => {
+test('cable tray plan draws true outline and engine partition segments', () => {
   const mep = frameFor('mep.frames.txt', 'TCH_CABLETRY', '5ee8');
   const mepDecoded = readResult(decode(mep));
   assert.equal(mepDecoded.primitives.length, 4);
   assert.deepEqual(mepDecoded.primitives[0].points, [
-    { x: 0, y: 0, z: 0 },
+    { x: 211850.45401371998, y: 19099.189422473544, z: 0 },
     { x: 212250.45401371998, y: 19099.189422473544, z: 0 },
   ]);
   assert.deepEqual(mepDecoded.primitives[1].points, [
-    { x: 0, y: 0, z: 0 },
+    { x: 212250.45401371998, y: 19099.189422473544, z: 0 },
     { x: 212250.45401371998, y: 1081.7801378665426, z: 0 },
   ]);
   assert.deepEqual(mepDecoded.primitives[2].points, [
-    { x: 0, y: 0, z: 0 },
+    { x: 212250.45401371998, y: 1081.7801378665426, z: 0 },
     { x: 211850.45401371998, y: 1081.7801378665426, z: 0 },
   ]);
   assert.deepEqual(mepDecoded.primitives[3].points, [
-    { x: 0, y: 0, z: 0 },
+    { x: 211850.45401371998, y: 1081.7801378665426, z: 0 },
     { x: 211850.45401371998, y: 19099.189422473544, z: 0 },
   ]);
 
   const ladder = frameFor('electrical.frames.txt', 'TCH_CABLETRY', '28aa');
-  const endpoints = planEndpoints(ladder);
-  assert.equal(endpoints.length, 18);
-  assert.deepEqual(endpoints.slice(0, 4).map(point => [point.x, point.y]), [
-    [9343.617319582052, 106940.76888195582],
-    [9343.617319582052, 92452.87626327961],
-    [8743.617319582052, 92452.87626327961],
-    [8743.617319582052, 106940.76888195582],
+  const pairs = planPairs(ladder);
+  assert.equal(pairs.length, 18);
+  assert.deepEqual(pairs.slice(0, 4).map(([from, to]) => [from.x, from.y, to.x, to.y]), [
+    [8743.617319582052, 106940.76888195582, 9343.617319582052, 106940.76888195582],
+    [9343.617319582052, 106940.76888195582, 9343.617319582052, 92452.87626327961],
+    [9343.617319582052, 92452.87626327961, 8743.617319582052, 92452.87626327961],
+    [8743.617319582052, 92452.87626327961, 8743.617319582052, 106940.76888195582],
   ]);
   for (let index = 0; index < 7; index += 1) {
     const y = 94452.87626327961 + index * 2000;
-    const first = endpoints[4 + index];
-    const second = endpoints[11 + index];
-    assert.deepEqual(first, { x: 9343.617319582052, y, z: 0 });
+    const first = pairs[4 + index];
+    const second = pairs[11 + index];
+    assert.deepEqual(first, [
+      { x: 8743.617319582052, y, z: 0 },
+      { x: 9343.617319582052, y, z: 0 },
+    ]);
     assert.deepEqual(second, first);
   }
 });
 
-test('cable tray plan keeps stored edge items and style-2 helper curves', () => {
+test('cable tray plan keeps stored edge items and trims helper curves against them', () => {
   const ladder = frameFor('electrical.frames.txt', 'TCH_CABLETRY', '28a8');
   const decoded = readResult(decode(ladder));
   assert.equal(decoded.primitives.length, 13);
-  const endpoints = planEndpoints(ladder);
-  assert.deepEqual(endpoints.slice(0, 5).map(point => [point.x, point.y]), [
-    [29835.847716453201, 86878.525788146799],
-    [34915.055257851491, 86578.525788146799],
-    [30010.345505792611, 86578.525788146799],
-    [32915.055257851491, 86878.525788146799],
-    [30915.055257851491, 86878.525788146799],
+  const pairs = planPairs(ladder);
+  assert.deepEqual(pairs.map(([from, to]) => [
+    Math.round(from.x * 1e4), Math.round(from.y * 1e4),
+    Math.round(to.x * 1e4), Math.round(to.y * 1e4),
+  ]), [
+    [298358477, 865785258, 298358477, 868785258],
+    [349150553, 868785258, 349150553, 865785258],
+    [349150553, 865785258, 300103455, 865785258],
+    [329150553, 865785258, 329150553, 868785258],
+    [309150553, 865785258, 309150553, 868785258],
+    [298358477, 868785258, 298358477, 871785258],
+    [298358477, 871785258, 349150553, 871785258],
+    [349150553, 871785258, 349150553, 868785258],
+    [300103455, 865785258, 298358477, 865785258],
+    [329150553, 868785258, 329150553, 871785258],
+    [309150553, 868785258, 309150553, 871785258],
+    [329150553, 868785258, 329150553, 871785258],
+    [309150553, 868785258, 309150553, 871785258],
   ]);
-  assert.deepEqual(endpoints[5], { x: 29835.847716453201, y: 87178.525788146799, z: 0 });
-  assert.deepEqual(endpoints[6], { x: 34915.055257851491, y: 87178.525788146799, z: 0 });
-  assert.deepEqual(endpoints[8], { x: 29835.847716453201, y: 86578.525788146799, z: 0 });
-  assert.deepEqual(endpoints[9], { x: 32915.055257851491, y: 87178.525788146799, z: 0 });
-  assert.deepEqual(endpoints[10], { x: 30915.055257851491, y: 87178.525788146799, z: 0 });
-  assert.deepEqual(endpoints[11], endpoints[9]);
-  assert.deepEqual(endpoints[12], endpoints[10]);
 
   for (const [handle, count] of [['28a9', 11], ['28b7', 11]] as const) {
     const frame = frameFor('electrical.frames.txt', 'TCH_CABLETRY', handle);
-    assert.equal(planEndpoints(frame).length, count);
+    assert.equal(planPairs(frame).length, count);
   }
   const tray = frameFor('electrical.frames.txt', 'TCH_CABLETRY', '28a9');
   const keys = planKeys(tray);
   assert.equal(keys.size, 11);
-  assert.ok(keys.has(segment({ x: 0, y: 0, z: 0 }, { x: 9343.617319582052, y: 106940.7698207178, z: 0 })));
-  assert.ok(keys.has(segment({ x: 0, y: 0, z: 0 }, { x: 9343.617319582052, y: 106452.87626327961, z: 0 })));
+  assert.ok(keys.has(segment(
+    { x: 8743.617319582052, y: 106940.7698207178, z: 0 },
+    { x: 9343.617319582052, y: 106940.7698207178, z: 0 },
+  )));
+  assert.ok(keys.has(segment(
+    { x: 8743.617319582052, y: 106452.87626327961, z: 0 },
+    { x: 9343.617319582052, y: 106452.87626327961, z: 0 },
+  )));
 });
 
 test('cable tray spatial emits U-channel faces for styles 0/1', () => {

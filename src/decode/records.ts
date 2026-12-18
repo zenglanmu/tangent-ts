@@ -8,7 +8,8 @@ import { bump, formatCounts } from '../core/diagnostics.ts';
 import { decodeOpening, openingPrimitives } from '../entities/architecture/opening.ts';
 import type { OpeningCut, OpeningData } from '../entities/architecture/opening.ts';
 import { parseWall, wallPrimitives } from '../entities/architecture/wall.ts';
-import type { WallData } from '../entities/architecture/wall.ts';
+import type { WallData, WallPlanColumn, WallPlanContext } from '../entities/architecture/wall.ts';
+import { parseColumn } from '../entities/architecture/column.ts';
 import { flangePlanPrimitives, parseFlange } from '../entities/water/flange.ts';
 import type { FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
 import { buildPipe, parsePipe, parsePipeFitting, parsePipeValve } from '../entities/water/pipe.ts';
@@ -19,6 +20,9 @@ import { parseWellDim, wellDimPrimitives } from '../entities/water/welldim.ts';
 import {
   handRailPrimitives, handrailStairClipLines, parseHandRail,
 } from '../entities/architecture/handrail.ts';
+import { buildLineStair, handrailTraceQuads, parseLineStair } from '../entities/architecture/stair.ts';
+import type { HandrailTraceQuad } from '../entities/architecture/stair.ts';
+import { parseSlab, slabPrimitives } from '../entities/architecture/slab.ts';
 import { MAX_DIAGNOSTICS, RESULT_STATUS_OK, RESULT_STATUS_UNSUPPORTED } from '../abi/constants.ts';
 import { buildResult } from '../abi/result.ts';
 import { DECODERS } from './decoders.ts';
@@ -52,6 +56,18 @@ export function decodeRecords(
   const handrailClips = working.some(record => record.className === 'TCH_HANDRAIL')
     ? handrailStairClipLines(working)
     : [];
+  const handrailTraces: HandrailTraceQuad[] = [];
+  if (working.some(record => record.className === 'TCH_HANDRAIL')) {
+    for (const record of working) {
+      if (record.className !== 'TCH_HANDRAIL') continue;
+      try {
+        const rail = parseHandRail(record, new Map());
+        if (rail) handrailTraces.push(...handrailTraceQuads(rail));
+      } catch {
+        // Invalid handrails are reported by their own decoder in phase 2.
+      }
+    }
+  }
   for (const record of working) {
     if (record.className === 'TCH_WALL') wallHandles.add(record.handle);
   }
@@ -123,6 +139,22 @@ export function decodeRecords(
   }
   const flangeContext: FlangeViewContext = { pipes: flangePipes };
 
+  // Wall plan join/column clipping needs the outlines of the connected
+  // columns and the decoded neighbor walls.
+  const wallColumns = new Map<bigint, WallPlanColumn>();
+  if (wallByHandle.size > 0) {
+    for (const record of working) {
+      if (record.className !== 'TCH_COLUMN') continue;
+      try {
+        const column = parseColumn(record, new Map());
+        if (column) wallColumns.set(record.handle, { vertices: column.vertices });
+      } catch {
+        // Invalid columns are reported by their own decoder in phase 2.
+      }
+    }
+  }
+  const wallPlanContext: WallPlanContext = { walls: wallByHandle, columns: wallColumns };
+
   // Well dimensions print the two elevation fields of their attached well.
   const wellsByHandle = new Map<bigint, WellData>();
   if (working.some(record => record.className === 'TCH_WELLDIM')) {
@@ -190,7 +222,8 @@ export function decodeRecords(
           bump(unsupported, 'TCH_WALL');
           continue;
         }
-        primitives = wallPrimitives(data, byWall.get(record.handle) ?? [], reasons);
+        primitives = wallPrimitives(
+          data, byWall.get(record.handle) ?? [], reasons, wallPlanContext);
       } else if (OPENING_CLASSES.has(record.className)) {
         const opening = openingsByRecord.get(record);
         if (!opening) continue;
@@ -220,6 +253,12 @@ export function decodeRecords(
       } else if (record.className === 'TCH_HANDRAIL') {
         const rail = parseHandRail(record, reasons);
         primitives = rail ? handRailPrimitives(rail, reasons, handrailClips) : null;
+      } else if (record.className === 'TCH_LINESTAIR') {
+        const stair = parseLineStair(record, reasons);
+        primitives = stair ? buildLineStair(stair, handrailTraces) : null;
+      } else if (record.className === 'TCH_SLAB') {
+        const slab = parseSlab(record, reasons);
+        primitives = slab ? slabPrimitives(slab, reasons, handrailTraces) : null;
       } else {
         const decoder = DECODERS[record.className];
         if (decoder === undefined) {

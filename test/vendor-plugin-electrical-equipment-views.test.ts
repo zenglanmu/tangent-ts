@@ -201,12 +201,25 @@ test('real elbow fittings emit native plan vertices and style 2 3D prisms', () =
     assert.equal(endpoint?.z, 0);
     assert.deepEqual(endpoint && { x: endpoint.x, y: endpoint.y, z: endpoint.z }, endpoint);
   }
+  const firstNeutral = elbow.entities[0].primitives[0];
+  assert.equal(firstNeutral.kind, 0);
+  if (firstNeutral.kind === 0) {
+    assert.ok(Math.abs(firstNeutral.points[0].x - 14565.055258) < 1e-5);
+    assert.ok(Math.abs(firstNeutral.points[0].y - 113813.840088) < 1e-5);
+  }
   const spatial = readResultFrame(decodeView(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '28cb'), 'spatial'));
   assert.equal(spatial.entities[0].primitives.length, 48);
   assert.ok(!spatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
 
   const mepElbow = readResultFrame(decode(frameBytes('mep.frames.txt', 'TCH_EFITTING', '5eef')));
   assert.equal(mepElbow.entities[0].primitives.length, 7);
+  const mepFirst = mepElbow.entities[0].primitives[0];
+  assert.equal(mepFirst.kind, 0);
+  if (mepFirst.kind === 0) {
+    assert.ok(Math.abs(mepFirst.points[0].x - 212550.454014) < 1e-5);
+    assert.ok(Math.abs(mepFirst.points[0].y - 19799.189422) < 1e-5);
+    assert.ok(Math.abs(mepFirst.points[1].x - 211850.454014) < 1e-5);
+  }
   const mepEnd = mepElbow.entities[0].primitives[6];
   assert.equal(mepEnd.kind, 0);
   if (mepEnd.kind === 0) {

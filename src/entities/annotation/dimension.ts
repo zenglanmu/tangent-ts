@@ -239,9 +239,6 @@ function decodeDimensionData(
 export function buildDimension(data: DimensionData, reasons: Map<string, number>): Primitive[] {
   const primitives: Primitive[] = [];
   const scale = data.scale;
-  const exo = STYLE.extOffset * scale;
-  const exe = STYLE.extExtension * scale;
-  const asz = STYLE.arrowSize * scale;
   const ux = Math.cos(data.angle);
   const uy = Math.sin(data.angle);
   const nx = -uy;
@@ -249,7 +246,6 @@ export function buildDimension(data: DimensionData, reasons: Map<string, number>
 
   if (!isArc(data)) {
     const off = data.offset * scale;
-    const side = off < 0 ? -1 : 1;
     const stations = [0];
     for (const span of data.spans) stations.push(stations[stations.length - 1] + span);
     const at = (t: number, o: number): Point3 => point(
@@ -258,22 +254,21 @@ export function buildDimension(data: DimensionData, reasons: Map<string, number>
     );
 
     const lines: (readonly [Point3, Point3])[] = [];
-    const ticks: (readonly [Point3, Point3])[] = [];
-    for (const t of stations) {
-      lines.push([at(t, side * exo), at(t, off + side * exe)]);
-      const center = at(t, off);
-      const hx = (ux + nx) * asz / 2;
-      const hy = (uy + ny) * asz / 2;
-      ticks.push([
-        point(center.x + hx, center.y + hy),
-        point(center.x - hx, center.y - hy),
-      ]);
+    for (let index = 0; index < data.spans.length; index += 1) {
+      const start = stations[index];
+      const end = stations[index + 1];
+      lines.push([at(start, 0), at(start, off)]);
+      lines.push([at(end, 0), at(end, off)]);
+      lines.push([at(start, off), at(end, off)]);
     }
-    lines.push([at(0, off), at(stations[stations.length - 1], off)]);
+    if (data.spans.length === 0) {
+      // No measured span: keep the station extension line only. The end
+      // station coincides with the start, so there is no dimension line.
+      lines.push([at(0, 0), at(0, off)]);
+      bump(reasons, 'vendor.tch.dimension_zero_span_pending');
+    }
     const linePrimitive = segmentPrimitive(lines);
     if (linePrimitive) primitives.push(linePrimitive);
-    const tickPrimitive = segmentPrimitive(ticks);
-    if (tickPrimitive) primitives.push(tickPrimitive);
 
     const { rotation, flipped } = upright(data.angle);
     const up = flipped ? -1 : 1;
@@ -302,7 +297,6 @@ export function buildDimension(data: DimensionData, reasons: Map<string, number>
     data.position.y + ny * data.measuredRadius,
   );
   const radius = data.arcRadius;
-  const dir = radius < data.measuredRadius ? -1 : 1;
   const angles = [data.angle - Math.PI / 2];
   for (const span of data.spans) angles.push(angles[angles.length - 1] + span);
   const polar = (angle: number, r: number): Point3 => point(
@@ -311,43 +305,17 @@ export function buildDimension(data: DimensionData, reasons: Map<string, number>
   );
 
   const lines: (readonly [Point3, Point3])[] = [];
-  for (const angle of angles) {
-    lines.push([
-      polar(angle, data.measuredRadius + dir * exo),
-      polar(angle, radius + dir * exe),
-    ]);
+  for (let index = 0; index < data.spans.length; index += 1) {
+    lines.push([center, polar(angles[index], data.measuredRadius)]);
+    lines.push([center, polar(angles[index + 1], data.measuredRadius)]);
   }
   const linePrimitive = segmentPrimitive(lines);
   if (linePrimitive) primitives.push(linePrimitive);
 
-  const delta = asz < 2 * radius ? 2 * Math.asin(asz / (2 * radius)) : 0;
   const height = STYLE.textHeight * 0.85 * scale;
   for (let index = 0; index < data.spans.length; index += 1) {
     const a0 = angles[index];
     const a1 = angles[index + 1];
-    primitives.push({
-      kind: 2,
-      cx: center.x,
-      cy: center.y,
-      cz: 0,
-      radius,
-      startAngle: a0 + delta,
-      sweep: (a1 - delta) - (a0 + delta),
-    });
-    for (const [tip, toward] of [[a0, a0 + delta], [a1, a1 - delta]] as const) {
-      const t = polar(tip, radius);
-      const b = polar(toward, radius);
-      const length = Math.hypot(b.x - t.x, b.y - t.y);
-      if (!(length > 0)) continue;
-      const px = -(b.y - t.y) / length * asz / 6;
-      const py = (b.x - t.x) / length * asz / 6;
-      primitives.push(triangle(
-        point(b.x + px, b.y + py),
-        point(b.x - px, b.y - py),
-        t,
-        reasons,
-      ));
-    }
     const mid = (a0 + a1) / 2;
     const rotation = mid + Math.PI / 2;
     const { flipped } = upright(rotation);

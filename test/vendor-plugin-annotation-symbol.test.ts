@@ -258,18 +258,18 @@ test('drawing name decodes the centered name and single underline', () => {
   // h1 = 2.5 * 100 = 250, advance = h1 per ASCII char => width 500.
   assert.deepEqual(ofKind(primitives, 4), [{
     kind: 4,
-    origin: { x: -175, y: 325, z: 0 }, // left = 100 - (500 + 0.2*250)/2
+    origin: { x: 100, y: 200, z: 0 },
     height: 250,
     rotation: 0,
     wrapWidth: 0,
-    attachment: 4,
+    attachment: 7,
     text: 'AB',
   }]);
   assert.deepEqual(ofKind(primitives, 1), [{
     kind: 1,
     points: [
-      { x: -175, y: 100, z: 0 }, // y - 2 * line, line = 0.5 * 100
-      { x: 375, y: 100, z: 0 },
+      { x: 100, y: 100, z: 0 },
+      { x: 650, y: 100, z: 0 },
     ],
   }]);
 });
@@ -290,11 +290,11 @@ test('drawing name mode 0 adds the second underline and the scale text', () => {
   assert.equal(texts.length, 2);
   assert.deepEqual(texts[1], {
     kind: 4,
-    origin: { x: 5, y: 300, z: 0 }, // left + nameWidth + gap*h1, y + a2/2
+    origin: { x: 750, y: 200, z: 0 },
     height: 200, // 2 * 100
     rotation: 0,
     wrapWidth: 0,
-    attachment: 4,
+    attachment: 7,
     text: '1:50',
   });
   const underlines = ofKind(primitives, 1);
@@ -302,15 +302,15 @@ test('drawing name mode 0 adds the second underline and the scale text', () => {
   assert.deepEqual(underlines[0], {
     kind: 1,
     points: [
-      { x: -645, y: 100, z: 0 },
-      { x: 845, y: 100, z: 0 },
+      { x: 100, y: 100, z: 0 },
+      { x: 1590, y: 100, z: 0 },
     ],
   });
   assert.deepEqual(underlines[1], {
     kind: 1,
     points: [
-      { x: -645, y: -40, z: 0 }, // y - 1.4 * scale
-      { x: 845, y: -40, z: 0 },
+      { x: 100, y: -40, z: 0 },
+      { x: 1590, y: -40, z: 0 },
     ],
   });
 });

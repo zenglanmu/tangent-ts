@@ -1,5 +1,5 @@
 // Real-drawing geometry regressions for TCH_WALL: legacy body tail fields,
-// side widths and joins, opening face edges and 3D side-face triangulation.
+// handle slots, side widths/joins, neutral plan clipping and 3D face edges.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +41,8 @@ function frameRecord(sample: string, handle: string): VendorRecord {
 function loadBatch(sample: string): ArrayBuffer {
   const file = path.join(framesDir, `${sample}.frames.txt`);
   const lines = fs.readFileSync(file, 'utf8').split('\n').filter(line =>
-    line.startsWith('SYMFRAME TCH_WALL ') || line.startsWith('SYMFRAME TCH_OPENING '));
+    line.startsWith('SYMFRAME TCH_WALL ') || line.startsWith('SYMFRAME TCH_OPENING ') ||
+    line.startsWith('SYMFRAME TCH_COLUMN '));
   assert.ok(lines.length > 0);
   const chunks: Buffer[] = [];
   let recordCount = 0;
@@ -173,6 +174,12 @@ test('legacy real wall records keep widths, joins, kind and opening count', () =
   assert.equal(end.material, 40);
   close(end.insulation, 80, 'insulation');
   assert.deepEqual(end.joins.map(value => Math.round(value)), [0, 300, 0, 300]);
+  assert.equal(end.handles?.startColumn, 0x3185n);
+  assert.equal(end.handles?.endColumn, 0x3184n);
+  assert.equal(end.handles?.leftStart, 0x31c2n);
+  assert.equal(end.handles?.rightStart, 0x31c2n);
+  assert.equal(end.handles?.leftEnd, 0x31a6n);
+  assert.equal(end.handles?.rightEnd, 0x31c6n);
 
   const corner = parseWall(frameRecord('circletext', '31aa'), new Map());
   assert.ok(corner);
@@ -218,22 +225,54 @@ test('real wall spatial unique edges match the reference face edge sets', () => 
     { x: 131560.9631, y: 123062.5607, z: 2400 }));
 });
 
-test('real wall plan keeps trimmed face outlines and reports unverified triangulation branches', () => {
+test('real wall plan matches neutral native outlines, joins and caps', () => {
   const circlePlan = parseResult(decode(loadBatch('circletext')));
   const plan = circlePlan.entities.find(entity => entity.handle === '31a2');
   assert.ok(plan);
   assert.equal(plan.primitives.length, 1);
   assert.equal(plan.primitives[0].kind, 1);
   const planSegments = uniqueSegments(plan);
-  assert.equal(planSegments.size, 16);
+  assert.equal(planSegments.size, 14);
   assert.ok(hasSegment(planSegments,
     { x: 96042.7526, y: -111228.2803, z: 0 },
     { x: 95440.9501, y: -111228.2803, z: 0 }));
   assert.ok(hasSegment(planSegments,
     { x: 96042.7526, y: -110988.2803, z: 0 },
     { x: 95440.9501, y: -110988.2803, z: 0 }));
-  assert.ok(circlePlan.diagnostics.includes(
-    'vendor.tch.wall_plan_native_side_pending: 163'));
+  assert.ok(!hasSegment(planSegments,
+    { x: 96042.7526, y: -111228.2803, z: 0 },
+    { x: 96042.7526, y: -110988.2803, z: 0 }));
+  assert.ok(!circlePlan.diagnostics.some(
+    line => line.includes('wall_plan_native_side_pending')));
+  for (const [handle, count] of [['31a2', 14], ['31a6', 14], ['31aa', 6]] as const) {
+    assert.equal(
+      uniqueSegments(circlePlan.entities.find(entity => entity.handle === handle)).size,
+      count, `circletext plan ${handle}`);
+  }
+
+  const mepPlan = parseResult(decode(loadBatch('mep')));
+  for (const [handle, count] of [['18a9', 10], ['18ab', 2], ['18ac', 10]] as const) {
+    assert.equal(
+      uniqueSegments(mepPlan.entities.find(entity => entity.handle === handle)).size,
+      count, `mep plan ${handle}`);
+  }
+  const electricalPlan = parseResult(decode(loadBatch('electrical')));
+  for (const [handle, count] of [['854a', 6], ['854b', 2], ['854c', 3], ['854d', 2]] as const) {
+    assert.equal(
+      uniqueSegments(electricalPlan.entities.find(entity => entity.handle === handle)).size,
+      count, `electrical plan ${handle}`);
+  }
+  const wall854c = uniqueSegments(
+    electricalPlan.entities.find(entity => entity.handle === '854c'));
+  assert.ok(hasSegment(wall854c,
+    { x: 193979.0474, y: 70312.5607, z: 0 },
+    { x: 193859.0474, y: 70312.5607, z: 0 }));
+  assert.ok(hasSegment(wall854c,
+    { x: 193259.0474, y: 70312.5607, z: 0 },
+    { x: 189859.0474, y: 70312.5607, z: 0 }));
+  assert.ok(!hasSegment(wall854c,
+    { x: 193259.0474, y: 70312.5607, z: 0 },
+    { x: 193259.0474, y: 70552.5607, z: 0 }));
 
   const circle = parseResult(decodeView(loadBatch('circletext'), 'spatial'));
   assert.ok(circle.diagnostics.includes(

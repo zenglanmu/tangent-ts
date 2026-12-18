@@ -1,18 +1,15 @@
 // `TCH_COORD`: coordinate symbol (TDbSymbCoord).
 //
-// Base `TDbSymbWithText`: style handle → text height → (v>1) second height/style
-// → (v>2) attachment.
-// Class fields (version 1…6):
-//   byte → byte → point2d → point2d → (v>1) point2d turn point
-//   → (v>2) byte → (v>3) double → (v>4) double
-//   → (v>5) byte → point2d label position → string label.
-//
-// The leader (first two points) and the label are drawn; all values persist.
-
+// Base symbol-with-text fields, then two flag bytes, raw 2D leader points,
+// turn point (version > 1), optional flags/values and label fields. The native
+// drawing emits one leader segment, the axis-parallel base line and the two
+// X/Y coordinate labels derived from the stored grid point.
 import { MAX_POINT_ABS } from '../../core/bit-reader.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
 import { bump } from '../../core/diagnostics.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
+
+const COORD_CHAR_ADVANCE = 0.5233807439696367;
 
 export interface CoordData {
   version: number;
@@ -46,7 +43,6 @@ export function parseCoord(record: VendorRecord, reasons: Map<string, number>): 
   const textHeight = main.readBitDouble();
   if (baseVersion > 1) main.readBitDouble();
   const attachment = baseVersion > 2 ? main.readBitShort() : 7;
-
   const version = main.readByte();
   if (version >= 7) {
     bump(reasons, 'vendor.tch.coord_cipher_unsupported');
@@ -56,28 +52,23 @@ export function parseCoord(record: VendorRecord, reasons: Map<string, number>): 
     bump(reasons, 'vendor.tch.coord_unsupported_version');
     return null;
   }
-  const flags: [number, number] = [main.readByte(), main.readByte()];
-  const first = { x: main.readBitDouble(), y: main.readBitDouble() };
-  const second = { x: main.readBitDouble(), y: main.readBitDouble() };
-  const turn = version > 1
-    ? { x: main.readBitDouble(), y: main.readBitDouble() }
-    : null;
-  if (version > 2) main.readByte();
-  const values: number[] = [];
-  if (version > 3) values.push(main.readBitDouble());
-  if (version > 4) values.push(main.readBitDouble());
-  let labelPosition: { x: number; y: number } | null = null;
-  let label = '';
-  if (version > 5) {
-    main.readByte();
-    labelPosition = { x: main.readBitDouble(), y: main.readBitDouble() };
-    try {
-      if (streams.text.reader.remaining >= 8) label = streams.text.next();
-    } catch {
-      bump(reasons, 'vendor.tch.coord_text');
-    }
+  if (version > 3) {
+    bump(reasons, 'vendor.tch.coord_version_pending');
+    return null;
   }
-  if (![textHeight, first.x, first.y, second.x, second.y, ...values].every(
+  const flags: [number, number] = [main.readByte(), main.readByte()];
+  const first = { x: main.readRawDouble(), y: main.readRawDouble() };
+  const second = { x: main.readRawDouble(), y: main.readRawDouble() };
+  let turn: { x: number; y: number } | null = null;
+  if (version > 1) turn = { x: main.readRawDouble(), y: main.readRawDouble() };
+  if (version > 2) main.readByte();
+  if (main.remaining !== 0) {
+    bump(reasons, 'vendor.tch.coord_layout');
+    return null;
+  }
+  const values: number[] = [];
+  if (![textHeight, first.x, first.y, second.x, second.y,
+    ...(turn ? [turn.x, turn.y] : [])].every(
     value => Number.isFinite(value) && Math.abs(value) <= MAX_POINT_ABS,
   ) || !(textHeight > 0)) {
     bump(reasons, 'vendor.tch.coord_geometry_invalid');
@@ -85,36 +76,38 @@ export function parseCoord(record: VendorRecord, reasons: Map<string, number>): 
   }
   return {
     version, textHeight, attachment, flags, first, second, turn,
-    values, labelPosition, label, scale,
+    values, labelPosition: null, label: '', scale,
   };
 }
 
+function formatCoord(value: number): string {
+  return Number.isFinite(value) ? value.toFixed(3) : '0.000';
+}
+
 export function coordPrimitives(data: CoordData): Primitive[] {
-  const primitives: Primitive[] = [];
-  if (Math.hypot(data.second.x - data.first.x, data.second.y - data.first.y) > 1e-9) {
-    primitives.push({
-      kind: 1,
-      points: [
-        { x: data.first.x, y: data.first.y, z: 0 },
-        { x: data.second.x, y: data.second.y, z: 0 },
-      ],
-    });
-  }
-  const label = data.label.trim();
-  if (label.length > 0) {
-    primitives.push({
-      kind: 4,
-      origin: {
-        x: data.labelPosition?.x ?? data.second.x,
-        y: data.labelPosition?.y ?? data.second.y,
-        z: 0,
-      },
-      height: data.textHeight,
-      rotation: 0,
-      wrapWidth: 0,
-      attachment: data.attachment >= 1 && data.attachment <= 9 ? data.attachment : 7,
-      text: label,
-    });
-  }
-  return primitives;
+  const s = Number.isFinite(data.scale) && data.scale > 0 ? data.scale : 1;
+  const p1 = { x: data.first.x, y: data.first.y, z: 0 };
+  const p2 = { x: data.second.x, y: data.second.y, z: 0 };
+  const p3 = data.turn ? { x: data.turn.x, y: data.turn.y, z: 0 } : p2;
+  const height = data.textHeight * s;
+  const xLabel = `X=${formatCoord(p2.y)}`;
+  const yLabel = `Y=${formatCoord(p2.x)}`;
+  const width = (value: string): number => [...value].length * COORD_CHAR_ADVANCE * height;
+  const baseLen = 1.2 * Math.max(width(xLabel), width(yLabel));
+  const labelX = p3.x - baseLen;
+  const out: Primitive[] = [
+    { kind: 1, points: [p1, p3] },
+    {
+      kind: 4, text: xLabel,
+      origin: { x: labelX, y: p3.y + 0.3 * height, z: 0 },
+      height, rotation: 0, wrapWidth: 0, attachment: 7,
+    },
+    {
+      kind: 4, text: yLabel,
+      origin: { x: labelX, y: p3.y - 1.3 * height, z: 0 },
+      height, rotation: 0, wrapWidth: 0, attachment: 1,
+    },
+    { kind: 1, points: [p3, { x: labelX, y: p3.y, z: 0 }] },
+  ];
+  return out;
 }

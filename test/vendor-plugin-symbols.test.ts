@@ -85,20 +85,22 @@ test('TCH_COMPOSING draws the label and its leader', () => {
   const text = new BitWriter();
   base(main);
   main.byte(1); // base version
-  main.bitDouble(300); // text height
+  main.bitDouble(3); // text height
   main.byte(1); // class version
   main.byte(2); // type
   main.bitDouble(1);
-  main.bitDouble(0); main.bitDouble(0);
-  main.bitDouble(1000); main.bitDouble(0);
+  main.rawDouble(0); main.rawDouble(0);
+  main.rawDouble(100); main.rawDouble(0);
   writeText(text, '组合标注');
   const record = makeRecord('TCH_COMPOSING', 0xA00n, main, { text });
   const primitives = primitivesOf(buildRecordsFrame(41n, 42n, [record]));
-  assert.equal(primitives.length, 2);
-  assert.equal(primitives[0].kind, 4);
-  assert.equal(primitives[0].text, '组合标注');
-  assert.equal(primitives[1].kind, 1);
-  assert.deepEqual(primitives[1].points[1], { x: 1000, y: 0, z: 0 });
+  assert.equal(primitives.length, 4);
+  const label = primitives.find(item => item.kind === 4);
+  assert.ok(label && label.kind === 4);
+  assert.equal(label.text, '组合标注');
+  const leader = primitives.find(item => item.kind === 0);
+  assert.ok(leader && leader.kind === 0);
+  assert.deepEqual(leader.points[1], { x: 100, y: 0, z: 0 });
 });
 
 test('TCH_SYMMETRY draws the axis between its two points', () => {

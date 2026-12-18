@@ -92,6 +92,39 @@ function fixtureFrame(file: string, className: string, handle: string): ArrayBuf
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 
+function batchFrame(file: string, prefixes: readonly string[]): ArrayBuffer {
+  const path = new URL(`../fixtures/frames/${file}`, import.meta.url);
+  const lines = fs.readFileSync(path, 'utf8').split('\n').filter(line =>
+    prefixes.some(prefix => line.startsWith(prefix)));
+  assert.ok(lines.length > 0);
+  const chunks: Buffer[] = [];
+  let recordCount = 0;
+  let token = 1n;
+  let generation = 1n;
+  for (let index = 0; index < lines.length; index += 1) {
+    const bytes = Buffer.from(lines[index].split(' ')[3], 'hex');
+    if (index === 0) {
+      token = bytes.readBigUInt64LE(8);
+      generation = bytes.readBigUInt64LE(16);
+    }
+    chunks.push(bytes.subarray(28));
+    recordCount += bytes.readUInt32LE(24);
+  }
+  const length = 28 + chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const batch = Buffer.alloc(length);
+  batch.writeUInt32LE(0x59414e44, 0);
+  batch.writeUInt32LE(1, 4);
+  batch.writeBigUInt64LE(token, 8);
+  batch.writeBigUInt64LE(generation, 16);
+  batch.writeUInt32LE(recordCount, 24);
+  let offset = 28;
+  for (const chunk of chunks) {
+    chunk.copy(batch, offset);
+    offset += chunk.length;
+  }
+  return batch.buffer.slice(batch.byteOffset, batch.byteOffset + batch.byteLength);
+}
+
 function entitySegments(entity: ParsedEntity, unique: boolean): Array<[Point, Point]> {
   const segments: Array<[Point, Point]> = [];
   const seen = new Set<string>();
@@ -219,6 +252,26 @@ test('open-side line stair trims plan treads and keeps the break symbol', () => 
   assert.equal(entitySegments(spatialEntity, true).length, 171);
 });
 
+test('open-side line stair plan splits side 0 at the overlapping handrail trace', () => {
+  const batch = batchFrame('mep.frames.txt', ['SYMFRAME TCH_LINESTAIR ', 'SYMFRAME TCH_HANDRAIL ']);
+  const result = parseFrame(decode(batch));
+  assert.equal(result.status, 0);
+  const entity = result.entities.find(item => item.handle === 0x43f1n);
+  assert.ok(entity);
+  const segments = entitySegments(entity, false);
+  assert.equal(segments.length, 17);
+  assert.ok(hasSegment(segments,
+    [59251.13096536888, -60554.10716157826, 0],
+    [59251.13096536884, -60420.26639844577, 0]));
+  assert.ok(hasSegment(segments,
+    [59251.13096536884, -60420.26639844577, 0],
+    [59251.13096536877, -59258.107161578955, 0]));
+  // The cutting symbol line from the break endpoint is not trace-split.
+  assert.ok(hasSegment(segments,
+    [59772.082495276874, -58976.79333542808, 0],
+    [59251.13096536888, -59258.10716157826, 0]));
+});
+
 test('ascent line stair draws the native straight flight plan', () => {
   const frame = fixtureFrame('circletext.frames.txt', 'TCH_LINESTAIR', '336e');
   const result = parseFrame(decode(frame));
@@ -321,6 +374,10 @@ test('rect stair spatial matches native flight, slab and floor-2 rail edges', ()
   const e8555 = electrical.entities.find(item => item.handle === 0x8555n);
   assert.ok(e8555);
   assert.equal(entitySegments(e8555, false).length, 22);
+  const arrow = e8555.primitives.find(item => item.kind === 0);
+  assert.ok(arrow && arrow.kind === 0);
+  assert.ok(near(arrow.points[1].y, 84692.56070542168));
+  assert.ok(near(arrow.points[2].y, 84392.56070542168));
   const text = e8555.primitives.find(item => item.kind === 4);
   assert.ok(text && text.kind === 4);
   assert.equal(text.text, '\u4e0a');

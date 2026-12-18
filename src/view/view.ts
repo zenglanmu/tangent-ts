@@ -164,6 +164,8 @@ import type { LandformData } from '../entities/architecture/landform.ts';
 import type { WallPatchData } from '../entities/architecture/wallpatch.ts';
 import type { RadiatorData } from '../entities/hvac/radiator.ts';
 import type { SlopeData, SlopeNode } from '../entities/hvac/slope.ts';
+import { parseHvacEquipment } from '../entities/hvac/hvac.ts';
+import type { HvacEquipment } from '../entities/hvac/hvac.ts';
 import type { PumpData } from '../entities/water/pump.ts';
 import type { FlangeData, FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
 import type { WaterTankData } from '../entities/water/watertank.ts';
@@ -174,7 +176,7 @@ import {
   verticalSectionFeedFromRow, waterTankFromRow, wellFromRow,
 } from '../semantics/domains/water.ts';
 import {
-  ceilingScreenFromRow, ductNodeFromRow, fanFromRow, hEquipmentFromRow, hvacDuctFromRow, hvacFittingFromRow,
+  ceilingScreenFromRow, ductNodeFromRow, fanFromRow, hEquipmentFromRow, hvacDuctFromRow, hvacEquipmentFromRow, hvacFittingFromRow,
   airLetsFromRow, fireFromRow, radiatorFromRow, sectionPathSignFromRow,
   slopeFromRow, ventPipeFromRow,
 } from '../semantics/domains/hvac.ts';
@@ -312,6 +314,7 @@ export interface Model {
   struSlabs: Array<{ handle: bigint; data: StruFloorSlabData }>;
   struSectStairs: Array<{ handle: bigint; data: StruSectStairData }>;
   trenches: Array<{ handle: bigint; data: TrenchData }>;
+  hvacEquipments: Array<{ handle: bigint; data: HvacEquipment }>;
   equipmentViews: Array<{ handle: bigint; data: MvInsertData }>;
   pools: Array<{ handle: bigint; data: PoolData }>;
   wells: Array<{ handle: bigint; data: WellData }>;
@@ -373,7 +376,7 @@ const DEG = Math.PI / 180;
 
 /** Build the parameter model from decoded records (one parse per record). */
 export function modelFromRecords(records: readonly VendorRecord[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], hvacEquipments: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.pipeFittings = [];
   model.pipeFittingData = [];
   model.knownHandles = new Set<bigint>();
@@ -529,6 +532,12 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           if (trench) model.trenches.push({ handle: record.handle, data: trench });
           break;
         }
+        case 'TCH_DBHEQUIPMENT': {
+          const reasons = new Map<string, number>();
+          const equipment = parseHvacEquipment(record, reasons);
+          if (equipment) model.hvacEquipments.push({ handle: record.handle, data: equipment });
+          break;
+        }
         case 'TCH_FAN':
         case 'TCH_FANCOIL': {
           const reasons = new Map<string, number>();
@@ -597,7 +606,8 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
         case 'TCH_RADIUSDIM':
         case 'TCH_ARROW':
         case 'TCH_ELEVATION':
-        case 'TCH_SYMB_SECTION': {
+        case 'TCH_SYMB_SECTION':
+        case 'TCH_PIPEMULTDIM': {
           model.planOnly?.push({ handle: record.handle });
           break;
         }
@@ -960,7 +970,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
  * body is skipped, exactly like a refused record on the import path.
  */
 export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: SemanticsRow }[]): Model {
-  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
+  const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], hvacEquipments: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], autoStairs: [], doubleMulStairs: [], scissorsStairs: [], parallelStairs: [], rectCornerStairs: [], cornerStairs: [], sectStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], sheets: [], diagnostics: [] };
   model.knownHandles = new Set<bigint>();
   model.wellDims = [];
   model.planOnlyAnnotations = [];
@@ -1037,6 +1047,9 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_TRENCH') {
         const trench = trenchFromRow(row);
         if (trench) model.trenches.push({ handle: entry.sourceHandle, data: trench });
+      } else if (row.class === 'TCH_DBHEQUIPMENT') {
+        const equipment = hvacEquipmentFromRow(row);
+        if (equipment) model.hvacEquipments.push({ handle: entry.sourceHandle, data: equipment });
       } else if (row.class === 'TCH_FAN' || row.class === 'TCH_FANCOIL') {
         const fan = fanFromRow(row);
         if (fan) {
@@ -1075,7 +1088,7 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_DIMENSION2' || row.class === 'TCH_DIMENSION' ||
                  row.class === 'TCH_DIM' || row.class === 'TCH_RADIUSDIM' ||
                  row.class === 'TCH_ARROW' || row.class === 'TCH_ELEVATION' ||
-                 row.class === 'TCH_SYMB_SECTION') {
+                 row.class === 'TCH_SYMB_SECTION' || row.class === 'TCH_PIPEMULTDIM') {
         model.planOnly?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_FIRE_EXTINGUISHER') {
         const item = fireExtinguisherFromRow(row);

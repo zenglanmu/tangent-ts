@@ -20,6 +20,8 @@ import { bump } from '../../core/diagnostics.ts';
 import type { ArcPrimitive, Primitive, VendorRecord } from '../../abi/types.ts';
 import { readPoly2D } from '../../core/poly2d.ts';
 import type { Poly2D } from '../../core/poly2d.ts';
+import { clipSegmentsByTraces } from './stair.ts';
+import type { HandrailTraceQuad } from './stair.ts';
 
 export interface SlabData {
   version: number;
@@ -432,14 +434,19 @@ export function parseSlab(record: VendorRecord, reasons: Map<string, number>): S
 }
 
 /** 2D drawing: boundary segments at zero elevation filtered by the visibility mask, holes at storage elevation. */
-export function slabPrimitives(data: SlabData, reasons: Map<string, number>): Primitive[] {
-  if (slabHasDefaultNormal(data.normal)) return slabPlanOutlines(data, reasons);
-  if (!finiteNonZeroNormal(data.normal)) return slabFlatOutlines(data, reasons);
+export function slabPrimitives(
+  data: SlabData,
+  reasons: Map<string, number>,
+  handrailTraces: readonly HandrailTraceQuad[] = [],
+): Primitive[] {
+  if (slabHasDefaultNormal(data.normal)) return slabPlanOutlines(data, reasons, handrailTraces);
+  if (!finiteNonZeroNormal(data.normal)) return slabFlatOutlines(data, reasons, handrailTraces);
   return slabWireframe(data, reasons).primitives;
 }
 
 function appendSegment(
   primitives: Primitive[],
+  lineSegments: Array<[Point3, Point3]>,
   poly: Poly2D,
   index: number,
   z: number,
@@ -460,30 +467,42 @@ function appendSegment(
     bump(reasons, `${prefix}_arc_invalid`);
   }
   if (Math.hypot(end.x - start.x, end.y - start.y) <= 1e-12) return;
-  primitives.push({ kind: 0, points: [start, end] });
+  lineSegments.push([start, end]);
 }
 
-function slabPlanOutlines(data: SlabData, reasons: Map<string, number>): Primitive[] {
+function slabPlanOutlines(
+  data: SlabData,
+  reasons: Map<string, number>,
+  handrailTraces: readonly HandrailTraceQuad[] = [],
+): Primitive[] {
   const primitives: Primitive[] = [];
+  const lineSegments: Array<[Point3, Point3]> = [];
   const segments = data.boundary.closed
     ? data.boundary.vertices.length
     : data.boundary.vertices.length - 1;
   const mask = Math.trunc(data.material) >>> 0;
   for (let index = 0; index < segments; index += 1) {
     if (((mask >>> (index & 31)) & 1) !== 0) continue;
-    appendSegment(primitives, data.boundary, index, 0, reasons, 'vendor.tch.slab');
+    appendSegment(primitives, lineSegments, data.boundary, index, 0, reasons, 'vendor.tch.slab');
   }
   for (const hole of data.holes) {
     const holeSegments = hole.closed ? hole.vertices.length : hole.vertices.length - 1;
     for (let index = 0; index < holeSegments; index += 1) {
-      appendSegment(primitives, hole, index, data.elevation, reasons, 'vendor.tch.slab_hole');
+      appendSegment(primitives, lineSegments, hole, index, data.elevation, reasons, 'vendor.tch.slab_hole');
     }
+  }
+  for (const [from, to] of clipSegmentsByTraces(lineSegments, handrailTraces, { dropBoundary: true })) {
+    primitives.push({ kind: 0, points: [from, to] });
   }
   return primitives;
 }
 
-function slabFlatOutlines(data: SlabData, reasons: Map<string, number>): Primitive[] {
-  const primitives = slabPlanOutlines(data, reasons);
+function slabFlatOutlines(
+  data: SlabData,
+  reasons: Map<string, number>,
+  handrailTraces: readonly HandrailTraceQuad[] = [],
+): Primitive[] {
+  const primitives = slabPlanOutlines(data, reasons, handrailTraces);
   return primitives;
 }
 

@@ -164,21 +164,29 @@ function assertBounds(result: ParsedResult, min: number[], max: number[], tolera
   }
 }
 
-function planEndpoints(result: ParsedResult): string[] {
-  const points: string[] = [];
-  for (const entity of result.entities) {
-    for (const primitive of entity.primitives) {
-      const list = primitive.points ?? [];
-      if (list.length !== 2) continue;
-      assert.deepEqual(list[0], { x: 0, y: 0, z: 0 });
-      points.push(`${list[1].x.toFixed(4)},${list[1].y.toFixed(4)},${list[1].z.toFixed(4)}`);
-    }
-  }
-  return points.sort();
+function segmentKey(a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): string {
+  const left = `${a.x.toFixed(4)},${a.y.toFixed(4)},${a.z.toFixed(4)}`;
+  const right = `${b.x.toFixed(4)},${b.y.toFixed(4)},${b.z.toFixed(4)}`;
+  return left <= right ? `${left}|${right}` : `${right}|${left}`;
 }
 
-function sortedPoints(values: string[]): string[] {
-  return values.slice().sort();
+function planSegments(result: ParsedResult): string[] {
+  const keys = new Set<string>();
+  for (const entity of result.entities) {
+    for (const primitive of entity.primitives) {
+      const points = primitive.points ?? [];
+      if (primitive.kind === 0) {
+        for (let index = 1; index < points.length; index += 1) {
+          keys.add(segmentKey(points[index - 1], points[index]));
+        }
+      } else if (primitive.kind === 1) {
+        for (let index = 0; index + 1 < points.length; index += 2) {
+          keys.add(segmentKey(points[index], points[index + 1]));
+        }
+      }
+    }
+  }
+  return [...keys].sort();
 }
 
 test('TCH_DBHVACDUCT horizontal frame matches native 3D duct bounds', () => {
@@ -187,11 +195,13 @@ test('TCH_DBHVACDUCT horizontal frame matches native 3D duct bounds', () => {
   assert.equal(plan.status, 0);
   assert.ok(plan.applied > 0);
   assert.equal(plan.entities[0].primitives.length, 5);
-  assert.deepEqual(planEndpoints(plan), sortedPoints([
-    '71482.0726,7089.6614,0.0000', '71482.0727,12788.0864,0.0000',
-    '72282.0726,7089.6614,0.0000', '72282.0727,12788.0864,0.0000',
-    '71882.0726,7089.6614,0.0000',
-  ]));
+  assert.deepEqual(planSegments(plan), [
+    '71482.0726,7089.6614,0.0000|71482.0727,12788.0864,0.0000',
+    '71482.0726,7089.6614,0.0000|72282.0726,7089.6614,0.0000',
+    '71482.0727,12788.0864,0.0000|72282.0727,12788.0864,0.0000',
+    '71882.0726,7089.6614,0.0000|71882.0727,12788.0864,0.0000',
+    '72282.0726,7089.6614,0.0000|72282.0727,12788.0864,0.0000',
+  ]);
   const spatial = readResult(decodeView(bytes, 'spatial'));
   assert.equal(spatial.applied, 1);
   assert.equal(spatial.entities[0].primitives[0].kind, 1);
@@ -206,12 +216,15 @@ test('TCH_DBHVACDUCT vertical frame uses cross-section plan and native 3D height
   assert.equal(plan.status, 0);
   assert.ok(plan.applied > 0);
   assert.ok(plan.diagnostics.some(line => line.startsWith('vendor.tch.hvacduct_cached_edges_ignored')));
-  assert.equal(plan.entities[0].primitives.length, 5);
-  assert.deepEqual(planEndpoints(plan), sortedPoints([
-    '70401.0017,391.2365,0.0000', '70401.0017,-8.7635,0.0000',
-    '70801.0017,-8.7635,0.0000', '70801.0017,391.2365,0.0000',
-    '70701.0017,291.2365,0.0000',
-  ]));
+  assert.equal(plan.entities[0].primitives.length, 6);
+  assert.deepEqual(planSegments(plan), [
+    '70401.0017,-8.7635,0.0000|70401.0017,391.2365,0.0000',
+    '70401.0017,-8.7635,0.0000|70801.0017,-8.7635,0.0000',
+    '70401.0017,391.2365,0.0000|70701.0017,291.2365,0.0000',
+    '70401.0017,391.2365,0.0000|70801.0017,391.2365,0.0000',
+    '70701.0017,291.2365,0.0000|70801.0017,-8.7635,0.0000',
+    '70801.0017,-8.7635,0.0000|70801.0017,391.2365,0.0000',
+  ]);
   const spatial = readResult(decodeView(bytes, 'spatial'));
   assertBounds(spatial, [70401, -8.76, 2400], [70801, 391.24, 2550]);
 });
@@ -233,11 +246,14 @@ test('TCH_DBHFITTING elbow 3D and projected plan match native sample bounds', ()
   const plan = readResult(decode(bytes));
   assert.equal(plan.status, 0);
   assert.ok(plan.applied > 0);
-  assert.equal(plan.entities[0].primitives.length, 4);
-  assert.deepEqual(planEndpoints(plan), sortedPoints([
-    '70601.0017,191.2365,0.0000', '71050.9917,-8.7636,0.0000',
-    '70401.0017,391.2365,0.0000', '70401.0017,-8.7635,0.0000',
-  ]));
+  assert.equal(plan.entities[0].primitives.length, 5);
+  assert.deepEqual(planSegments(plan), [
+    '70401.0017,-8.7635,0.0000|70401.0017,391.2365,0.0000',
+    '70401.0017,-8.7635,0.0000|71050.9917,-8.7636,0.0000',
+    '70401.0017,391.2365,0.0000|71050.9917,391.2364,0.0000',
+    '70601.0017,191.2365,0.0000|71050.9917,191.2364,0.0000',
+    '71050.9917,-8.7636,0.0000|71050.9917,391.2364,0.0000',
+  ]);
   const spatial = readResult(decodeView(bytes, 'spatial'));
   assert.ok(spatial.applied > 0);
   assertBounds(spatial, [70401, -8.76, 2550.01], [71050.99, 391.24, 3200]);
@@ -254,13 +270,17 @@ test('TCH_DBHFITTING flange 3D ring matches native sample bounds', () => {
     assert.ok(plan.applied > 0, handle);
     if (handle === '6179') {
       assert.equal(plan.entities[0].primitives.length, 4);
-      assert.deepEqual(planEndpoints(plan), sortedPoints([
-        '70826.0017,416.2365,0.0000', '70376.0017,416.2365,0.0000',
-        '70376.0017,-33.7635,0.0000', '70826.0017,-33.7635,0.0000',
-      ]));
+      assert.deepEqual(planSegments(plan), [
+        '70376.0017,-33.7635,0.0000|70376.0017,416.2365,0.0000',
+        '70376.0017,-33.7635,0.0000|70826.0017,-33.7635,0.0000',
+        '70376.0017,416.2365,0.0000|70826.0017,416.2365,0.0000',
+        '70826.0017,-33.7635,0.0000|70826.0017,416.2365,0.0000',
+      ]);
     } else {
       assert.equal(plan.entities[0].primitives.length, 1);
-      assert.deepEqual(planEndpoints(plan), ['72988.9118,416.2365,0.0000']);
+      assert.deepEqual(planSegments(plan), [
+        '72988.9118,-33.7635,0.0000|72988.9118,416.2365,0.0000',
+      ]);
     }
     const spatial = readResult(decodeView(bytes, 'spatial'));
     assert.ok(spatial.applied > 0, handle);

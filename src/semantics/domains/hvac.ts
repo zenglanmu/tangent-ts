@@ -471,6 +471,7 @@ export function hvacEquipmentSemantics(
       rotation: data.rotation,
       scale: data.scale,
       blocks: data.blocks.map(handleHex),
+      ...(data.box ? { box: [data.box.along, data.box.across, data.box.height] } : {}),
     },
     refs: data.blocks.map(handle => ({ role: 'block', handle: handleHex(handle), kind: 'block' })),
   };
@@ -524,7 +525,14 @@ export function hvacEquipmentFromRow(row: SemanticsRow): HvacEquipment | null {
   const scale = numberFrom(params.scale) ?? 1;
   const blocks = refHandles(row.refs, 'block');
   if (!origin || rotation === null || blocks.length === 0 || !(scale > 0)) return null;
-  return { origin, rotation, scale, blocks };
+  const boxRaw = params.box;
+  const box = Array.isArray(boxRaw) && boxRaw.length === 3
+    ? numbersFrom(boxRaw, 3)
+    : null;
+  const boxData = box && box[0] > 0 && box[1] > 0 && box[2] > 0
+    ? { along: box[0], across: box[1], height: box[2] }
+    : undefined;
+  return { origin, rotation, scale, blocks, ...(boxData ? { box: boxData } : {}) };
 }
 
 

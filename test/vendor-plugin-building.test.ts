@@ -587,24 +587,20 @@ test('TCH_TDBINSIGHT draws its label at the anchor', () => {
 });
 test('TCH_COORD draws the leader and label', () => {
   const main = new BitWriter();
-  const text = new BitWriter();
   base(main);
-  main.byte(1); main.bitDouble(300);
-  main.byte(6);
+  main.byte(1); main.bitDouble(3.5);
+  main.byte(3);
   main.byte(0); main.byte(0);
-  main.bitDouble(0); main.bitDouble(0);
-  main.bitDouble(1000); main.bitDouble(0);
-  main.bitDouble(500); main.bitDouble(500);
+  main.rawDouble(0); main.rawDouble(0);
+  main.rawDouble(100); main.rawDouble(200);
+  main.rawDouble(300); main.rawDouble(400);
   main.byte(0);
-  main.bitDouble(0); main.bitDouble(0);
-  main.byte(0);
-  main.bitDouble(1000); main.bitDouble(200);
-  writeText(text, 'A');
-  const record = makeRecord('TCH_COORD', 0x91dn, main, { text });
+  const record = makeRecord('TCH_COORD', 0x91dn, main, { dwgVersion: 1015 });
   const result = parseResult(decode(buildRecordsFrame(71n, 72n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
-  assert.equal(result.entities[0].primitives[1].text, 'A');
+  assert.equal(result.applied, 4);
+  assert.equal(result.entities[0].primitives[1].text, 'X=200.000');
+  assert.equal(result.entities[0].primitives[2].text, 'Y=100.000');
 });
 test('TCH_POLYMESH2 draws the base path and polygons', () => {
   const main = new BitWriter();

@@ -134,7 +134,8 @@ test('TCH_MULTILEADER reads both labels after the datamap', () => {
   const primitives = decodeMultiLeader(multiLeaderRecord('EL. 3.500', 'NOTE', true), reasons);
   assert.ok(primitives);
   assert.deepEqual(texts(primitives), ['EL. 3.500', 'NOTE']);
-  assert.equal(reasons.size, 0);
+  assert.equal(reasons.size, 1);
+  assert.equal(reasons.get('vendor.tch.multileader_upper_anchor_pending'), 1);
 });
 
 test('TCH_DRAWINGINDEX reads number and sheet after the datamap', () => {

@@ -82,6 +82,8 @@ test('real electrical tee frames emit native 2D endpoints and style 0/1 3D faces
   const first = tee.entities[0].primitives[0];
   assert.equal(first.kind, 0);
   if (first.kind === 0) {
+    assert.ok(Math.abs(first.points[0].x - 28595.055) < 1e-3);
+    assert.ok(Math.abs(first.points[0].y - 85063.840) < 1e-3);
     assert.ok(Math.abs(first.points[1].x - 28595.055) < 1e-3);
     assert.ok(Math.abs(first.points[1].y - 86263.840) < 1e-3);
   }
@@ -98,6 +100,14 @@ test('real electrical tee frames emit native 2D endpoints and style 0/1 3D faces
 
   const styleTee = readResultFrame(decode(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '296b')));
   assert.equal(styleTee.entities[0].primitives.length, 13);
+  const styleFirst = styleTee.entities[0].primitives[0];
+  assert.equal(styleFirst.kind, 0);
+  if (styleFirst.kind === 0) {
+    assert.ok(Math.abs(styleFirst.points[0].x - 27695.055) < 1e-3);
+    assert.ok(Math.abs(styleFirst.points[0].y - 85963.840) < 1e-3);
+    assert.ok(Math.abs(styleFirst.points[1].x - 27695.055) < 1e-3);
+    assert.ok(Math.abs(styleFirst.points[1].y - 85363.840) < 1e-3);
+  }
   const bevel = styleTee.entities[0].primitives[9];
   assert.equal(bevel.kind, 0);
   if (bevel.kind === 0) {

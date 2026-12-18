@@ -80,6 +80,11 @@ export function isCachedRecordHandle(handle: bigint): boolean {
   return recordByHandle.has(handle);
 }
 
+/** Look up one cached record by handle for decoders that resolve soft pointers. */
+export function cachedRecord(handle: bigint): VendorRecord | undefined {
+  return recordByHandle.get(handle);
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
