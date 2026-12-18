@@ -26,7 +26,8 @@ import {
 import { slabWireframe } from '../entities/architecture/slab.ts';
 import { vertSlabWireframe } from '../entities/architecture/vertslab.ts';
 import { handrailWireSegments } from '../entities/architecture/handrail.ts';
-import { lineStairViewSegments, rectStairViewSegments } from '../entities/architecture/stair.ts';
+import { stepViewGeometry } from '../entities/architecture/step.ts';
+import { lineStairViewSegments, rectStairHandrailPending, rectStairViewSegments } from '../entities/architecture/stair.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
 import { railBlockPlacements, railPlacementPrimitive } from '../entities/architecture/rail.ts';
 import { waterTankShape2CoverBlocks } from './block-affine.ts';
@@ -60,6 +61,7 @@ import type { Model } from './view.ts';
 import { columnOutlinePath } from '../entities/architecture/column.ts';
 import { wallCenterlinePrimitive, wallViewGeometry } from '../entities/architecture/wall.ts';
 import { hvacFittingWireSegments } from '../entities/hvac/fitting-geometry.ts';
+import { airLetsSpatialPrimitive } from '../entities/hvac/airlets.ts';
 
 type Push = (handle: bigint, primitive: Primitive) => void;
 
@@ -885,7 +887,17 @@ export function renderSpatial(model: Model): SpatialResult {
     if ((rail.data.unitId ?? 0n) === 0n) railUnitUnresolved += 1;
     railSlopePending += emitRailArray(rail.handle, rail.data, push);
   }
-  for (const step of model.steps) emitPrism(step.handle, step.data.base, step.data.height, push);
+  const stepPending = new Map<string, number>();
+  for (const step of model.steps) {
+    const geometry = stepViewGeometry(step.data);
+    if (geometry.segments.length === 0) continue;
+    const points: Point3[] = [];
+    for (const [from, to] of geometry.segments) points.push(from, to);
+    push(step.handle, { kind: 1, points });
+    for (const code of geometry.pending) {
+      stepPending.set(code, (stepPending.get(code) ?? 0) + 1);
+    }
+  }
   let handrailSpatialFallback = 0;
   for (const handrail of model.handrails) {
     const segments = handrailWireSegments(handrail.data);
@@ -1020,7 +1032,7 @@ export function renderSpatial(model: Model): SpatialResult {
     push(item.handle, { kind: 1, points });
   }
   for (const stair of model.rectStairs ?? []) {
-    if (stair.data.floor !== 2) rectStairChildrenPending += 1;
+    if (rectStairHandrailPending(stair.data)) rectStairChildrenPending += 1;
     const segments = rectStairViewSegments(stair.data);
     if (segments.length === 0) continue;
     const points: Point3[] = [];
@@ -1096,6 +1108,11 @@ export function renderSpatial(model: Model): SpatialResult {
     push(hole.handle, { kind: 1, points });
   }
   for (const airlets of model.airlets ?? []) {
+    const block = airLetsSpatialPrimitive(airlets.data);
+    if (block) {
+      push(airlets.handle, block);
+      continue;
+    }
     const segments = airletsViewSegments(airlets.data);
     if (segments.length === 0) continue;
     const points: Point3[] = [];
@@ -1279,6 +1296,11 @@ export function renderSpatial(model: Model): SpatialResult {
     suppressed.add(item.handle);
     verticalSectionPlanOnly += 1;
   }
+  let wellDimPlanOnly = 0;
+  for (const item of model.wellDims ?? []) {
+    suppressed.add(item.handle);
+    wellDimPlanOnly += 1;
+  }
   for (const item of model.verticalSectionFeeds ?? []) {
     const segments = verticalSectionFeedViewSegments(item.data);
     if (segments.length === 0) continue;
@@ -1304,6 +1326,9 @@ export function renderSpatial(model: Model): SpatialResult {
   if (verticalSectionPlanOnly > 0) {
     diagnostics.push(`vendor.tch.verticalsection_spatial: plan_only=${verticalSectionPlanOnly}`);
   }
+  if (wellDimPlanOnly > 0) {
+    diagnostics.push(`vendor.tch.welldim_spatial: plan_only=${wellDimPlanOnly}`);
+  }
   if (rectStairChildrenPending > 0) {
     diagnostics.push(`vendor.tch.rectstair_spatial: handrail_curvemesh_pending=${rectStairChildrenPending}`);
   }
@@ -1312,6 +1337,9 @@ export function renderSpatial(model: Model): SpatialResult {
   }
   if (handrailSpatialFallback > 0) {
     diagnostics.push(`vendor.tch.handrail_spatial: fallback_approximations=${handrailSpatialFallback}`);
+  }
+  for (const [code, count] of [...stepPending.entries()].sort()) {
+    diagnostics.push(`vendor.tch.step_spatial: ${code}=${count}`);
   }
   if (railUnitUnresolved > 0) {
     diagnostics.push(`vendor.tch.rail_spatial: unit_id_unresolved=${railUnitUnresolved}`);

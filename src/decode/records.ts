@@ -13,6 +13,9 @@ import { flangePlanPrimitives, parseFlange } from '../entities/water/flange.ts';
 import type { FlangePipeInfo, FlangeViewContext } from '../entities/water/flange.ts';
 import { buildPipe, parsePipe, parsePipeFitting, parsePipeValve } from '../entities/water/pipe.ts';
 import type { PipeFittingData, PipePlanContext, PipePlanValve } from '../entities/water/pipe.ts';
+import { parseWell } from '../entities/water/well.ts';
+import type { WellData } from '../entities/water/well.ts';
+import { parseWellDim, wellDimPrimitives } from '../entities/water/welldim.ts';
 import { MAX_DIAGNOSTICS, RESULT_STATUS_OK, RESULT_STATUS_UNSUPPORTED } from '../abi/constants.ts';
 import { buildResult } from '../abi/result.ts';
 import { DECODERS } from './decoders.ts';
@@ -114,6 +117,20 @@ export function decodeRecords(
   }
   const flangeContext: FlangeViewContext = { pipes: flangePipes };
 
+  // Well dimensions print the two elevation fields of their attached well.
+  const wellsByHandle = new Map<bigint, WellData>();
+  if (working.some(record => record.className === 'TCH_WELLDIM')) {
+    for (const record of working) {
+      if (record.className !== 'TCH_WELL') continue;
+      try {
+        const well = parseWell(record, new Map());
+        if (well) wellsByHandle.set(record.handle, well);
+      } catch {
+        // Invalid wells are reported by their own decoder in phase 2.
+      }
+    }
+  }
+
   // Pipe plan geometry needs adjacent valve hide widths and fitting nodes.
   const planValves = new Map<bigint, PipePlanValve>();
   const planFittings = new Map<bigint, PipeFittingData>();
@@ -180,6 +197,12 @@ export function decodeRecords(
           };
           primitives = buildPipe(pipe, reasons, context);
         }
+      } else if (record.className === 'TCH_WELLDIM') {
+        const dim = parseWellDim(record, reasons);
+        primitives = dim
+          ? wellDimPrimitives(dim, reasons, dim.attachedWell !== undefined
+            ? wellsByHandle.get(dim.attachedWell) : undefined)
+          : null;
       } else {
         const decoder = DECODERS[record.className];
         if (decoder === undefined) {

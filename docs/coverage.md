@@ -638,9 +638,11 @@ bool/int32/double/int16/point3d/double/handles/vector3d/uint8。生成 fixture
 dataVersion、point3d、double、8 ushort、4 double、6 bool、handle、plain label、
 version>3 的 scale double。生成 fixture 完整消费 main/text 流（double1=101000、
 8 ushort 与 4 double 原始值、6 个 bool 均为 true、scale=1）；semantics
-`status: ok` / `class_version: 4`。显示按原生边框绘制的
-24000×24250 模型单位（乘 scale）输出缩放后的闭合矩形，并标记
-`identity_frame_approx`；RH100/HR/D/RH/E/HW 各线与标题的细分绘制仍为近似。
+`status: ok` / `class_version: 4`。显示输出固定焓湿图版面：24000×24250
+边框、饱和曲线、含湿量与等温线、相对湿度曲线、等焓线、标题文字、水蒸气
+分压力刻度与热湿比辅助标尺（共 694 个图元：567 折线、123 文字、3 圆弧、1 圆），
+全部按存储的比例因子绕插入点缩放；非正间隔或比例以
+`identity_parameters_pending` 显式 pending。
 
 ### TCH_Section（2026-12-17）
 

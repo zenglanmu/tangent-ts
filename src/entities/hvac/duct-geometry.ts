@@ -385,8 +385,10 @@ function ventPipeRings(data: VentPipeData): VentPipeSolid | null {
     const length = magnitude(chord);
     if (!(length > 1e-9)) return null;
     const dir = scale(chord, 1 / length);
-    const extendedStart = sub(start, scale(dir, extension));
-    const extendedEnd = add(end, scale(dir, extension));
+    // Native vent runs trim both ends inward by half the flange thickness
+    // (default 2.0) before building the prism faces.
+    const extendedStart = add(start, scale(dir, extension));
+    const extendedEnd = sub(end, scale(dir, extension));
     const vertical = planar < 1e-9;
     if (sectionType === 1) {
       let u: Point3;

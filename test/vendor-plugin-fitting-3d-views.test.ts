@@ -106,9 +106,14 @@ test('real electrical tee frames emit native 2D endpoints and style 0/1 3D faces
   }
 });
 
-test('style 2 electrical elbow and tee branches remain explicit pending', () => {
+test('style 2 electrical elbow and tee branches emit native prism faces', () => {
   const elbow = readResultFrame(decodeView(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '28cb'), 'spatial'));
-  assert.ok(elbow.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
+  assert.equal(elbow.entities[0].primitives.length, 48);
+  assert.equal(uniqueSegments(elbow.entities[0].primitives).size, 84);
+  assert.ok(pointKeys(elbow.entities[0].primitives).has('13700.411,113813.840,6300.000'));
+  assert.ok(!elbow.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
   const tee = readResultFrame(decodeView(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '296b'), 'spatial'));
-  assert.ok(tee.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_tee_pending')));
+  assert.equal(tee.entities[0].primitives.length, 78);
+  assert.equal(uniqueSegments(tee.entities[0].primitives).size, 139);
+  assert.ok(!tee.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_tee_pending')));
 });

@@ -129,6 +129,7 @@ test('TCH_STEP contributes its riser band in elevation', () => {
   main.bitLong(3);
   main.bitDouble(300);
   polygon(main, [[0, 0], [300, 0], [300, 150], [0, 150]]);
+  main.bitShort(1);
   main.bitDouble(20); main.bitDouble(150);
   const record = makeRecord('TCH_STEP', 0x932n, main);
   const result = parseResult(decodeView(buildRecordsFrame(115n, 116n, [record]), 'elevation'));
@@ -199,6 +200,7 @@ test('new multi-view classes round-trip through semantics', () => {
   base(stepMain);
   stepMain.byte(1); stepMain.bitLong(3); stepMain.bitDouble(300);
   polygon(stepMain, [[0, 0], [300, 0], [300, 150], [0, 150]]);
+  stepMain.bitShort(1);
   stepMain.bitDouble(20); stepMain.bitDouble(150);
   const step = makeRecord('TCH_STEP', 0x938n, stepMain);
 

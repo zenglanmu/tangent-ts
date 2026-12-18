@@ -780,6 +780,8 @@ export interface RectStairData {
   platform2?: number;
   /** Low flag bit: flight counts the last tread as a full step. */
   ascent?: boolean;
+  /** Stored option flags (used for the rail offset adjustment bit). */
+  flags?: number;
 }
 
 /** Flags `FinishRectStair` refuses because the display would change. */
@@ -933,7 +935,7 @@ export function parseRectStair(
       totalWidth, railHeight, steps1, steps2, floor, mirror: false, railWidth, railOffset,
       railExtTop, railExtBottom, cutHeight, cutAngle, textHeight,
       showArrows: false, linkedRails: false, showLanding: false,
-      platform1, platform2, ascent: ((flags >> 1) & 1) !== 0,
+      platform1, platform2, ascent: ((flags >> 1) & 1) !== 0, flags,
     };
     const failure = finishRectStair(parsed, flags, mirror);
     if (failure) {
@@ -1255,6 +1257,147 @@ export function buildRectStair(data: RectStairData, reasons: Map<string, number>
   return primitives;
 }
 
+interface RectRailNode {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Floor 0/1 3D handrail path: the elevated polyline swept by the rail tube.
+ * Returns null when the stored option combination is not covered by the
+ * verified branch; callers keep the explicit pending diagnostic in that case.
+ */
+function rectRailPath(data: RectStairData): RectRailNode[] | null {
+  if (data.floor === 2) return [];
+  if (data.mirror) return null;
+  const T = data.treadWidth;
+  const len1 = (data.ascent ? data.steps1 : data.steps1 - 1) * T;
+  const len2 = (data.ascent ? data.steps2 : data.steps2 - 1) * T;
+  const p1 = data.platform1 ?? data.landingWidth;
+  const p2 = data.platform2 ?? data.landingWidth;
+  const W = data.flightWidth;
+  const G = data.totalWidth;
+  const half = data.railWidth / 2;
+  const R = data.railOffset + half;
+  const adjusted = ((data.flags ?? 0) & (1 << 17)) !== 0;
+  const extTop = data.railExtTop - half;
+  const extBot = data.railExtBottom - (adjusted ? half : 0);
+  if (![len1, len2, p1, p2, W, G, R, extTop, extBot, data.stepHeight].every(Number.isFinite)) return null;
+  if (!(len1 > 0) || !(len2 > 0) || !(W > 0)) return null;
+  const z0 = data.z ?? 0;
+  const H1 = data.steps1 * data.stepHeight;
+  const H2 = data.steps2 * data.stepHeight;
+  const halfStep = data.ascent ? 0 : data.stepHeight / 2;
+  const halfTread = data.ascent ? 0 : T / 2;
+  const e = 1e-9;
+  const drop = H1 - (data.ascent ? 0 : data.stepHeight);
+  const d20 = (extBot / len1) * drop;
+  const d4c8 = (extTop / len1) * drop;
+  const nodes: RectRailNode[] = [];
+  const push = (x: number, y: number, z: number): void => { nodes.push({ x, y, z }); };
+
+  if (data.floor === 1) {
+    if (p1 + len1 < p2 + len2 - e) return null;
+    const x0 = G - W + R;
+    const y0 = -(p1 + len1) - extBot;
+    let z = z0;
+    if (extBot <= halfTread + e) z = z0 - halfStep + d20;
+    push(x0, y0, z);
+  }
+
+  if (extBot > halfTread + e || extTop > halfTread + e) return null;
+  if (p2 > p1 + e) return null;
+
+  push(W - R, -(p1 + len1) - extBot, z0 - d20 + halfStep);
+  push(W - R, -p1 + extTop, z0 + H1 - halfStep + d4c8);
+  if (p1 > p2 + e) {
+    const prev = nodes[nodes.length - 1];
+    push(W - R, -p2 + extTop, prev.z);
+  }
+  push(G - W + R, -p2 + extTop, z0 + H1 + halfStep - d4c8);
+  push(G - W + R, -(p2 + len2) - extBot, z0 + H1 + H2 - halfStep + d20);
+  return nodes;
+}
+
+/** True when a floor 0/1 rect stair handrail uses a still-pending branch. */
+export function rectStairHandrailPending(data: RectStairData): boolean {
+  return rectRailPath(data) === null;
+}
+
+/** Swept rectangular rail tube for floor 0/1 (width railWidth, height 120). */
+function rectRailCurveMesh(data: RectStairData): Array<[Point3, Point3]> | null {
+  const path = rectRailPath(data);
+  if (path === null || path.length < 2) return path === null ? null : [];
+  const half = data.railWidth / 2;
+  const railHeight = data.railHeight ?? 0;
+  const segments: Array<{ dx: number; dy: number }> = [];
+  for (let i = 0; i + 1 < path.length; i += 1) {
+    const dx = path[i + 1].x - path[i].x;
+    const dy = path[i + 1].y - path[i].y;
+    const len = Math.hypot(dx, dy) || 1;
+    segments.push({ dx: dx / len, dy: dy / len });
+  }
+  const normalAt = (i: number): { x: number; y: number } => ({
+    x: -segments[i].dy,
+    y: segments[i].dx,
+  });
+  const offsetAt = (i: number, sign: number): { x: number; y: number } => {
+    const p = path[i];
+    if (i === 0) {
+      const n = normalAt(0);
+      return { x: p.x + n.x * sign * half, y: p.y + n.y * sign * half };
+    }
+    if (i === path.length - 1) {
+      const n = normalAt(segments.length - 1);
+      return { x: p.x + n.x * sign * half, y: p.y + n.y * sign * half };
+    }
+    const n1 = normalAt(i - 1);
+    const n2 = normalAt(i);
+    const ax = p.x + n1.x * sign * half;
+    const ay = p.y + n1.y * sign * half;
+    const bx = p.x + n2.x * sign * half;
+    const by = p.y + n2.y * sign * half;
+    const d1 = segments[i - 1];
+    const d2 = segments[i];
+    const det = d1.dx * d2.dy - d1.dy * d2.dx;
+    if (Math.abs(det) < 1e-9) return { x: ax, y: ay };
+    const t = ((bx - ax) * d2.dy - (by - ay) * d2.dx) / det;
+    return { x: ax + d1.dx * t, y: ay + d1.dy * t };
+  };
+  const rings = path.map((node, i) => {
+    const left = offsetAt(i, 1);
+    const right = offsetAt(i, -1);
+    const zBot = node.z + railHeight - 120;
+    const zTop = node.z + railHeight;
+    return {
+      Lbot: { x: left.x, y: left.y, z: zBot },
+      Ltop: { x: left.x, y: left.y, z: zTop },
+      Rbot: { x: right.x, y: right.y, z: zBot },
+      Rtop: { x: right.x, y: right.y, z: zTop },
+    };
+  });
+  const faces: Point3[][] = [];
+  for (let i = 0; i + 1 < rings.length; i += 1) {
+    const a = rings[i];
+    const b = rings[i + 1];
+    faces.push(
+      [a.Lbot, a.Ltop, b.Ltop, b.Lbot],
+      [a.Rbot, a.Rtop, b.Rtop, b.Rbot],
+      [a.Ltop, a.Rtop, b.Rtop, b.Ltop],
+      [a.Lbot, a.Rbot, b.Rbot, b.Lbot],
+    );
+  }
+  const out: Array<[Point3, Point3]> = [];
+  const world = (p: Point3): Point3 => rectToWorld(data, p);
+  for (const [a, b] of faceEdges(faces)) out.push([world(a), world(b)]);
+  // Both ends are closed by a two-triangle cap; only its diagonal is new.
+  out.push([world(rings[0].Rbot), world(rings[0].Ltop)]);
+  const last = rings[rings.length - 1];
+  out.push([world(last.Rbot), world(last.Ltop)]);
+  return out;
+}
+
 /** Native 3D representation of a rect stair as child flight, slab and rail edges. */
 export function rectStairViewSegments(data: RectStairData): Array<[Point3, Point3]> {
   if (!(data.totalWidth > 0) || !(data.stepHeight > 0) || !(data.treadWidth > 0)) return [];
@@ -1285,6 +1428,9 @@ export function rectStairViewSegments(data: RectStairData): Array<[Point3, Point
     ]));
     return segments;
   }
+
+  const handrail = rectRailCurveMesh(data);
+  if (handrail) segments.push(...handrail);
 
   const child3d = (flight: RectFlight, which: 1 | 2, zBase: number): LineStairData => ({
     steps: flight.steps,

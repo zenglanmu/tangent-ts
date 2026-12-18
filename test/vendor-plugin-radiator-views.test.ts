@@ -44,7 +44,7 @@ test('TCH_RADIATOR plan rectangle and spatial box match native geometry', () => 
   const segments = spatial.entities[0]?.primitives;
   assert.ok(segments && segments.length === 1 && segments[0].kind === 1);
   const points = segments[0].points;
-  assert.equal(points.length, 24);
+  assert.equal(points.length, 28);
   const spatialBox = bounds(points);
   assert.equal(spatialBox.zmin, 250);
   assert.equal(spatialBox.zmax, 850);

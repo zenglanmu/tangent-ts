@@ -40,7 +40,8 @@ import { railBlockPlacements, railPlacementPrimitive } from '../entities/archite
 import { waterTankShape2CoverBlocks } from './block-affine.ts';
 import { BLOCK_FIT_ANCHOR_CENTER_XY, blockFitPrimitive } from './block-fit.ts';
 import type { RailData } from '../entities/architecture/rail.ts';
-import { parseStep } from '../entities/architecture/step.ts';
+import { parseStep, stepViewSegments } from '../entities/architecture/step.ts';
+import type { StepData } from '../entities/architecture/step.ts';
 import { parseBalcony } from '../entities/architecture/balcony.ts';
 import { parseHandRail } from '../entities/architecture/handrail.ts';
 import { handrailWireSegments } from '../entities/architecture/handrail.ts';
@@ -259,8 +260,8 @@ export interface Model {
   vertslabs: Array<{ handle: bigint; data: VertSlabData }>;
   /** Railings contribute their native block-array fields outside the plan view. */
   rails: Array<{ handle: bigint; data: RailData }>;
-  /** Steps contribute their riser band outside the plan view. */
-  steps: Array<{ handle: bigint; data: { base: Point3[]; height: number } }>;
+  /** Steps contribute their stacked riser wireframe outside the plan view. */
+  steps: Array<{ handle: bigint; data: StepData }>;
   /** Balconies contribute their slab band and railing line outside plan. */
   balconies: Array<{ handle: bigint; data: { base: Point3[]; thickness: number; railHeight: number } }>;
   /** Handrails contribute their top polyline outside the plan view. */
@@ -295,6 +296,8 @@ export interface Model {
   equipmentViews: Array<{ handle: bigint; data: MvInsertData }>;
   pools: Array<{ handle: bigint; data: PoolData }>;
   wells: Array<{ handle: bigint; data: WellData }>;
+  /** Well dimensions are plan-only; spatial views suppress their plan primitives. */
+  wellDims?: Array<{ handle: bigint }>;
   extinguishers: Array<{ handle: bigint; data: FireExtinguisherData }>;
   rectStairs: Array<{ handle: bigint; data: RectStairData }>;
   lineStairs: Array<{ handle: bigint; data: LineStairData }>;
@@ -343,6 +346,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
   model.pipeFittings = [];
   model.pipeFittingData = [];
   model.knownHandles = new Set<bigint>();
+  model.wellDims = [];
   for (const record of records) {
     try {
       model.knownHandles?.add(record.handle);
@@ -530,6 +534,10 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           const reasons = new Map<string, number>();
           const well = parseWell(record, reasons);
           if (well) model.wells.push({ handle: record.handle, data: well });
+          break;
+        }
+        case 'TCH_WELLDIM': {
+          model.wellDims?.push({ handle: record.handle });
           break;
         }
         case 'TCH_FIRE_EXTINGUISHER': {
@@ -798,16 +806,8 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
         case 'TCH_STEP': {
           const reasons = new Map<string, number>();
           const step = parseStep(record, reasons);
-          if (step && step.boundary.vertices.length >= 3 && step.parameters[1] > 0) {
-            model.steps.push({
-              handle: record.handle,
-              data: {
-                base: step.boundary.vertices.map(vertex => ({
-                  x: vertex.x, y: vertex.y, z: step.elevation,
-                })),
-                height: step.parameters[1],
-              },
-            });
+          if (step && step.boundary.vertices.length >= 3 && step.parameters[1] !== 0) {
+            model.steps.push({ handle: record.handle, data: step });
           }
           break;
         }
@@ -852,6 +852,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
 export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: SemanticsRow }[]): Model {
   const model: Model = { walls: [], curvedWalls: [], columns: [], openings: [], mvinserts: [], slabs: [], vertslabs: [], rails: [], steps: [], balconies: [], handrails: [], watertanks: [], sumppits: [], ceilingscreens: [], pipes: [], ducts: [], fittings: [], ductNodes: [], cabletrays: [], roofs: [], beams: [], struSlabs: [], struSectStairs: [], trenches: [], equipmentViews: [], pools: [], wells: [], extinguishers: [], rectStairs: [], lineStairs: [], landforms: [], wallPatches: [], radiators: [], slopes: [], pumps: [], flanges: [], trenchFittings: [], struHoles: [], airlets: [], ventPipes: [], sectionPathSigns: [], eEquipments: [], eFittings: [], fires: [], struStirrups: [], struHangers: [], struReinBars: [], struBars: [], struSymFocuses: [], struWColus: [], struPlainNumbers: [], struSelfBases: [], struSymbInsitus: [], reinIndexDims: [], evacPaths: [], openingSlots: [], aprons: [], ascents: [], roofExtras: [], floorRects: [], spaces: [], areaRedLines: [], verticalSections: [], verticalSectionFeeds: [], diagnostics: [] };
   model.knownHandles = new Set<bigint>();
+  model.wellDims = [];
   for (const entry of rows) {
     model.knownHandles?.add(entry.sourceHandle);
     const row = entry.row;
@@ -948,6 +949,8 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_WELL') {
         const well = wellFromRow(row);
         if (well) model.wells.push({ handle: entry.sourceHandle, data: well });
+      } else if (row.class === 'TCH_WELLDIM') {
+        model.wellDims?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_FIRE_EXTINGUISHER') {
         const item = fireExtinguisherFromRow(row);
         if (item) model.extinguishers.push({ handle: entry.sourceHandle, data: item });
@@ -1201,7 +1204,7 @@ export function renderView(model: Model, options: TchViewOptions): TchViewResult
     );
   }
   for (const step of model.steps) {
-    emitPrism(step.data, options, project, step.handle, push);
+    emitProjectedSegments(stepViewSegments(step.data), options, project, step.handle, push);
   }
   let handrailProjectionFallback = 0;
   for (const handrail of model.handrails) {
@@ -1868,16 +1871,29 @@ export function flangeViewContext(model: Model): FlangeViewContext {
   return { pipes };
 }
 
-/** Adjacent pipe diameters used by the native 3D pipe-fitting tubes. */
+/** Adjacent pipe geometry used by the 3D pipe-fitting tubes. */
 export function pipeFittingViewContext(model: Model): PipeFittingContext {
-  const diameters = new Map<bigint, number>();
+  const pipes = new Map<bigint, { start: Point3; end: Point3; diameter: number }>();
   for (const pipe of model.pipes ?? []) {
     const data = pipe.data;
-    const raw = data.doubleLine ? data.width : data.diameter;
+    const internal = data.doubleLine ? data.width : data.diameter;
+    let raw = internal;
+    const outer = data.outerDiameter;
+    if (outer !== undefined && Number.isFinite(outer) && outer >= 0.001 && outer + 0.001 >= internal) {
+      raw = outer;
+    }
     if (!(raw > 0) || !Number.isFinite(raw)) continue;
-    diameters.set(pipe.handle, raw);
+    if (![data.start.x, data.start.y, data.start.z, data.end.x, data.end.y, data.end.z].every(Number.isFinite)) {
+      continue;
+    }
+    pipes.set(pipe.handle, { start: data.start, end: data.end, diameter: raw });
   }
-  return { diameters };
+  const explicit = model.pipeConfig?.scaleMeter;
+  // Frames do not carry the document config object. Real meter-unit drawings
+  // store sub-10 base scales (vertical-section 1.25/1.5 vs 100/4000 elsewhere).
+  const inferred = (model.pipes ?? []).length > 0 &&
+    (model.pipes ?? []).every(pipe => pipe.data.scale > 0 && pipe.data.scale < 10);
+  return { pipes, scaleMeter: explicit ?? inferred };
 }
 
 export function pipeViewSegments(
@@ -1973,7 +1989,44 @@ export function poolViewSegments(data: PoolData): Array<[Point3, Point3]> {
 }
 
 export function wellViewSegments(data: WellData): Array<[Point3, Point3]> {
-  return ringSegments(data.point, data.radius, 16);
+  const radius = data.radius;
+  if (!(radius > 0) || !Number.isFinite(radius)) return [];
+  const bottom = data.bottom;
+  const top = data.top;
+  if (bottom !== undefined && top !== undefined &&
+      Number.isFinite(bottom) && Number.isFinite(top) &&
+      Math.abs(bottom) > 0.01 && data.scale > 0) {
+    // Document unit mode is not serialized in frames; meter-unit drawings
+    // store sub-10 base scales and already carry drawing-unit elevations.
+    const zFactor = data.scale < 10 ? 1 : 1000;
+    const zBottom = bottom * zFactor;
+    const zTop = top * zFactor;
+    if (Math.abs(zTop - zBottom) < 0.001) return [];
+    const sides = 8;
+    const ring = (z: number): Point3[] => {
+      const points: Point3[] = [];
+      for (let index = 0; index < sides; index += 1) {
+        const angle = Math.PI + index * (Math.PI * 2 / sides);
+        points.push({
+          x: data.point.x + Math.cos(angle) * radius,
+          y: data.point.y + Math.sin(angle) * radius,
+          z,
+        });
+      }
+      return points;
+    };
+    const lower = ring(zBottom);
+    const upper = ring(zTop);
+    const segments: Array<[Point3, Point3]> = [];
+    for (let index = 0; index < sides; index += 1) {
+      const next = (index + 1) % sides;
+      segments.push([lower[index], lower[next]]);
+      segments.push([upper[index], upper[next]]);
+      segments.push([lower[index], upper[index]]);
+    }
+    return segments;
+  }
+  return ringSegments(data.point, radius, 16);
 }
 
 export function extinguisherViewSegments(data: FireExtinguisherData): Array<[Point3, Point3]> {
@@ -2057,6 +2110,8 @@ export function radiatorViewSegments(data: RadiatorData): Array<[Point3, Point3]
       const next = (index + 1) % 4;
       segments.push([top[index], top[next]], [bottom[index], top[index]]);
     }
+    // Native cap faces split each rectangle with the same diagonal.
+    segments.push([bottom[1], bottom[3]], [top[1], top[3]]);
   }
   return segments;
 }
@@ -2563,24 +2618,47 @@ function balconyFromParams(
 
 function stepFromParams(
   params: Record<string, unknown>,
-): { base: Point3[]; height: number } | null {
+): StepData | null {
   const boundary = params.boundary;
   const elevation = params.elevation;
   const parameters = params.parameters;
+  const type = params.type;
   if (!boundary || typeof boundary !== 'object' || typeof elevation !== 'number') return null;
+  if (typeof type !== 'number' || !Number.isFinite(type)) return null;
   if (!Array.isArray(parameters) || parameters.length < 2) return null;
+  const offset = parameters[0];
   const height = parameters[1];
-  if (typeof height !== 'number' || !(height > 0)) return null;
+  if (typeof offset !== 'number' || typeof height !== 'number' ||
+      !Number.isFinite(offset) || !Number.isFinite(height) || height === 0) return null;
+  const closed = (boundary as { closed?: unknown }).closed !== false;
   const vertices = (boundary as { vertices?: unknown }).vertices;
   if (!Array.isArray(vertices) || vertices.length < 3) return null;
-  const base: Point3[] = [];
+  const outline: Array<{ x: number; y: number; bulge: number }> = [];
   for (const item of vertices) {
     if (!item || typeof item !== 'object') return null;
-    const vertex = item as { x?: unknown; y?: unknown };
+    const vertex = item as { x?: unknown; y?: unknown; bulge?: unknown };
     if (typeof vertex.x !== 'number' || typeof vertex.y !== 'number') return null;
-    base.push({ x: vertex.x, y: vertex.y, z: elevation });
+    const bulge = typeof vertex.bulge === 'number' && Number.isFinite(vertex.bulge)
+      ? vertex.bulge : 0;
+    outline.push({ x: vertex.x, y: vertex.y, bulge });
   }
-  return { base, height };
+  const rawCount = params.stepCount;
+  const stepCount = typeof rawCount === 'number' && Number.isFinite(rawCount)
+    ? rawCount : 1;
+  const rawFlags = params.flags;
+  const flags = typeof rawFlags === 'number' && Number.isFinite(rawFlags) ? rawFlags : type;
+  return {
+    version: 0,
+    type,
+    elevation,
+    boundary: { closed, vertices: outline },
+    parameters: [offset, height],
+    scale: 1,
+    stepCount,
+    flags,
+    offset,
+    height,
+  };
 }
 
 function emitRail(

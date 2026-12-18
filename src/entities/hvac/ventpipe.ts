@@ -314,10 +314,18 @@ export function ventPipePrimitives(data: VentPipeData, reasons: Map<string, numb
   const uy = dy / length;
   const nx = -uy * data.width / 2;
   const ny = ux * data.width / 2;
-  const p = (along: number, side: number): Point3 => ({
-    x: data.start.x + ux * along + nx * side,
-    y: data.start.y + uy * along + ny * side,
-    z: data.start.z,
-  });
-  return [{ kind: 0, points: [p(0, 1), p(length, 1), p(length, -1), p(0, -1), p(0, 1)] }];
+  // Native plan draws the run at z=0: centre line plus both side edges.
+  const center = (): Point3[] => [
+    { x: data.start.x, y: data.start.y, z: 0 },
+    { x: data.end.x, y: data.end.y, z: 0 },
+  ];
+  const side = (sign: number): Point3[] => [
+    { x: data.start.x + nx * sign, y: data.start.y + ny * sign, z: 0 },
+    { x: data.end.x + nx * sign, y: data.end.y + ny * sign, z: 0 },
+  ];
+  return [
+    { kind: 0, points: center() },
+    { kind: 0, points: side(-1) },
+    { kind: 0, points: side(1) },
+  ];
 }

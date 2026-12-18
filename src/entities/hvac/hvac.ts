@@ -38,6 +38,8 @@ export interface HvacDuct {
   sectionType?: number;
   bulge?: number;
   normal?: Point3;
+  /** T30 records draw plan as origin-anchored native curves. */
+  nativePlan?: boolean;
 }
 
 export function parseHvacDuct(record: VendorRecord, reasons: Map<string, number>): HvacDuct | null {
@@ -76,7 +78,9 @@ export function parseHvacDuct(record: VendorRecord, reasons: Map<string, number>
       bump(reasons, 'vendor.tch.hvacduct_geometry');
       return null;
     }
-    return { start, end, width, height, ductType, sectionType, bulge, normal };
+    const nativePlan = map.has('I0') || map.has('I4') || map.has('R3') ||
+      map.has('R23') || map.has('Normal');
+    return { start, end, width, height, ductType, sectionType, bulge, normal, nativePlan };
   } catch (error) {
     throwOrBump(error, reasons, 'vendor.tch.hvacduct');
     return null;
@@ -112,6 +116,18 @@ export function buildHvacDuct(duct: HvacDuct): Primitive[] {
       x: duct.start.x + widthAxis.x * (duct.width / 2) * sw + heightAxis.x * (height / 2) * sh,
       y: duct.start.y + widthAxis.y * (duct.width / 2) * sw + heightAxis.y * (height / 2) * sh,
     });
+    if (duct.nativePlan) {
+      const points: Point3[] = [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1)]
+        .map(point => ({ x: point.x, y: point.y, z: 0 }));
+      // Native vertical ducts also draw one end-line endpoint at the quarter
+      // section offset from the centre.
+      points.push({
+        x: duct.start.x + widthAxis.x * (duct.width / 4) + heightAxis.x * (height / 4),
+        y: duct.start.y + widthAxis.y * (duct.width / 4) + heightAxis.y * (height / 4),
+        z: 0,
+      });
+      return originRays(points);
+    }
     const first = corner(1, 1);
     return pathPrimitives([first, corner(1, -1), corner(-1, -1), corner(-1, 1), first]);
   }
@@ -155,6 +171,15 @@ export function buildHvacDuct(duct: HvacDuct): Primitive[] {
   }
   const nx = (-dy / length) * duct.width / 2;
   const ny = (dx / length) * duct.width / 2;
+  if (duct.nativePlan) {
+    return originRays([
+      { x: duct.start.x + nx, y: duct.start.y + ny, z: 0 },
+      { x: duct.end.x + nx, y: duct.end.y + ny, z: 0 },
+      { x: duct.end.x - nx, y: duct.end.y - ny, z: 0 },
+      { x: duct.start.x - nx, y: duct.start.y - ny, z: 0 },
+      { x: duct.end.x, y: duct.end.y, z: 0 },
+    ]);
+  }
   const corners: PathVertex[] = [
     { x: duct.start.x + nx, y: duct.start.y + ny },
     { x: duct.end.x + nx, y: duct.end.y + ny },
@@ -734,6 +759,10 @@ function arcBulge(center: V2, from: V2, to: V2): number {
 }
 
 export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
+  if (fitting.runtime !== undefined) {
+    const native = nativeFittingPlan(fitting);
+    if (native) return native;
+  }
   const out: Primitive[] = [];
   if (!fitting.planar) return out;
   const o0: V2 = fitting.pt0;
@@ -1059,6 +1088,125 @@ export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
   return out;
 }
 
+function p3Sub(a: Point3, b: Point3): Point3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function p3Add(a: Point3, b: Point3): Point3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function p3Scale(a: Point3, factor: number): Point3 {
+  return { x: a.x * factor, y: a.y * factor, z: a.z * factor };
+}
+
+function p3Cross(a: Point3, b: Point3): Point3 {
+  return {
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  };
+}
+
+function p3Dot(a: Point3, b: Point3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function p3Unit(a: Point3): Point3 | null {
+  const length = Math.hypot(a.x, a.y, a.z);
+  if (!(length > 1e-12) || !Number.isFinite(length)) return null;
+  return p3Scale(a, 1 / length);
+}
+
+function p3Rotate(value: Point3, axis: Point3, angle: number): Point3 {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  return p3Add(
+    p3Add(p3Scale(value, cosine), p3Scale(p3Cross(axis, value), sine)),
+    p3Scale(axis, p3Dot(axis, value) * (1 - cosine)),
+  );
+}
+
+/**
+ * Native T30 fitting plan output.
+ *
+ * T30 flange/elbow services feed their 2D curves through the extents-edge
+ * path, which emits lines from the origin to the curve end points. The
+ * service geometry itself is derived from the stored 3D section frame.
+ */
+function nativeFittingPlan(fitting: HvacFitting): Primitive[] | null {
+  if (fitting.runtime === 9 && (fitting.sectionType ?? 0) === 0) {
+    const thickness = p3Unit(p3Sub(fitting.pt2, fitting.pt0));
+    if (!thickness) return null;
+    const rawNormal = fitting.normal && finitePoint(fitting.normal)
+      ? fitting.normal
+      : { x: 0, y: 0, z: 1 };
+    let normal = p3Unit(rawNormal);
+    if (normal && Math.abs(p3Dot(normal, thickness)) > 1 - 1e-6) normal = null;
+    if (!normal) {
+      const fallback = Math.abs(thickness.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+      normal = p3Unit(p3Sub(fallback, p3Scale(thickness, p3Dot(fallback, thickness))));
+    }
+    if (!normal) return null;
+    const widthAxis = p3Unit(p3Cross(normal, thickness));
+    if (!widthAxis) return null;
+    const heightAxis = normal;
+    const center = p3Scale(p3Add(fitting.pt0, fitting.pt2), 0.5);
+    const halfW = fitting.width0 / 2;
+    const halfH = (fitting.height0 !== undefined && fitting.height0 > 0
+      ? fitting.height0 : fitting.width0) / 2;
+    const outerW = halfW + fitting.extra;
+    const outerH = halfH + fitting.extra;
+    const area = Math.abs(widthAxis.x * heightAxis.y - widthAxis.y * heightAxis.x);
+    if (area > 1e-9) {
+      const corner = (sw: number, sh: number): Point3 => p3Add(
+        center,
+        p3Add(p3Scale(widthAxis, sw * outerW), p3Scale(heightAxis, sh * outerH)),
+      );
+      return originRays([
+        corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1),
+      ]);
+    }
+    // Edge-on flange: the native provider draws a single extent line along
+    // the in-plane width axis.
+    const flat = Math.hypot(widthAxis.x, widthAxis.y) >= Math.hypot(heightAxis.x, heightAxis.y)
+      ? p3Add(center, p3Scale(widthAxis, outerW))
+      : p3Add(center, p3Scale(heightAxis, outerH));
+    return originRays([flat]);
+  }
+  if (fitting.runtime === 2 && (fitting.sectionType ?? 0) === 0 &&
+      (fitting.style === undefined || [1, 2, 0x10, 0x11].includes(fitting.style))) {
+    const arm0 = p3Sub(fitting.pt0, fitting.pt1);
+    const arm2 = p3Sub(fitting.pt2, fitting.pt1);
+    const uDir = p3Unit(arm0);
+    const vDir = p3Unit(arm2);
+    if (!uDir || !vDir) return null;
+    const cosine = Math.max(-1, Math.min(1, p3Dot(uDir, vDir)));
+    const angle = Math.acos(cosine);
+    if (!(angle > 1e-6) || !(angle < Math.PI - 1e-6)) return null;
+    const axis = p3Unit(p3Cross(vDir, uDir));
+    if (!axis) return null;
+    const radialStart = p3Scale(vDir, -1);
+    const radialEnd = p3Rotate(radialStart, axis, angle);
+    const width0 = fitting.width0 > 0 ? fitting.width0 : fitting.width2;
+    const width2 = fitting.width2 > 0 ? fitting.width2 : width0;
+    const height2 = fitting.height2 !== undefined && fitting.height2 > 0
+      ? fitting.height2
+      : (fitting.height0 !== undefined && fitting.height0 > 0 ? fitting.height0 : width2);
+    const endLine = p3Add(fitting.pt0, p3Scale(axis, width0 / 2));
+    const outlineA = p3Add(
+      fitting.pt2,
+      p3Add(p3Scale(radialEnd, height2 / 2), p3Scale(axis, width2 / 2)),
+    );
+    const outlineB = p3Add(
+      fitting.pt2,
+      p3Add(p3Scale(radialEnd, height2 / 2), p3Scale(axis, -width2 / 2)),
+    );
+    return originRays([fitting.pt1, endLine, outlineA, outlineB]);
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Duct dimension (`TCH_HVACDIMENSION`)
 // ---------------------------------------------------------------------------
@@ -1370,4 +1518,14 @@ function linePairs(segments: readonly (readonly [V2, V2])[]): Primitive[] {
     points.push({ x: from.x, y: from.y, z: 0 }, { x: to.x, y: to.y, z: 0 });
   }
   return points.length >= 2 ? [{ kind: 1, points }] : [];
+}
+
+/** Native T30 plan strips draw curves from the origin to each end point. */
+function originRays(points: readonly Point3[]): Primitive[] {
+  const out: Primitive[] = [];
+  for (const point of points) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+    out.push({ kind: 0, points: [{ x: 0, y: 0, z: 0 }, { x: point.x, y: point.y, z: 0 }] });
+  }
+  return out;
 }

@@ -578,7 +578,7 @@ test('base-4 TCH_PIPEMULTDIM draws its line and label', () => {
   const parsed = parseResult(buildRecordsFrame(185n, 186n, [record]));
   assert.equal(parsed.applied, 2);
 });
-test('base-4 TCH_WELL draws its well circle and label', () => {
+test('base-4 TCH_WELL draws its block reference and label', () => {
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
   main.byte(1); main.byte(0); main.byte(0); writeInlineText(main, '');
@@ -730,7 +730,7 @@ test('base-4 TCH_DUCTNODE tolerates a negative makeup count', () => {
   assert.equal(parsed.applied, 0);
   assert.ok(parsed.diagnostics.some(code => code.startsWith('vendor.tch.ductnode_makeup_count')));
 });
-test('base-4 TCH_WELLDIM draws its dimension line', () => {
+test('base-4 TCH_WELLDIM draws its dimension lines', () => {
   const main = new BitWriter();
   main.byte(4); main.bitDouble(100); main.bitDouble(0); main.byte(0);
   main.byte(3); main.bitDouble(1); main.bitDouble(1); main.bitShort(7);
@@ -738,7 +738,7 @@ test('base-4 TCH_WELLDIM draws its dimension line', () => {
   main.rawDouble(0); main.rawDouble(0); main.rawDouble(500); main.rawDouble(0);
   const record = makeRecord('TCH_WELLDIM', 0xbde0n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(205n, 206n, [record]));
-  assert.equal(parsed.applied, 1);
+  assert.equal(parsed.applied, 2);
 });
 test('base-4 TCH_VENTPIPE reads the prototype and duct fields', () => {
   const main = new BitWriter();
@@ -756,7 +756,7 @@ test('base-4 TCH_VENTPIPE reads the prototype and duct fields', () => {
   main.bitDouble(0); main.bitDouble(0); main.byte(0);
   const record = makeRecord('TCH_VENTPIPE', 0xbdf0n, main, { dwgVersion: 1015 });
   const parsed = parseResult(buildRecordsFrame(207n, 208n, [record]));
-  assert.equal(parsed.applied, 1);
+  assert.equal(parsed.applied, 3);
 });
 test('base-4 TCH_TRENCHFITTING draws its point cross', () => {
   const main = new BitWriter();

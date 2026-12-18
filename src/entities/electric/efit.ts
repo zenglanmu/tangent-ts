@@ -224,10 +224,17 @@ export function eFittingElbow2dPoints(
  * Plan endpoints of a straight tee, relative to the stored Mid and the
  * MajBr/MinBr branch axes (native order, with the two beveled branch corners).
  */
-export function eFittingTee2dPoints(
-  data: EFittingData,
-  reasons: Map<string, number>,
-): Point3[] | null {
+interface TeeCorePlan {
+  points: Point3[];
+  u: Point3;
+  v: Point3;
+  length1: number;
+  length2: number;
+  body: number;
+  inset: number;
+}
+
+function teeCorePlan(data: EFittingData, reasons: Map<string, number>): TeeCorePlan | null {
   const u = normalize(data.majBr ?? { x: 0, y: 0, z: 0 });
   const v = normalize(data.minBr ?? { x: 0, y: 0, z: 0 });
   if (!u || !v) {
@@ -258,23 +265,43 @@ export function eFittingTee2dPoints(
     y: data.mid.y + u.y * along + v.y * side,
     z: 0,
   });
-  const p0 = at(halfMain, -halfBody);
-  const p1 = at(halfMain, halfBody);
-  const p2 = at(halfMain - inset, halfBody);
-  const p3 = at(halfBody, halfBody + inset);
-  const p4 = at(halfBody, tip);
-  const p5 = at(-halfBody, tip);
-  const p6 = at(-halfBody, halfBody + inset);
-  const p7 = at(-(halfBody + inset), halfBody);
-  const p8 = at(-halfMain, halfBody);
-  const p9 = at(-halfMain, -halfBody);
+  return {
+    points: [
+      at(halfMain, -halfBody),
+      at(halfMain, halfBody),
+      at(halfMain - inset, halfBody),
+      at(halfBody, halfBody + inset),
+      at(halfBody, tip),
+      at(-halfBody, tip),
+      at(-halfBody, halfBody + inset),
+      at(-(halfBody + inset), halfBody),
+      at(-halfMain, halfBody),
+      at(-halfMain, -halfBody),
+    ],
+    u, v, length1, length2, body, inset,
+  };
+}
+
+export function eFittingTee2dPoints(
+  data: EFittingData,
+  reasons: Map<string, number>,
+): Point3[] | null {
+  const plan = teeCorePlan(data, reasons);
+  if (!plan) return null;
+  const [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9] = plan.points;
   if ((data.style ?? 0) === 2) {
     if ((data.corner ?? 0) !== 2) {
       bump(reasons, 'vendor.tch.efitting_2d_tee_pending');
       return null;
     }
-    const cut = inset + body * Math.tan(Math.PI / 8);
-    const bevel = at(halfMain - cut, -halfBody);
+    const halfMain = plan.length1 / 2;
+    const halfBody = plan.body / 2;
+    const cut = plan.inset + plan.body * Math.tan(Math.PI / 8);
+    const bevel = {
+      x: data.mid.x + plan.u.x * (halfMain - cut) + plan.v.x * (-halfBody),
+      y: data.mid.y + plan.u.y * (halfMain - cut) + plan.v.y * (-halfBody),
+      z: 0,
+    };
     return [p5, p1, p0, p1, p2, p3, p4, p5, p6, bevel, p7, p8, p9];
   }
   return [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9];
@@ -384,6 +411,244 @@ function teeStyle01Faces(data: EFittingData, reasons: Map<string, number>): Prim
   );
 }
 
+function add3(a: Point3, b: Point3): Point3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function sub3(a: Point3, b: Point3): Point3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function mul3(a: Point3, factor: number): Point3 {
+  return { x: a.x * factor, y: a.y * factor, z: a.z * factor };
+}
+
+function atZ(point: Point3, z: number): Point3 {
+  return { x: point.x, y: point.y, z };
+}
+
+function prismFaces(base: Point3[], height: number, normal: Point3): Primitive[] {
+  if (base.length !== 4 || !(height > 0)) return [];
+  const top = base.map(point => add3(point, mul3(normal, height)));
+  const faces: Primitive[] = [closedFace(base), closedFace(top)];
+  for (let index = 0; index < 4; index += 1) {
+    const next = (index + 1) % 4;
+    faces.push(closedFace([base[index], base[next], top[next], top[index]]));
+  }
+  return faces;
+}
+
+function lineIntersection2(
+  pointA: Point3,
+  dirA: Point3,
+  pointB: Point3,
+  dirB: Point3,
+): Point3 | null {
+  const den = dirA.x * dirB.y - dirA.y * dirB.x;
+  if (!(Math.abs(den) > 1e-12)) return null;
+  const dx = pointB.x - pointA.x;
+  const dy = pointB.y - pointA.y;
+  const t = (dx * dirB.y - dy * dirB.x) / den;
+  return { x: pointA.x + dirA.x * t, y: pointA.y + dirA.y * t, z: pointA.z };
+}
+
+function outwardNormals(polygon: Point3[]): Point3[] {
+  let area = 0;
+  for (let index = 0; index < polygon.length; index += 1) {
+    const next = (index + 1) % polygon.length;
+    area += polygon[index].x * polygon[next].y - polygon[next].x * polygon[index].y;
+  }
+  const sign = area >= 0 ? 1 : -1;
+  return polygon.map((point, index) => {
+    const next = polygon[(index + 1) % polygon.length];
+    const dx = next.x - point.x;
+    const dy = next.y - point.y;
+    const length = Math.hypot(dx, dy);
+    if (!(length > 1e-12)) return { x: 0, y: 0, z: 0 };
+    return { x: sign * dy / length, y: -sign * dx / length, z: 0 };
+  });
+}
+
+function wallPrisms(
+  polygon: Point3[],
+  openEdges: Set<number>,
+  thickness: number,
+  height: number,
+  normal: Point3,
+  baseZ: number,
+): Primitive[] {
+  const count = polygon.length;
+  const normals = outwardNormals(polygon);
+  const faces: Primitive[] = [];
+  for (let index = 0; index < count; index += 1) {
+    if (openEdges.has(index)) continue;
+    const next = (index + 1) % count;
+    const prev = (index - 1 + count) % count;
+    const a = polygon[index];
+    const b = polygon[next];
+    const normalA = normals[index];
+    const aOffset = { x: a.x + normalA.x * thickness, y: a.y + normalA.y * thickness, z: a.z };
+    const bOffset = { x: b.x + normalA.x * thickness, y: b.y + normalA.y * thickness, z: b.z };
+    let outerA = aOffset;
+    if (!openEdges.has(prev)) {
+      const prevNormal = normals[prev];
+      const prevStart = {
+        x: a.x + prevNormal.x * thickness,
+        y: a.y + prevNormal.y * thickness,
+        z: a.z,
+      };
+      const prevDir = { x: a.x - polygon[prev].x, y: a.y - polygon[prev].y, z: 0 };
+      const dir = { x: b.x - a.x, y: b.y - a.y, z: 0 };
+      outerA = lineIntersection2(aOffset, dir, prevStart, prevDir) ?? aOffset;
+    }
+    let outerB = bOffset;
+    if (!openEdges.has(next)) {
+      const nextNormal = normals[next];
+      const nextStart = {
+        x: b.x + nextNormal.x * thickness,
+        y: b.y + nextNormal.y * thickness,
+        z: b.z,
+      };
+      const dir = { x: b.x - a.x, y: b.y - a.y, z: 0 };
+      const nextDir = {
+        x: polygon[(next + 1) % count].x - b.x,
+        y: polygon[(next + 1) % count].y - b.y,
+        z: 0,
+      };
+      outerB = lineIntersection2(bOffset, dir, nextStart, nextDir) ?? bOffset;
+    }
+    const base = [
+      atZ(a, baseZ),
+      atZ(b, baseZ),
+      atZ(outerB, baseZ),
+      atZ(outerA, baseZ),
+    ];
+    faces.push(...prismFaces(base, height, normal));
+  }
+  return faces;
+}
+
+function horizontalNormal(data: EFittingData): Point3 | null {
+  return normalize(data.majNor ?? data.normal ?? { x: 0, y: 0, z: 1 }) ??
+    normalize({ x: 0, y: 0, z: 1 });
+}
+
+function elbowStyle2Faces(data: EFittingData, reasons: Map<string, number>): Primitive[] {
+  if ((data.transFit ?? 0) !== 0) {
+    bump(reasons, 'vendor.tch.efitting_spatial_transfit_pending');
+    return [];
+  }
+  const plan = eFittingElbow2dPoints(data, reasons);
+  if (!plan || plan.length !== 8) return [];
+  const u = normalize(data.majBr ?? { x: 0, y: 0, z: 0 });
+  const v = normalize(data.minBr ?? { x: 0, y: 0, z: 0 });
+  const normal = horizontalNormal(data);
+  const body = data.bodyWidth ?? data.width;
+  const height = data.height ?? data.width;
+  if (!u || !v || !normal || !(body > 0) || !(height > 0)) {
+    bump(reasons, 'vendor.tch.efitting_spatial_geometry');
+    return [];
+  }
+  const baseZ = data.mid.z;
+  const half = body / 2;
+  const outerCorner = atZ(add3(data.mid, add3(mul3(u, half), mul3(v, -half))), 0);
+  const p2 = plan[2];
+  const p3 = plan[3];
+  const p4 = plan[4];
+  const p5 = plan[5];
+  const p6 = plan[6];
+  const p7 = plan[7];
+  const wallPlan = [outerCorner, p2, p3, p4, p5, p6, p7];
+  const faces = wallPrisms(wallPlan, new Set([1, 5]), 30, height, normal, baseZ);
+  const rungHeight = 10;
+  const rungWidth = 50;
+  const across = mul3(u, body);
+  const arm1 = [
+    atZ(p4, baseZ),
+    atZ(add3(p4, across), baseZ),
+    atZ(add3(add3(p4, across), mul3(v, rungWidth)), baseZ),
+    atZ(add3(p4, mul3(v, rungWidth)), baseZ),
+  ];
+  faces.push(...prismFaces(arm1, rungHeight, normal));
+  const arm2 = [
+    atZ(p5, baseZ),
+    atZ(add3(p5, mul3(v, -body)), baseZ),
+    atZ(add3(add3(p5, mul3(v, -body)), mul3(u, -rungWidth)), baseZ),
+    atZ(add3(p5, mul3(u, -rungWidth)), baseZ),
+  ];
+  faces.push(...prismFaces(arm2, rungHeight, normal));
+  const innerMid = mul3(add3(p4, p5), 0.5);
+  const bisector = normalize(sub3(innerMid, outerCorner));
+  if (!bisector) {
+    bump(reasons, 'vendor.tch.efitting_spatial_geometry');
+    return faces;
+  }
+  const perp = { x: -bisector.y, y: bisector.x, z: 0 };
+  const halfRung = rungWidth / 2;
+  const outerCenter = add3(outerCorner, mul3(bisector, halfRung));
+  const diagonal = [
+    atZ(add3(innerMid, mul3(perp, halfRung)), baseZ),
+    atZ(add3(innerMid, mul3(perp, -halfRung)), baseZ),
+    atZ(add3(outerCenter, mul3(perp, -halfRung)), baseZ),
+    atZ(add3(outerCenter, mul3(perp, halfRung)), baseZ),
+  ];
+  faces.push(...prismFaces(diagonal, rungHeight, normal));
+  return faces;
+}
+
+function teeStyle2Faces(data: EFittingData, reasons: Map<string, number>): Primitive[] {
+  if ((data.transFit ?? 0) !== 0) {
+    bump(reasons, 'vendor.tch.efitting_spatial_transfit_pending');
+    return [];
+  }
+  const plan = teeCorePlan(data, reasons);
+  if (!plan) return [];
+  const normal = horizontalNormal(data);
+  const height = data.height ?? data.width;
+  if (!normal || !(height > 0)) {
+    bump(reasons, 'vendor.tch.efitting_spatial_geometry');
+    return [];
+  }
+  const baseZ = data.mid.z;
+  const [p0, p1, p2, p3, p4, p5, p6, p7, p8, p9] = plan.points;
+  const faces = wallPrisms(plan.points, new Set([0, 4, 8]), 30, height, normal, baseZ);
+  const rungHeight = 10;
+  const rungWidth = 50;
+  const spacing = Math.trunc((((plan.length1 - plan.body) * 0.5 + plan.body) - rungWidth) / 3);
+  for (let index = 0; index < 4; index += 1) {
+    const start = add3(p7, mul3(plan.u, index * spacing));
+    const base = [
+      atZ(start, baseZ),
+      atZ(add3(start, mul3(plan.v, -plan.body)), baseZ),
+      atZ(add3(add3(start, mul3(plan.v, -plan.body)), mul3(plan.u, rungWidth)), baseZ),
+      atZ(add3(start, mul3(plan.u, rungWidth)), baseZ),
+    ];
+    faces.push(...prismFaces(base, rungHeight, normal));
+  }
+  const branch = [
+    atZ(p6, baseZ),
+    atZ(p3, baseZ),
+    atZ(add3(p3, mul3(plan.v, rungWidth)), baseZ),
+    atZ(add3(p6, mul3(plan.v, rungWidth)), baseZ),
+  ];
+  faces.push(...prismFaces(branch, rungHeight, normal));
+  const lineOffsetH = add3(p7, mul3(plan.v, rungWidth));
+  const lineOffsetC = add3(p2, mul3(plan.v, rungWidth));
+  const lineDir = sub3(lineOffsetC, lineOffsetH);
+  const interH = lineIntersection2(lineOffsetH, lineDir, p7, sub3(p6, p7));
+  const interC = lineIntersection2(lineOffsetH, lineDir, p2, sub3(p3, p2));
+  if (interH && interC) {
+    const junction = [
+      atZ(p7, baseZ),
+      atZ(p2, baseZ),
+      atZ(interC, baseZ),
+      atZ(interH, baseZ),
+    ];
+    faces.push(...prismFaces(junction, rungHeight, normal));
+  }
+  return faces;
+}
+
 /** Native 3D fitting faces; unported style/corner branches keep explicit pending codes. */
 export function eFitting3dPrimitives(data: EFittingData, reasons: Map<string, number>): Primitive[] {
   if (!data.native) return [];
@@ -394,6 +659,10 @@ export function eFitting3dPrimitives(data: EFittingData, reasons: Map<string, nu
       const faces = elbowStyle01Faces(data, reasons);
       if (faces.length > 0) return faces;
     }
+    if (style === 2 && corner === 2) {
+      const faces = elbowStyle2Faces(data, reasons);
+      if (faces.length > 0) return faces;
+    }
     bump(reasons, 'vendor.tch.efitting_spatial_elbow_pending');
     return [];
   }
@@ -401,6 +670,10 @@ export function eFitting3dPrimitives(data: EFittingData, reasons: Map<string, nu
     const style = data.style ?? 0;
     if (style <= 1) {
       const faces = teeStyle01Faces(data, reasons);
+      if (faces.length > 0) return faces;
+    }
+    if (style === 2) {
+      const faces = teeStyle2Faces(data, reasons);
       if (faces.length > 0) return faces;
     }
     bump(reasons, 'vendor.tch.efitting_spatial_tee_pending');

@@ -1478,14 +1478,14 @@ test('base-14 TCH_HVACDIMENSIONEX reads its version-only body', () => {
   assert.equal(rebuilt.applied, 0);
 });
 
-test('base-14 TCH_IDENTITY reads its version-4 fields and emits the frame approximation', () => {
+test('base-14 TCH_IDENTITY reads its version-4 fields and emits the chart drawing', () => {
   const frame = frames('base14_missing.frames.txt').get('TCH_IDENTITY');
   assert.ok(frame, 'missing base-14 TCH_IDENTITY fixture');
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
-  assert.ok(decoded.diagnostics.some(line =>
-    line.startsWith('vendor.tch.identity_frame_approx')));
+  assert.equal(decoded.applied, 694);
+  assert.equal(decoded.diagnostics.some(line =>
+    line.startsWith('vendor.tch.identity_frame_approx')), false);
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1499,7 +1499,7 @@ test('base-14 TCH_IDENTITY reads its version-4 fields and emits the frame approx
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
   assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
+  assert.equal(rebuilt.applied, 694);
 });
 
 test('base-14 TCH_Section reads the version-2 curve/section fields', () => {

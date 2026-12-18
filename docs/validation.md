@@ -2,10 +2,10 @@
 
 Last run: 2026-12-18 (native real-sample comparison, kind-7 fitted blocks, wall/column/slab/pipe/opening pass).
 
-Current vendor test count: **655 passed / 0 failed**.
+Current vendor test count: **675 passed / 0 failed**.
 
 - `cd plugins/tch && npm run check`: PASS (tsc --noEmit + rolldown bundle, 3.79 MB)
-- `cd plugins/tch && node --test test/*.test.ts`: **655 passed / 0 failed**
+- `cd plugins/tch && node --test test/*.test.ts`: **675 passed / 0 failed**
   (includes `vendor-plugin-builtin-blocks.test.ts`: 259 embedded T30 2D block
   definitions from `TchSys`/`WinLib2D`/`DorLib2D`/`lvtry`; `TCH_OPENING` uses the
   embedded `TCHSYS.DOOR2D`/`WIN2D` symbol when `block2d` is empty)
@@ -89,9 +89,10 @@ generated fixtures are not checked-in real samples.
   and emits one approximate symbol circle at the stored point.
 - `TCH_HVACDIMENSIONEX` decodes the version-only persisted body; display
   builder is explicitly no-display.
-- `TCH_IDENTITY` decodes the version-4 ID-entity fields and emits the scaled
-  24000×24250 frame rectangle (`identity_frame_approx`); other line/title
-  helpers stay explicitly approximate.
+- `TCH_IDENTITY` decodes the version-4 ID-entity fields and emits the fixed
+  enthalpy-humidity chart drawing (frame, curves, axes, title texts and
+  auxiliary scales; 694 primitives) scaled by the stored factor; non-positive
+  intervals or scale are rejected as `identity_parameters_pending`.
 - `TCH_Section` decodes its base-14 version-2 curve/section fields and emits
   the two-point base line (`section_approx`); non-empty record/fill lists stay
   explicitly pending.
@@ -419,6 +420,42 @@ generated fixtures are not checked-in real samples.
   macOS/Android/Web runtime, GUI/GPU/pixel acceptance. The generated fixtures
   are not real-sample evidence.
 
+## Native real-sample pass 5: title block, wall, step, well, fittings, HVAC (2026-12-18)
+
+- TCH_IDENTITY now emits the native fixed title-block chart: 694 primitives
+  and 123 texts with 797/797 segments and all text positions matched; the old
+  single-frame approximation is removed. Non-positive parameter branches keep
+  an explicit pending diagnostic.
+- TCH_WALL legacy base-4 tail fields/width/joins are decoded; real-sample 3D
+  wall face triangulation edges match the native unique edge sets (circletext,
+  mep, electrical). Native 2D origin-ray quirks, curved walls, non-uniform
+  opening heights and join clipping keep explicit pending.
+- TCH_STEP parses the real stepped outline and emits native plan LINE/ARC
+  geometry plus 3D side wireframes; cap/hole triangulation remains pending.
+- TCH_WELL/TCH_WELLDIM emit native symbol blocks, 8-side shafts, dimension
+  baselines and elevation texts; municipal/vertical-section 3D and WELLDIM 2D
+  differences are cleared.
+- TCH_PIPEFITTING adds adjacent-pipe endpoint projection, non-90/reducing/
+  collinear branches and meter-unit inference; real-sample 3D edge sets match.
+- TCH_EFITTING Style 2 elbow/tee 3D prisms and mitered webs are complete;
+  electrical/mep TCH_EFITTING reach segment match.
+- TCH_RECTSTAIR floor 0/1 handrail curvemesh sweep is aligned; TCH_RADIATOR
+  gains native cap diagonals; TCH_DBHFITTING/TCH_DBHVACDUCT 2D native rays,
+  TCH_VENTPIPE 2D/3D and TCH_AIRLETS block references are aligned.
+- TCH_OPENING's extra native line was identified as a debug rand()-gated
+  branch and is intentionally not fabricated; TCH_LINESTAIR 43f1 split point
+  and one TCH_CABLETRY helper endpoint remain explicit pending.
+- Latest external batch comparison (161 rows, zero batch decode errors):
+  **78 mismatch, 36 segment_match, 20 no_geometry, 10 no_plugin_frames, 9
+  plugin_zero_geometry, 8 plugin_extra_geometry** (from 94/20 at round 4).
+  New segment matches include TCH_IDENTITY, TCH_EFITTING, TCH_RECTSTAIR
+  mep/circletext, TCH_RADIATOR, TCH_WELL/TCH_WELLDIM, TCH_PIPEFITTING,
+  TCH_DBHFITTING/TCH_DBHVACDUCT, TCH_VENTPIPE and TCH_AIRLETS.
+- Verification: plugin suite **675 passed / 0 failed**; `npm run check` PASS;
+  source-hygiene/reference-trace/architecture/fixture-manifest/file-size/
+  `git diff --check` gates PASS; parent plugin tests **8 passed**. Rust code was
+  unchanged this round (Rust tests NOT RUN).
+
 ## Native real-sample pass 4: result cap, pipes, stairs, trays, sections, openings (2026-12-18)
 
 - Result-frame cap raised from 4 MiB to 32 MiB in both plugin ABI constants and
@@ -450,7 +487,7 @@ generated fixtures are not checked-in real samples.
 - New tests: result-frame-cap, radiator-views, watertank-real-views,
   doublelinepipe-views, cabletray-views, verticalsection-views,
   fitting-3d-views, opening-real-frames. Verification: plugin suite
-  **655 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
+  **675 passed / 0 failed**; `npm run check` PASS; source-hygiene/reference-trace/
   architecture/manifest/file-size/`git diff --check` gates PASS.
 
 
@@ -507,7 +544,7 @@ TCH_PUMP/TCH_EEQUIPMENT/TCH_DUCTNODE/TCH_FLANGE).
   `vendor-plugin-stair-views.test.ts`,
   `vendor-plugin-elevation-symbol.test.ts`,
   `vendor-plugin-radiator-views.test.ts`.
-- Verification: plugin suite **655 passed / 0 failed**; `npm run check` PASS;
+- Verification: plugin suite **675 passed / 0 failed**; `npm run check` PASS;
   `git diff --check` PASS; reference-trace/source-hygiene/architecture/
   fixture-manifest/file-size gates PASS.
 

@@ -138,14 +138,16 @@ test('straight wall spatial emits box edges and opening cut frames on both faces
   const wallEntity = result.entities.find(entity => entity.handle === wallHandle);
   assert.ok(wallEntity);
   const segments = uniqueSegments(wallEntity);
-  // 12 box edges plus 12 opening frame edges (4 per wall face and 4 across).
-  assert.equal(segments.size, 24);
+  // 12 box edges, 12 opening frame edges and 16 side-face triangulation edges.
+  assert.equal(segments.size, 40);
   const hasSegment = (a: string, b: string): boolean =>
     segments.has(`${a}|${b}`) || segments.has(`${b}|${a}`);
   assert.ok(hasSegment('1500,-100,900', '1500,100,900'));
   assert.ok(hasSegment('2500,-100,2100', '2500,100,2100'));
   assert.ok(hasSegment('1500,-100,900', '1500,-100,2100'));
   assert.ok(hasSegment('2500,100,900', '2500,100,2100'));
+  assert.ok(hasSegment('0,100,0', '1500,100,900'));
+  assert.ok(hasSegment('2500,-100,900', '0,-100,0'));
   assert.ok(!result.diagnostics.some(line => line.includes('wall_opening_cut_pending')));
 });
 
@@ -162,7 +164,8 @@ test('wall spatial marks corner-window and arc-window branches pending while kee
   assert.ok(result.diagnostics.includes('vendor.tch.wall_spatial: wall_opening_kind3_branch_pending=1'));
   const wallEntity = result.entities.find(entity => entity.handle === wallHandle);
   assert.ok(wallEntity);
-  assert.equal(uniqueSegments(wallEntity).size, 36);
+  // Two openings add the side-face triangulation edges between the jambs.
+  assert.equal(uniqueSegments(wallEntity).size, 62);
 });
 
 test('virtual wall draws only its centerline in plan, spatial and projected views', () => {

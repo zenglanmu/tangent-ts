@@ -289,10 +289,17 @@ test('rect stair spatial matches native flight, slab and floor-2 rail edges', ()
   const mep = parseFrame(decodeView(fixtureFrame('mep.frames.txt', 'TCH_RECTSTAIR', '27a8'), 'spatial'));
   const mepEntity = mep.entities.find(item => item.handle === 0x27a8n);
   assert.ok(mepEntity);
-  assert.equal(entitySegments(mepEntity, true).length, 303);
+  assert.equal(entitySegments(mepEntity, true).length, 333);
   assert.ok(hasSegment(entitySegments(mepEntity, true),
     [57651.13096536536, -35464.10716155032, 1530],
     [59151.13096536536, -35464.10716155032, 1530]));
+  // Floor-0 swept handrail tube: start cap vertical edge and mitered top run.
+  assert.ok(hasSegment(entitySegments(mepEntity, true),
+    [61733.63096536536, -34064.10716155032, 1046.3636363636365],
+    [61733.63096536536, -34064.10716155032, 1166.3636363636365]));
+  assert.ok(hasSegment(entitySegments(mepEntity, true),
+    [59061.13096536489, -33864.10716155032, 2539.5454545454545],
+    [59061.13096536489, -33864.10716155032, 2659.5454545454545]));
 
   for (const [handle, count] of [[0x3167n, 14], [0x3169n, 14]] as const) {
     const file = handle === 0x3167n ? '3167' : '3169';
@@ -305,7 +312,10 @@ test('rect stair spatial matches native flight, slab and floor-2 rail edges', ()
   const floor1 = parseFrame(decodeView(fixtureFrame('circletext.frames.txt', 'TCH_RECTSTAIR', '32b8'), 'spatial'));
   const e32b8 = floor1.entities.find(item => item.handle === 0x32b8n);
   assert.ok(e32b8);
-  assert.equal(entitySegments(e32b8, true).length, 303);
+  assert.equal(entitySegments(e32b8, true).length, 341);
+  assert.ok(hasSegment(entitySegments(e32b8, true),
+    [-54112.72142652878, -99604.66025182148, 771.6666666666666],
+    [-54112.72142652878, -99604.66025182148, 891.6666666666666]));
 
   const electrical = parseFrame(decode(fixtureFrame('electrical.frames.txt', 'TCH_RECTSTAIR', '8555')));
   const e8555 = electrical.entities.find(item => item.handle === 0x8555n);
@@ -320,5 +330,5 @@ test('rect stair spatial matches native flight, slab and floor-2 rail edges', ()
   const spatial = parseFrame(decodeView(fixtureFrame('electrical.frames.txt', 'TCH_RECTSTAIR', '8555'), 'spatial'));
   const spatialEntity = spatial.entities.find(item => item.handle === 0x8555n);
   assert.ok(spatialEntity);
-  assert.equal(entitySegments(spatialEntity, true).length, 272);
+  assert.equal(entitySegments(spatialEntity, true).length, 310);
 });

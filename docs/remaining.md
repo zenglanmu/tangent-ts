@@ -119,6 +119,19 @@ boxes and rect-stair floor/rail paths (curvemesh handrail pending); TCH_RADIATOR
 plan geometry is flattened to z=0 like the native polyline. The result-frame cap
 is raised to 32 MiB in both plugin and host, so large full-drawing spatial
 decodes no longer fail; text/hatch/table-tail branches remain pending.
+Round 5: TCH_IDENTITY now emits the native fixed title-block chart (694
+primitives/123 texts); TCH_WALL legacy base-4 tail fields and real-sample 3D
+face triangulation edges are aligned (2D origin-ray quirk remains pending);
+TCH_STEP parses the real stepped outline and emits native plan lines/arcs plus
+3D side wireframes (cap triangulation pending); TCH_WELL/TCH_WELLDIM emit native
+symbol blocks, 8-side shafts and dimension baselines/text; TCH_PIPEFITTING
+handles adjacent pipe endpoints, non-90/reducing/collinear branches and meter
+units; TCH_EFITTING Style 2 elbow/tee 3D faces are complete; TCH_RECTSTAIR floor
+0/1 handrail curvemesh is aligned; TCH_RADIATOR adds native cap diagonals; HVAC
+DBHFITTING/DBHVACDUCT 2D origin-ray branches, VENTPIPE 2D/3D and AIRLETS block
+references are aligned. Remaining pending includes TCH_OPENING native debug
+rand() line, TCH_LINESTAIR 43f1 side split, one TCH_CABLETRY helper endpoint, TCH
+SLAB/WALL_PATCH, turn/curved branches, etc.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -131,7 +144,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **655 passed**; the
+Current verification (2026-12-18): the vendor test suite **675 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

@@ -80,19 +80,20 @@ test('TCH_SLAB draws the 2D boundary at zero and the hole at the stored elevatio
   assert.equal(result.entities[0].primitives[1].points[0].z, 500);
 });
 
-test('TCH_STEP draws its outline at the elevation', () => {
+test('TCH_STEP draws its stepped edges in plan at z=0', () => {
   const main = new BitWriter();
   base(main);
   main.byte(1);
   main.bitLong(3); // type
   main.bitDouble(300); // elevation
   polygon(main, [[0, 0], [300, 0], [300, 150], [0, 150]]);
+  main.bitShort(1); // one riser level
   main.bitDouble(20); main.bitDouble(150);
   const record = makeRecord('TCH_STEP', 0x903n, main);
   const result = parseResult(decode(buildRecordsFrame(7n, 8n, [record])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
-  assert.equal(result.entities[0].primitives[0].points[0].z, 300);
+  assert.equal(result.applied, 2);
+  assert.equal(result.entities[0].primitives[0].points[0].z, 0);
 });
 
 test('TCH_HANDRAIL draws the 3D path', () => {

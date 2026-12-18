@@ -35,8 +35,8 @@ function parseFrameRecords(line: string): VendorRecord[] {
   return parseRecords(view, 28, view.getUint32(24, true));
 }
 
-function sampleRecords(className?: string): VendorRecord[] {
-  const lines = fs.readFileSync(path.join(framesDir, 'water-pump.frames.txt'), 'utf8').split('\n');
+function frameRecords(file: string, className?: string): VendorRecord[] {
+  const lines = fs.readFileSync(path.join(framesDir, file), 'utf8').split('\n');
   const out: VendorRecord[] = [];
   for (const line of lines) {
     if (!line.startsWith('SYMFRAME ')) continue;
@@ -44,6 +44,10 @@ function sampleRecords(className?: string): VendorRecord[] {
     out.push(...parseFrameRecords(line));
   }
   return out;
+}
+
+function sampleRecords(className?: string): VendorRecord[] {
+  return frameRecords('water-pump.frames.txt', className);
 }
 
 function combinedFrame(records: readonly VendorRecord[]): ArrayBuffer {
@@ -232,7 +236,7 @@ test('real TCH_PIPEFITTING 3D tubes match native counts and coordinates', () => 
   const model = modelFromRecords(records);
   const context = pipeFittingViewContext(model);
   const expected: Record<string, number> = {
-    '1050': 32, '1051': 56, '1072': 32, '13f1': 32, '13f5': 32, '1403': 64,
+    '1050': 32, '1051': 56, '1072': 32, '13f1': 32, '13f5': 32, '1403': 72,
   };
   for (const [handleHex, count] of Object.entries(expected)) {
     const entry = model.pipeFittingData?.find(item => item.handle === BigInt(`0x${handleHex}`));
@@ -256,6 +260,104 @@ test('real TCH_PIPEFITTING 3D tubes match native counts and coordinates', () => 
   assert.ok(hasSegment(elbowSegments,
     { x: 36752.769833089282, y: 9874.6488991018377, z: 2000 },
     { x: 36767.414494029952, y: 9874.6488991018377, z: 2035.3553390593274 }));
+});
+
+test('vertical-section meter-unit fittings use pipe curve endpoints and scaled diameter', () => {
+  const records = frameRecords('vertical-section.frames.txt');
+  const model = modelFromRecords(records);
+  const context = pipeFittingViewContext(model);
+  assert.equal(context.scaleMeter, true);
+  const expected: Record<string, number> = {
+    '41490': 32, '415e2': 32, '415e3': 32, '504a3': 32, '5056b': 32,
+  };
+  for (const [handleHex, count] of Object.entries(expected)) {
+    const entry = model.pipeFittingData?.find(item => item.handle === BigInt(`0x${handleHex}`));
+    assert.ok(entry, `vertical fitting ${handleHex}`);
+    const reasons = new Map<string, number>();
+    const segments = pipeFittingSpatialSegments(entry.data, context, reasons);
+    assert.equal(uniqueSegmentCount(segments), count, `${handleHex} segment count`);
+    assert.equal(reasons.size, 0, `${handleHex} diagnostics ${[...reasons.keys()].join(',')}`);
+  }
+  const diagonal = model.pipeFittingData?.find(item => item.handle === 0x415e2n);
+  assert.ok(diagonal);
+  const segments = pipeFittingSpatialSegments(diagonal.data, context);
+  assert.ok(hasSegment(segments,
+    { x: 1111268.5257156051, y: 2406156.5979164126, z: 319766.72691593674 },
+    { x: 1111267.3260612551, y: 2406156.5979001001, z: 319766.69811593671 }, 2e-3));
+});
+
+test('fitting context takes pipe curve endpoints over raw interface directions', () => {
+  const model = modelFromRecords(sampleRecords());
+  const context = pipeFittingViewContext(model);
+  const entry = model.pipeFittingData?.find(item => item.handle === 0x1403n);
+  assert.ok(entry);
+  const segments = pipeFittingSpatialSegments(entry.data, context);
+  assert.equal(uniqueSegmentCount(segments), 72);
+  // Far arms follow the pipe endpoint z=450, not the fitting point z=450.00001577.
+  assert.ok(hasSegment(segments,
+    { x: 23913.065806801405, y: -3916.714052592557, z: 450 },
+    { x: 23927.710467742079, y: -3916.7140470170202, z: 414.64466094067308 }, 2e-4));
+});
+
+test('non-90, reducing and collinear two-interface fittings build native tubes', () => {
+  const pipe = (start: [number, number, number], end: [number, number, number], diameter: number) => ({
+    start: { x: start[0], y: start[1], z: start[2] },
+    end: { x: end[0], y: end[1], z: end[2] },
+    diameter,
+  });
+  const fitting = (interfaces: Array<[bigint, [number, number, number]]>) => ({
+    point: { x: 0, y: 0, z: 0 },
+    version: 1,
+    scale: 100,
+    interfaces: interfaces.map(([handle, direction]) => ({
+      handle,
+      point: { x: 0, y: 0, z: 0 },
+      direction: { x: direction[0], y: direction[1], z: direction[2] },
+    })),
+  });
+  // 60-degree elbow between +X and (cos60, sin60).
+  const angled = fitting([[1n, [1000, 0, 0]], [2n, [500, 866.0254, 0]]]);
+  const angledContext = {
+    pipes: new Map([
+      [1n, pipe([0, 0, 0], [1000, 0, 0], 100)],
+      [2n, pipe([0, 0, 0], [500, 866.0254, 0], 100)],
+    ]),
+  };
+  const angledReasons = new Map<string, number>();
+  const angledSegments = pipeFittingSpatialSegments(angled, angledContext, angledReasons);
+  assert.equal(angledSegments.length, 72);
+  assert.equal(uniqueSegmentCount(angledSegments), 56);
+  assert.equal(angledReasons.size, 0);
+
+  // Reducing elbow: smaller pipe extends to the larger pipe distance, then elbow.
+  const reducing = fitting([[1n, [1000, 0, 0]], [2n, [0, 1000, 0]]]);
+  const reducingContext = {
+    pipes: new Map([
+      [1n, pipe([0, 0, 0], [1000, 0, 0], 100)],
+      [2n, pipe([0, 0, 0], [0, 1000, 0], 50)],
+    ]),
+  };
+  const reducingReasons = new Map<string, number>();
+  const reducingSegments = pipeFittingSpatialSegments(reducing, reducingContext, reducingReasons);
+  assert.equal(reducingSegments.length, 96);
+  assert.equal(reducingReasons.size, 0);
+  assert.ok(hasSegment(reducingSegments,
+    { x: 25, y: 50, z: 0 }, { x: 25, y: 100, z: 0 }, 1e-6));
+
+  // Collinear coupling: frustum between the two far points.
+  const coupling = fitting([[1n, [1000, 0, 0]], [2n, [-1000, 0, 0]]]);
+  const couplingContext = {
+    pipes: new Map([
+      [1n, pipe([0, 0, 0], [1000, 0, 0], 100)],
+      [2n, pipe([0, 0, 0], [-1000, 0, 0], 50)],
+    ]),
+  };
+  const couplingReasons = new Map<string, number>();
+  const couplingSegments = pipeFittingSpatialSegments(coupling, couplingContext, couplingReasons);
+  assert.equal(couplingSegments.length, 24);
+  assert.equal(couplingReasons.size, 0);
+  assert.ok(hasSegment(couplingSegments,
+    { x: 100, y: 50, z: 0 }, { x: -50, y: 25, z: 0 }, 1e-6));
 });
 
 test('combined records frame emits native flange/fitting spatial geometry', () => {

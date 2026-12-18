@@ -27,6 +27,9 @@ interface Primitive {
   radius?: number;
   cx?: number; cy?: number; cz?: number;
   text?: string;
+  block?: bigint;
+  origin?: Point;
+  scale?: Point;
 }
 interface ParsedResult {
   status: number;
@@ -102,8 +105,19 @@ function readResult(buffer: ArrayBuffer): ParsedResult {
         offset += 3 + length;
         primitives.push({ kind, text });
       } else if (kind === 5) {
+        const block = view.getBigUint64(offset, true);
+        const origin = {
+          x: view.getFloat64(offset + 8, true),
+          y: view.getFloat64(offset + 16, true),
+          z: view.getFloat64(offset + 24, true),
+        };
+        const scale = {
+          x: view.getFloat64(offset + 32, true),
+          y: view.getFloat64(offset + 40, true),
+          z: view.getFloat64(offset + 48, true),
+        };
         offset += 64;
-        primitives.push({ kind });
+        primitives.push({ kind, block, origin, scale });
       } else {
         throw new Error(`unexpected primitive kind ${kind}`);
       }
@@ -348,18 +362,18 @@ test('vent pipe straight rectangular prism emits six faces and twelve edges', ()
   assert.equal(wire.length, 12);
   assert.deepEqual(ventPipeViewSegments(data), wire);
   const box = bounds(wire.flat());
-  assert.deepEqual(box.x.map(value => Math.round(value * 1e6) / 1e6), [-2, 102]);
+  assert.deepEqual(box.x.map(value => Math.round(value * 1e6) / 1e6), [2, 98]);
   assert.deepEqual(box.y.map(value => Math.round(value * 1e6) / 1e6), [-10, 10]);
   assert.deepEqual(box.z.map(value => Math.round(value * 1e6) / 1e6), [-5, 5]);
 });
 
-test('vent pipe straight prism extends by half the flange thickness', () => {
+test('vent pipe straight prism trims half the flange thickness from each end', () => {
   const data = ventData({ flangeThickness: 50 });
   const wire = ventPipeWireSegments(data);
   assert.equal(wire.length, 12);
   const box = bounds(wire.flat());
-  assert.equal(box.x[0], -25);
-  assert.equal(box.x[1], 125);
+  assert.equal(box.x[0], 25);
+  assert.equal(box.x[1], 75);
   assert.equal(box.y[0], -10);
   assert.equal(box.y[1], 10);
   assert.equal(box.z[0], -5);
@@ -381,7 +395,7 @@ test('vent pipe vertical rectangular prism follows VDAngle', () => {
   const box = bounds(wire.flat());
   close(box.x[0], -5); close(box.x[1], 5);
   close(box.y[0], -10); close(box.y[1], 10);
-  assert.deepEqual(box.z, [-2, 102]);
+  assert.deepEqual(box.z, [2, 98]);
 
   const plan = ventPipePrimitives(data, new Map());
   assert.equal(plan.length, 1);
@@ -400,7 +414,7 @@ test('vent pipe circular run uses width as diameter with 40 sides and caps', () 
   const wire = ventPipeWireSegments(data);
   assert.equal(wire.length, 120);
   const box = bounds(wire.flat());
-  assert.deepEqual(box.x.map(value => Math.round(value * 1e6) / 1e6), [-2, 102]);
+  assert.deepEqual(box.x.map(value => Math.round(value * 1e6) / 1e6), [2, 98]);
   assert.deepEqual(box.y.map(value => Math.round(value * 1e6) / 1e6), [-10, 10]);
   assert.deepEqual(box.z.map(value => Math.round(value * 1e6) / 1e6), [-10, 10]);
 });
@@ -472,15 +486,16 @@ test('real TCH_VENTPIPE fixture decodes fields, plan geometry and spatial prisms
 
   const plan = readResult(decode(frameForHandle('6f9')));
   assert.equal(plan.status, 0);
-  assert.equal(plan.applied, 1);
-  const vertices = plan.entities[0].primitives[0];
-  assert.equal(vertices.kind, 0);
-  assert.ok(vertices.points?.length === 5);
-  const planBox = bounds(vertices.points ?? []);
+  assert.equal(plan.applied, 3);
+  const planPrimitives = plan.entities[0].primitives;
+  assert.equal(planPrimitives.length, 3);
+  assert.ok(planPrimitives.every(primitive => primitive.kind === 0));
+  const planBox = bounds(planPrimitives.flatMap(primitive => primitive.points ?? []));
   close(planBox.x[0], 54512.98387710162, 1e-6);
   close(planBox.x[1], 55977.81438915302, 1e-6);
   close(planBox.y[0], 30187.772140327415, 1e-6);
   close(planBox.y[1], 30437.772140327415, 1e-6);
+  assert.deepEqual(planBox.z, [0, 0]);
 
   const spatial = readResult(decodeView(frameForHandle('6f9'), 'spatial'));
   assert.equal(spatial.status, 0);
@@ -488,8 +503,8 @@ test('real TCH_VENTPIPE fixture decodes fields, plan geometry and spatial prisms
   const spatialPoints = spatial.entities[0].primitives[0].points ?? [];
   assert.equal(spatialPoints.length, 24);
   const spatialBox = bounds(spatialPoints);
-  close(spatialBox.x[0], 54487.98387710162, 1e-6);
-  close(spatialBox.x[1], 56002.81438915302, 1e-6);
+  close(spatialBox.x[0], 54537.98387710162, 1e-6);
+  close(spatialBox.x[1], 55952.81438915302, 1e-6);
   close(spatialBox.y[0], 30187.772140327415, 1e-6);
   close(spatialBox.y[1], 30437.772140327415, 1e-6);
   assert.deepEqual(spatialBox.z, [2000, 2200]);
@@ -509,7 +524,7 @@ test('real TCH_VENTPIPE fixture decodes fields, plan geometry and spatial prisms
   close(verticalBox.x[1], 58152.597565655684, 1e-6);
   close(verticalBox.y[0], 21998.623757322024, 1e-6);
   close(verticalBox.y[1], 23248.623757322024, 1e-6);
-  assert.deepEqual(verticalBox.z, [-2, 1852]);
+  assert.deepEqual(verticalBox.z, [2, 1848]);
 
   const kindLine = lines.find(line => line.startsWith('SYMFRAME TCH_VENTPIPE b73 '));
   assert.ok(kindLine);
@@ -540,6 +555,87 @@ test('real TCH_VENTPIPE fixture decodes 63 runs and leaves one degenerate run un
     else if (result.status === 1) noDisplay += 1;
   }
   assert.deepEqual({ drawn, noDisplay }, { drawn: 63, noDisplay: 1 });
+});
+
+test('real TCH_VENTPIPE frames match native plan lines and trimmed prism bounds', () => {
+  const expected: Record<string, {
+    plan: [number, number, number, number];
+    spatial: [number, number, number, number, number, number];
+  }> = {
+    '6f9': {
+      plan: [54512.983877, 55977.814389, 30187.772140, 30437.772140],
+      spatial: [54537.983877, 55952.814389, 30187.772140, 30437.772140, 2000, 2200],
+    },
+    '6fa': {
+      plan: [56152.814389, 56472.814389, 28709.840092, 30012.772140],
+      spatial: [56152.814389, 56472.814389, 28711.840092, 30010.772140, 2000, 2200],
+    },
+    '6fb': {
+      plan: [53967.960426, 55942.814389, 27999.840092, 28499.840092],
+      spatial: [53969.960426, 55940.814389, 27999.840092, 28499.840092, 2000, 2200],
+    },
+    '6fc': {
+      plan: [53167.960427, 53668.188258, 21978.613671, 27699.828146],
+      spatial: [53167.960506, 53668.188178, 21980.613671, 27697.828146, 2000, 2200],
+    },
+    '6ff': {
+      plan: [53818.253965, 54342.749022, 20428.623627, 21678.623627],
+      spatial: [53820.253965, 54340.749022, 20428.623627, 21678.623627, 1850, 2350],
+    },
+    '700': {
+      plan: [42355.392755, 48655.392755, 20553.623627, 21553.623627],
+      spatial: [42357.392755, 48653.392755, 20553.623627, 21553.623627, 2000, 2500],
+    },
+  };
+  for (const [handle, values] of Object.entries(expected)) {
+    const plan = readResult(decode(frameForHandle(handle)));
+    assert.equal(plan.entities[0].primitives.length, 3, `${handle} plan prims`);
+    const planBox = bounds(plan.entities[0].primitives.flatMap(primitive => primitive.points ?? []));
+    const planActual = [planBox.x[0], planBox.x[1], planBox.y[0], planBox.y[1]];
+    for (let index = 0; index < 4; index += 1) close(planActual[index], values.plan[index], 2e-3);
+    assert.deepEqual(planBox.z, [0, 0]);
+    const spatial = readResult(decodeView(frameForHandle(handle), 'spatial'));
+    const spatialBox = bounds(spatial.entities[0].primitives[0].points ?? []);
+    const actual = [
+      spatialBox.x[0], spatialBox.x[1], spatialBox.y[0], spatialBox.y[1],
+      spatialBox.z[0], spatialBox.z[1],
+    ];
+    for (let index = 0; index < 6; index += 1) {
+      close(actual[index], values.spatial[index], 2e-3);
+    }
+  }
+});
+
+test('real TCH_AIRLETS frames emit native 2D/3D block references', () => {
+  const expected: Record<string, { x: number; y: number; z: number; scale: number; zScale: number }> = {
+    '711': { x: 57987.10581283909, y: 30312.772140327415, z: 1937, scale: 0.625, zScale: 0.63 },
+    '712': { x: 54638.69872893064, y: 30312.772140327415, z: 1937, scale: 0.625, zScale: 0.63 },
+    '713': { x: 56312.814389152976, y: 26305.939488546366, z: 1920, scale: 0.8, zScale: 0.8 },
+    '723': { x: 47216.04315840776, y: 22541.058863085327, z: 1937, scale: 0.625, zScale: 0.63 },
+    '724': { x: 51015.05403124125, y: 22541.058863085327, z: 1937, scale: 0.625, zScale: 0.63 },
+    '725': { x: 47216.04315840776, y: 26584.229439117331, z: 1937, scale: 0.625, zScale: 0.63 },
+  };
+  for (const [handle, values] of Object.entries(expected)) {
+    const line = fs.readFileSync(FRAMES, 'utf8').split('\n')
+      .find(entry => entry.startsWith(`SYMFRAME TCH_AIRLETS ${handle} `));
+    assert.ok(line, handle);
+    const bytes = Buffer.from(line.split(' ')[3], 'hex');
+    const frame = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const plan = readResult(decode(frame));
+    assert.equal(plan.entities[0].primitives.length, 1, `${handle} plan`);
+    const planBlock = plan.entities[0].primitives[0];
+    assert.equal(planBlock.kind, 5);
+    assert.ok((planBlock.block ?? 0n) !== 0n);
+    assert.deepEqual(planBlock.origin, { x: values.x, y: values.y, z: 0 });
+    assert.deepEqual(planBlock.scale, { x: values.scale, y: values.scale, z: 1 });
+    const spatial = readResult(decodeView(frame, 'spatial'));
+    assert.equal(spatial.entities[0].primitives.length, 1, `${handle} spatial`);
+    const block = spatial.entities[0].primitives[0];
+    assert.equal(block.kind, 5);
+    assert.ok((block.block ?? 0n) !== 0n);
+    assert.deepEqual(block.origin, { x: values.x, y: values.y, z: values.z });
+    assert.deepEqual(block.scale, { x: values.scale, y: values.scale, z: values.zScale });
+  }
 });
 
 // ---------------------------------------------------------------------------

@@ -187,7 +187,7 @@ test('real equipment frames emit block plus two polylines and 30 wireframe faces
   }
 });
 
-test('real elbow fittings emit the native plan vertices and mark spatial 3D pending', () => {
+test('real elbow fittings emit native plan vertices and style 2 3D prisms', () => {
   const elbow = readResultFrame(decode(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '28cb')));
   assert.equal(elbow.entities[0].primitives.length, 8);
   const endpoints = elbow.entities[0].primitives.map(primitive => {
@@ -202,8 +202,8 @@ test('real elbow fittings emit the native plan vertices and mark spatial 3D pend
     assert.deepEqual(endpoint && { x: endpoint.x, y: endpoint.y, z: endpoint.z }, endpoint);
   }
   const spatial = readResultFrame(decodeView(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '28cb'), 'spatial'));
-  assert.ok(spatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
-  assert.equal(spatial.entities.length, 0);
+  assert.equal(spatial.entities[0].primitives.length, 48);
+  assert.ok(!spatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
 
   const mepElbow = readResultFrame(decode(frameBytes('mep.frames.txt', 'TCH_EFITTING', '5eef')));
   assert.equal(mepElbow.entities[0].primitives.length, 7);
@@ -215,7 +215,7 @@ test('real elbow fittings emit the native plan vertices and mark spatial 3D pend
   }
 });
 
-test('unported fitting branches report pending diagnostics', () => {
+test('real tee fittings emit native plan and 3D geometry for style 0/1/2', () => {
   const tee = readResultFrame(decode(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '296a')));
   assert.equal(tee.entities[0].primitives.length, 10);
   assert.ok(!tee.diagnostics.some(line => line.startsWith('vendor.tch.efitting_2d_tee_pending')));
@@ -223,7 +223,8 @@ test('unported fitting branches report pending diagnostics', () => {
   assert.equal(teeSpatial.entities[0].primitives.length, 15);
   assert.ok(!teeSpatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_tee_pending')));
   const styleTee = readResultFrame(decodeView(frameBytes('electrical.frames.txt', 'TCH_EFITTING', '296b'), 'spatial'));
-  assert.ok(styleTee.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_tee_pending')));
+  assert.equal(styleTee.entities[0].primitives.length, 78);
+  assert.ok(!styleTee.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_tee_pending')));
 });
 
 test('synthetic fitting records without native map markers keep the legacy rectangle', () => {
@@ -253,5 +254,6 @@ test('fitting model records participate in spatial replacement', () => {
   const model = modelFromRecords([record]);
   assert.equal(model.eFittings.length, 1);
   const spatial = renderSpatial(model);
-  assert.ok(spatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
+  assert.ok(spatial.entities.length >= 1);
+  assert.ok(!spatial.diagnostics.some(line => line.startsWith('vendor.tch.efitting_spatial_elbow_pending')));
 });

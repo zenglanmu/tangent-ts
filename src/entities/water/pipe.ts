@@ -674,9 +674,22 @@ export function decodePipeFitting(record: VendorRecord, reasons: Map<string, num
   return fitting ? [] : null;
 }
 
+export interface PipeFittingPipeInfo {
+  start: Point3;
+  end: Point3;
+  /** Raw adjacent pipe diameter before the drawing meter-unit divisor. */
+  diameter: number;
+}
+
 export interface PipeFittingContext {
-  /** Adjacent pipe diameters keyed by pipe handle (already unit-scaled). */
+  /** Adjacent pipe endpoints and raw diameters keyed by pipe handle. */
+  pipes?: ReadonlyMap<bigint, PipeFittingPipeInfo>;
+  /** Legacy/scaled-diameter-only context for synthetic callers. */
   diameters?: ReadonlyMap<bigint, number>;
+  /** Document meter-unit drawing flag: diameters divide by 1000. */
+  scaleMeter?: boolean;
+  /** 3D tube sides (default 8). */
+  showGrade?: number;
 }
 
 function fittingUnit(value: Point3): Point3 | null {
@@ -710,6 +723,171 @@ function tubeBandSegments(ringA: Point3[], ringB: Point3[], output: Array<[Point
   for (let index = 0; index < 8; index += 1) output.push([ringA[index], ringB[index]]);
 }
 
+function fittingDot(a: Point3, b: Point3): number {
+  return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+function fittingSub(a: Point3, b: Point3): Point3 {
+  return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+}
+
+function fittingAdd(a: Point3, b: Point3): Point3 {
+  return { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z };
+}
+
+function fittingScale(a: Point3, factor: number): Point3 {
+  return { x: a.x * factor, y: a.y * factor, z: a.z * factor };
+}
+
+function fittingDistance(a: Point3, b: Point3): number {
+  return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+function rotateAround(value: Point3, angle: number, axis: Point3): Point3 {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const cross = pipeCross(axis, value);
+  const dot = fittingDot(axis, value);
+  return {
+    x: value.x * cosine + cross.x * sine + axis.x * dot * (1 - cosine),
+    y: value.y * cosine + cross.y * sine + axis.y * dot * (1 - cosine),
+    z: value.z * cosine + cross.z * sine + axis.z * dot * (1 - cosine),
+  };
+}
+
+function lineTubeBetween(
+  start: Point3,
+  end: Point3,
+  radiusStart: number,
+  radiusEnd: number,
+  capStart: boolean,
+  capEnd: boolean,
+  sides: number,
+): Array<[Point3, Point3]> {
+  const delta = fittingSub(end, start);
+  const direction = pipeNormalize(delta);
+  if (!direction) return [];
+  const basis = lineTubeRingBasis(direction);
+  if (!basis) return [];
+  const ringStart = octagonRing(start, basis.side, basis.top, radiusStart);
+  const ringEnd = octagonRing(end, basis.side, basis.top, radiusEnd);
+  const segments: Array<[Point3, Point3]> = [];
+  tubeBandSegments(ringStart, ringEnd, segments);
+  if (capStart) {
+    for (let index = 0; index < sides; index += 1) segments.push([start, ringStart[index]]);
+  }
+  if (capEnd) {
+    for (let index = 0; index < sides; index += 1) segments.push([end, ringEnd[index]]);
+  }
+  return segments;
+}
+
+/** Native curve point at distance `dist` from the fitting anchor along a straight pipe. */
+function fittingFarPoint(anchor: Point3, pipe: PipeFittingPipeInfo, dist: number): Point3 | null {
+  const delta = fittingSub(pipe.end, pipe.start);
+  const length = Math.hypot(delta.x, delta.y, delta.z);
+  if (!(length > 1e-9) || !Number.isFinite(length)) return null;
+  const unit = fittingScale(delta, 1 / length);
+  const offset = fittingSub(anchor, pipe.start);
+  const t = fittingDot(offset, unit);
+  const projection = fittingAdd(pipe.start, fittingScale(unit, t));
+  const fromStart = fittingDistance(anchor, pipe.start) <= fittingDistance(anchor, pipe.end);
+  return fittingAdd(projection, fittingScale(unit, fromStart ? dist : -dist));
+}
+
+interface ResolvedFittingPipe {
+  start: Point3;
+  end: Point3;
+  /** Scaled diameter used for tube length, radius and cap geometry. */
+  diameter: number;
+  radius: number;
+}
+
+function resolveFittingPipe(
+  anchor: Point3,
+  handle: bigint,
+  fallbackDirection: Point3,
+  context: PipeFittingContext,
+): ResolvedFittingPipe | null {
+  const divisor = context.scaleMeter ? 1000 : 1;
+  const info = handle !== 0n ? context.pipes?.get(handle) : undefined;
+  if (info && Number.isFinite(info.diameter) && info.diameter > 0) {
+    const diameter = info.diameter / divisor;
+    if (!(diameter > 0) || !Number.isFinite(diameter)) return null;
+    return { start: info.start, end: info.end, diameter, radius: diameter / 2 };
+  }
+  const legacy = handle !== 0n ? context.diameters?.get(handle) : undefined;
+  if (legacy === undefined || !Number.isFinite(legacy) || !(legacy > 0)) return null;
+  const unit = fittingUnit(fallbackDirection);
+  if (!unit) return null;
+  const diameter = legacy / divisor;
+  if (!(diameter > 0) || !Number.isFinite(diameter)) return null;
+  const end = fittingAdd(anchor, fittingScale(unit, diameter));
+  return { start: anchor, end, diameter, radius: diameter / 2 };
+}
+
+interface CircleArc3 {
+  center: Point3;
+  radius: number;
+  normal: Point3;
+  start: Point3;
+  mid: Point3;
+  end: Point3;
+}
+
+function circleArcThrough(start: Point3, mid: Point3, end: Point3): CircleArc3 | null {
+  const u = fittingSub(end, start);
+  const v = fittingSub(mid, start);
+  const crossUV = pipeCross(u, v);
+  const normal = pipeNormalize(crossUV);
+  if (!normal) return null;
+  const uu = fittingDot(u, u);
+  const vv = fittingDot(v, v);
+  const uv = fittingDot(u, v);
+  const det = 2 * (uu * vv - uv * uv);
+  if (!(Math.abs(det) > 1e-18)) return null;
+  const alpha = (vv * (uu - uv)) / det;
+  const beta = (uu * (vv - uv)) / det;
+  const center = fittingAdd(start, fittingAdd(fittingScale(u, alpha), fittingScale(v, beta)));
+  const radius = fittingDistance(center, start);
+  if (!(radius > 1e-9) || !Number.isFinite(radius)) return null;
+  return { center, radius, normal, start, mid, end };
+}
+
+function elbowArcSegments(
+  arc: CircleArc3,
+  radius: number,
+  sides: number,
+): Array<[Point3, Point3]> {
+  const { center, normal } = arc;
+  const startRadial = pipeNormalize(fittingSub(arc.start, center));
+  const midRadial = pipeNormalize(fittingSub(arc.mid, center));
+  const endRadial = pipeNormalize(fittingSub(arc.end, center));
+  if (!startRadial || !midRadial || !endRadial) return [];
+  const sweepAxis = pipeCross(normal, startRadial);
+  const endAngle = Math.atan2(fittingDot(endRadial, sweepAxis), fittingDot(endRadial, startRadial));
+  const midAngle = Math.atan2(fittingDot(midRadial, sweepAxis), fittingDot(midRadial, startRadial));
+  const between = (value: number, limit: number): boolean =>
+    Math.sign(value) === Math.sign(limit) && Math.abs(value) <= Math.abs(limit) + 1e-9;
+  let sweep = endAngle;
+  if (!between(midAngle, sweep)) {
+    sweep = endAngle > 0 ? endAngle - Math.PI * 2 : endAngle + Math.PI * 2;
+  }
+  const rings: Point3[][] = [];
+  for (let station = 0; station < 4; station += 1) {
+    const fraction = station / 3;
+    const radial = pipeNormalize(rotateAround(startRadial, sweep * fraction, normal));
+    if (!radial) return [];
+    const ringCenter = fittingAdd(center, fittingScale(radial, arc.radius));
+    rings.push(octagonRing(ringCenter, normal, radial, radius));
+  }
+  const segments: Array<[Point3, Point3]> = [];
+  for (let index = 0; index + 1 < rings.length; index += 1) {
+    tubeBandSegments(rings[index], rings[index + 1], segments);
+  }
+  return segments;
+}
+
 /** Native T30 3D fitting tube: straight, 90-degree elbow or (pending) multi-branch. */
 export function pipeFittingSpatialSegments(
   data: PipeFittingData,
@@ -718,115 +896,94 @@ export function pipeFittingSpatialSegments(
 ): Array<[Point3, Point3]> {
   const interfaces = data.interfaces;
   if (interfaces.length === 0) return [];
-  const diameterOf = (handle: bigint): number | undefined => {
-    if (handle === 0n) return undefined;
-    const value = context.diameters?.get(handle);
-    return value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
-  };
+  const anchor = data.point;
+  const sides = pipeShowGrade(context.showGrade);
+  const resolved = interfaces.map(item => resolveFittingPipe(anchor, item.handle, item.direction, context));
+  if (resolved.some(item => item === null)) {
+    if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
+    return [];
+  }
+  const pipes = resolved as ResolvedFittingPipe[];
+  const farPoints = interfaces.map((item, index) => {
+    const pipe = pipes[index];
+    return fittingFarPoint(anchor, pipe, pipe.diameter);
+  });
+  if (farPoints.some(item => item === null)) {
+    if (reasons) bump(reasons, 'vendor.tch.pipefitting_geometry_invalid');
+    return [];
+  }
+  const fars = farPoints as Point3[];
   if (interfaces.length === 1) {
-    const diameter = diameterOf(interfaces[0].handle);
-    const dir = fittingUnit(interfaces[0].direction);
-    if (diameter === undefined || !dir) {
+    const pipe = pipes[0];
+    if (!(pipe.radius > 0)) {
       if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
       return [];
     }
-    const radius = diameter / 2;
-    if (!(radius > 0)) {
-      if (reasons) bump(reasons, 'vendor.tch.pipefitting_geometry_invalid');
-      return [];
-    }
-    const up = Math.abs(dir.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
-    const side = pipeNormalize(pipeCross(dir, up));
-    const top = side ? pipeNormalize(pipeCross(dir, side)) : null;
-    if (!side || !top) return [];
-    const start = data.point;
-    const end = { x: start.x + dir.x * diameter, y: start.y + dir.y * diameter, z: start.z + dir.z * diameter };
-    const ringA = octagonRing(start, side, top, radius);
-    const ringB = octagonRing(end, side, top, radius);
-    const segments: Array<[Point3, Point3]> = [];
-    tubeBandSegments(ringA, ringB, segments);
-    // Native one-ended pipe fittings include an eight-triangle end cap at the
-    // fitting point; its edges are the ring plus eight center spokes.
-    for (let index = 0; index < 8; index += 1) segments.push([start, ringA[index]]);
-    return segments;
+    return lineTubeBetween(anchor, fars[0], pipe.radius, pipe.radius, true, false, sides);
   }
   if (interfaces.length === 2) {
-    const diameters = interfaces.map(item => diameterOf(item.handle));
-    const dirs = interfaces.map(item => fittingUnit(item.direction));
-    if (diameters.some(value => value === undefined) || dirs.some(value => !value)) {
-      if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
-      return [];
-    }
-    const d0 = diameters[0] as number;
-    const d1 = diameters[1] as number;
-    if (Math.abs(d0 - d1) > 1e-6 && reasons) bump(reasons, 'vendor.tch.pipefitting_reducing_elbow_pending');
-    const u = dirs[0] as Point3;
-    const v = dirs[1] as Point3;
-    const diameter = Math.max(d0, d1);
-    const radius = diameter / 2;
-    const bendRadius = diameter;
-    const dot = Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y + u.z * v.z));
-    if (Math.abs(dot) > 0.05) {
-      if (reasons) bump(reasons, 'vendor.tch.pipefitting_nonorthogonal_pending');
-      return [];
-    }
-    const n = pipeNormalize(pipeCross(u, v));
-    if (!n) return [];
-    const bendCenter = {
-      x: data.point.x + u.x * bendRadius + v.x * bendRadius,
-      y: data.point.y + u.y * bendRadius + v.y * bendRadius,
-      z: data.point.z + u.z * bendRadius + v.z * bendRadius,
-    };
     const segments: Array<[Point3, Point3]> = [];
-    const stations = 4;
-    const rings: Point3[][] = [];
-    for (let station = 0; station < stations; station += 1) {
-      const theta = (station / (stations - 1)) * (Math.PI / 2);
-      const cosine = Math.cos(theta);
-      const sine = Math.sin(theta);
-      const center = {
-        x: bendCenter.x - (v.x * cosine + u.x * sine) * bendRadius,
-        y: bendCenter.y - (v.y * cosine + u.y * sine) * bendRadius,
-        z: bendCenter.z - (v.z * cosine + u.z * sine) * bendRadius,
-      };
-      const tangentRaw = {
-        x: v.x * sine - u.x * cosine,
-        y: v.y * sine - u.y * cosine,
-        z: v.z * sine - u.z * cosine,
-      };
-      const tangent = pipeNormalize(tangentRaw);
-      if (!tangent) return [];
-      const radial = pipeNormalize(pipeCross(tangent, n));
-      if (!radial) return [];
-      rings.push(octagonRing(center, n, radial, radius));
+    const pipe0 = pipes[0];
+    const pipe1 = pipes[1];
+    let far0 = fars[0];
+    let far1 = fars[1];
+    const d0 = pipe0.diameter;
+    const d1 = pipe1.diameter;
+    const vec0 = fittingSub(far0, anchor);
+    const vec1 = fittingSub(far1, anchor);
+    const unit0 = pipeNormalize(vec0);
+    const unit1 = pipeNormalize(vec1);
+    if (!unit0 || !unit1) return [];
+    const crossStart = pipeCross(unit0, unit1);
+    const crossSize = Math.hypot(crossStart.x, crossStart.y, crossStart.z);
+    if (crossSize <= 1e-3) {
+      segments.push(...lineTubeBetween(far0, far1, pipe0.radius, pipe1.radius, false, false, sides));
+      return segments;
     }
-    for (let index = 0; index + 1 < rings.length; index += 1) {
-      tubeBandSegments(rings[index], rings[index + 1], segments);
+    if (d0 > d1 + 1e-3) {
+      const narrowerFar = fittingFarPoint(anchor, pipe1, d0);
+      if (narrowerFar) {
+        segments.push(...lineTubeBetween(far1, narrowerFar, pipe1.radius, pipe1.radius, false, false, sides));
+        far1 = narrowerFar;
+      }
+    } else if (d1 > d0 + 1e-3) {
+      const narrowerFar = fittingFarPoint(anchor, pipe0, d1);
+      if (narrowerFar) {
+        segments.push(...lineTubeBetween(far0, narrowerFar, pipe0.radius, pipe0.radius, false, false, sides));
+        far0 = narrowerFar;
+      }
     }
+    const out0 = fittingSub(far0, anchor);
+    const out1 = fittingSub(far1, anchor);
+    const outUnit0 = pipeNormalize(out0);
+    const outUnit1 = pipeNormalize(out1);
+    if (!outUnit0 || !outUnit1) return segments;
+    const normal = pipeNormalize(pipeCross(outUnit0, outUnit1));
+    if (!normal) return segments;
+    const angle = Math.acos(Math.max(-1, Math.min(1, fittingDot(outUnit0, outUnit1))));
+    if (!(angle > 1e-6) || Math.abs(angle - Math.PI) < 1e-6) {
+      segments.push(...lineTubeBetween(far0, far1, pipe0.radius, pipe1.radius, false, false, sides));
+      return segments;
+    }
+    const half = angle / 2;
+    const distance = fittingDistance(far0, anchor);
+    const cosine = Math.cos(half);
+    const tangent = Math.tan(half);
+    if (Math.abs(cosine) < 1e-9) return segments;
+    const offset = distance / cosine - distance * tangent;
+    const rotated = rotateAround(outUnit0, half, normal);
+    const mid = fittingAdd(anchor, fittingScale(rotated, offset));
+    const arc = circleArcThrough(far0, mid, far1);
+    if (!arc) return segments;
+    // The native elbow tube radius comes from the first interface diameter.
+    segments.push(...elbowArcSegments(arc, pipe0.radius, sides));
     return segments;
   }
-  // Three or more interfaces: one open-ended 8-sided straight tube per
-  // interface, length equal to that adjacent pipe's diameter.
+  // Three or more interfaces: one open-ended straight tube per interface.
   const segments: Array<[Point3, Point3]> = [];
-  for (const item of interfaces) {
-    const diameter = diameterOf(item.handle);
-    const dir = fittingUnit(item.direction);
-    if (diameter === undefined || !dir) {
-      if (reasons) bump(reasons, 'vendor.tch.pipefitting_context_unresolved');
-      continue;
-    }
-    const radius = diameter / 2;
-    const up = Math.abs(dir.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
-    const side = pipeNormalize(pipeCross(dir, up));
-    const top = side ? pipeNormalize(pipeCross(dir, side)) : null;
-    if (!side || !top) continue;
-    const start = data.point;
-    const end = { x: start.x + dir.x * diameter, y: start.y + dir.y * diameter, z: start.z + dir.z * diameter };
-    tubeBandSegments(
-      octagonRing(start, side, top, radius),
-      octagonRing(end, side, top, radius),
-      segments,
-    );
+  for (let index = 0; index < interfaces.length; index += 1) {
+    const pipe = pipes[index];
+    segments.push(...lineTubeBetween(anchor, fars[index], pipe.radius, pipe.radius, false, false, sides));
   }
   return segments;
 }

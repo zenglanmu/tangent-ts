@@ -249,7 +249,8 @@ test('elevation projects wall edges onto the vertical plane', () => {
   const result = parseResult(decodeView(frame, 'elevation'));
   assert.equal(result.status, 0);
   assert.equal(result.applied, 1);
-  assert.equal(result.entities[0].primitives[0].points.length, 24);
+  // Box wireframe plus the projected side-face triangulation diagonals.
+  assert.equal(result.entities[0].primitives[0].points.length, 28);
   // View primitives live in the view plane: the screen height is `y`.
   const heights = new Set<number>();
   for (const entity of result.entities) {

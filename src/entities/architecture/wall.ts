@@ -504,6 +504,91 @@ function bumpPending(pending: Map<string, number>, code: string): void {
   pending.set(code, (pending.get(code) ?? 0) + 1);
 }
 
+interface WallFaceOpening {
+  t0: number;
+  t1: number;
+  lo: number;
+  hi: number;
+}
+
+/**
+ * Side-face edge set for a straight wall. Each long side face is split into
+ * triangles; the emitted wireframe keeps those face edges without changing
+ * the end caps or opening frames.
+ */
+function pushStraightSideFaceEdges(
+  side: WallSideCurve,
+  wallLength: number,
+  z0: number,
+  z1: number,
+  openings: readonly WallFaceOpening[],
+  linePoints: Point3[],
+  pending: Map<string, number>,
+): void {
+  if (side.kind !== 'line') return;
+  const at = (t: number, z: number): Point3 => {
+    const point = wallSidePointAt(side, wallLength, t);
+    return { x: point.x, y: point.y, z };
+  };
+  const edge = (a: Point3, b: Point3): void => {
+    if (Math.abs(a.x - b.x) <= 1e-9 &&
+        Math.abs(a.y - b.y) <= 1e-9 &&
+        Math.abs(a.z - b.z) <= 1e-9) {
+      return;
+    }
+    linePoints.push(a, b);
+  };
+  const triangle = (a: Point3, b: Point3, c: Point3): void => {
+    edge(a, b);
+    edge(b, c);
+    edge(c, a);
+  };
+  const startBottom = at(side.from, z0);
+  const startTop = at(side.from, z1);
+  const endBottom = at(side.to, z0);
+  const endTop = at(side.to, z1);
+  if (openings.length === 0) {
+    edge(startBottom, endTop);
+    return;
+  }
+  if (openings.some(opening => opening.t1 <= side.from + 1e-9 || opening.t0 >= side.to - 1e-9)) {
+    bumpPending(pending, 'wall_face_triangulation_pending');
+    return;
+  }
+  const lo = openings[0].lo;
+  const hi = openings[0].hi;
+  if (openings.some(opening =>
+    Math.abs(opening.lo - lo) > 1e-6 || Math.abs(opening.hi - hi) > 1e-6)) {
+    bumpPending(pending, 'wall_face_triangulation_pending');
+    return;
+  }
+  const sorted = [...openings].sort((a, b) => a.t0 - b.t0);
+  const first = sorted[0];
+  const last = sorted[sorted.length - 1];
+  const firstLow = at(first.t0, lo);
+  const firstHigh = at(first.t0, hi);
+  const lastLow = at(last.t1, lo);
+  const lastHigh = at(last.t1, hi);
+  triangle(startBottom, firstLow, firstHigh);
+  for (let index = 1; index < sorted.length; index += 1) {
+    const previous = sorted[index - 1];
+    const current = sorted[index];
+    const previousLow = at(previous.t1, lo);
+    const previousHigh = at(previous.t1, hi);
+    const currentLow = at(current.t0, lo);
+    const currentHigh = at(current.t0, hi);
+    triangle(previousHigh, currentLow, currentHigh);
+    triangle(currentLow, previousHigh, previousLow);
+  }
+  triangle(lastLow, firstLow, startBottom);
+  triangle(lastLow, startBottom, endBottom);
+  triangle(endBottom, lastHigh, lastLow);
+  triangle(endTop, firstHigh, lastHigh);
+  triangle(lastHigh, endBottom, endTop);
+  triangle(startTop, startBottom, firstHigh);
+  triangle(firstHigh, endTop, startTop);
+}
+
 /**
  * World-space extrusion wireframe for a wall, including opening cut frames on
  * both wall faces. Native face triangulation is not representable as line
@@ -560,6 +645,7 @@ export function wallViewGeometry(
     const length = Math.hypot(dx, dy) || 1;
     const ux = dx / length;
     const uy = dy / length;
+    const faceOpenings: WallFaceOpening[] = [];
     for (const opening of openings) {
       if (opening.kind === 5) bumpPending(pending, 'wall_corner_window_branch_pending');
       if (opening.kind === 3) bumpPending(pending, 'wall_opening_kind3_branch_pending');
@@ -584,6 +670,7 @@ export function wallViewGeometry(
       const lB = wallSidePointAt(left, length, t1);
       const rA = wallSidePointAt(right, length, t0);
       const rB = wallSidePointAt(right, length, t1);
+      faceOpenings.push({ t0, t1, lo: openLo, hi: openHi });
       const frame: Point3[] = [];
       for (const [a, b] of [[lA, lB], [rA, rB]] as const) {
         frame.push(
@@ -601,7 +688,17 @@ export function wallViewGeometry(
       }
       linePoints.push(...frame);
     }
+    if (openings.length > 0 && faceOpenings.length !== openings.length) {
+      bumpPending(pending, 'wall_face_triangulation_pending');
+    }
+    const wallLength = Math.hypot(wall.end.x - wall.start.x, wall.end.y - wall.start.y);
+    for (const side of [left, right]) {
+      pushStraightSideFaceEdges(
+        side, wallLength, z0, z1, faceOpenings, linePoints, pending,
+      );
+    }
   } else {
+    bumpPending(pending, 'wall_face_triangulation_pending');
     const left = curves.left;
     const right = curves.right;
     if (left.kind !== 'arc' || right.kind !== 'arc') {
@@ -836,21 +933,53 @@ function parseWallBase4(
     const start = main.read3BitDouble();
     const end = main.read3BitDouble();
     main.readBitDouble(); // bulge
-    main.readBitLong(); // wall flags
-    const extra = main.readBitDouble();
-    const thicknessField = main.readBitDouble();
+    const wallFlags = main.readBitLong(); // wall option bits
+    const left = main.readBitDouble();
+    const right = main.readBitDouble();
     const height = main.readBitDouble();
-    const thickness = extra + thicknessField;
-    if (![start.x, start.y, start.z, end.x, end.y, end.z, thickness, height].every(Number.isFinite) ||
-        !(thickness > 0) || !(height > 0)) {
+    if (![start.x, start.y, start.z, end.x, end.y, end.z, left, right, height]
+      .every(Number.isFinite) || left < 0 || right < 0 || left + right <= 0 || !(height > 0)) {
+      bump(reasons, 'vendor.tch.wall_geometry_invalid');
+      return null;
+    }
+    if ((wallFlags & 0x10) !== 0) {
+      bump(reasons, 'vendor.tch.wall_profile_unsupported');
+      return null;
+    }
+    // Old class versions keep the same logical tail as the newer wall body:
+    // kind, opening count, material, patch count, insulation and four join
+    // offsets, followed by the layout signature.
+    const kind = main.readByte();
+    const openings = main.readBitShort();
+    const material = main.readByte();
+    const patches = main.readByte();
+    const insulation = main.readBitDouble();
+    const joins = [
+      main.readBitDouble(),
+      main.readBitDouble(),
+      main.readBitDouble(),
+      main.readBitDouble(),
+    ];
+    const signatureByte = main.readByte();
+    const signatureBits = main.readBits(3);
+    if (signatureByte !== 0 || signatureBits !== 2) {
+      bump(reasons, 'vendor.tch.wall_layout_mismatch');
+      return null;
+    }
+    if (!Number.isFinite(insulation) || !joins.every(Number.isFinite) ||
+        openings < 0 || openings > 1024 || patches < 0 || patches > 1) {
+      bump(reasons, 'vendor.tch.wall_layout_mismatch');
+      return null;
+    }
+    const length = Math.hypot(end.x - start.x, end.y - start.y);
+    const joinLimit = length + 2 * (left + right);
+    if (!joins.every(join => Math.abs(join) < joinLimit)) {
       bump(reasons, 'vendor.tch.wall_geometry_invalid');
       return null;
     }
     return {
-      start, end, left: thickness / 2, right: thickness / 2, height,
-      joins: [0, 0, 0, 0], openings: 0,
-      length: Math.hypot(end.x - start.x, end.y - start.y),
-      angle: 0, material: 0, insulation: 0, scale,
+      start, end, left, right, height, joins, openings, length,
+      angle: 0, material, insulation, scale, kind, flags: wallFlags,
     };
   } catch {
     bump(reasons, 'vendor.tch.wall_header_mismatch');
