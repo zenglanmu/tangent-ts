@@ -696,7 +696,39 @@ export function verticalSectionPrimitives(data: VerticalSectionData, reasons: Ma
         nextX - nextHalf, yOf(nextIncoming));
     }
   }
-  bump(reasons, 'vendor.tch.verticalsection_hatch_pending');
+  // Each interval between adjacent wells carries a closed hatch boundary that
+  // follows the ground line and extends 3*pscale below it. The strip starts
+  // at the right edge of the left well and ends at the left edge of the
+  // right well; its top edge coincides with the ground line above.
+  const hatchDepth = 3 * pscale;
+  for (let index = 0; index < wells.length - 1; index += 1) {
+    const current = wells[index];
+    const next = wells[index + 1];
+    const currentHalf = current.doubles[7] !== 0
+      ? hScale * Math.abs(current.doubles[7]) / 1000
+      : 0.5 * pscale;
+    const nextHalf = next.doubles[7] !== 0
+      ? hScale * Math.abs(next.doubles[7]) / 1000
+      : 0.5 * pscale;
+    const leftX = xs[index] + currentHalf;
+    const rightX = xs[index + 1] - nextHalf;
+    const leftY = data.points.length === wells.length && Number.isFinite(data.points[index].y)
+      ? data.points[index].y
+      : yOf(current.doubles[2]);
+    const rightY = data.points.length === wells.length && Number.isFinite(data.points[index + 1].y)
+      ? data.points[index + 1].y
+      : yOf(next.doubles[2]);
+    out.push({
+      kind: 0,
+      points: [
+        { x: leftX, y: leftY, z: 0 },
+        { x: leftX, y: leftY - hatchDepth, z: 0 },
+        { x: rightX, y: rightY - hatchDepth, z: 0 },
+        { x: rightX, y: rightY, z: 0 },
+        { x: leftX, y: leftY, z: 0 },
+      ],
+    });
+  }
 
   for (let index = 0; index < wells.length; index += 1) {
     const x = xs[index];

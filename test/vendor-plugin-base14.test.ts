@@ -149,6 +149,29 @@ function readResult(buffer: ArrayBuffer): ParsedResult {
   return result;
 }
 
+function assertArc(
+  primitive: ParsedPrimitive | undefined,
+  expected: { cx: number; cy: number; cz: number; radius: number; startAngle: number; sweep: number },
+  tolerance = 1e-6,
+): void {
+  assert.ok(primitive, 'arc primitive present');
+  assert.equal(primitive.kind, 2);
+  for (const key of ['cx', 'cy', 'cz', 'radius', 'startAngle', 'sweep'] as const) {
+    const actual = primitive[key];
+    assert.equal(typeof actual, 'number', `arc ${key} present`);
+    const delta = key === 'startAngle'
+      ? Math.abs(Math.atan2(
+        Math.sin((actual as number) - expected[key]),
+        Math.cos((actual as number) - expected[key]),
+      ))
+      : Math.abs((actual as number) - expected[key]);
+    assert.ok(
+      delta <= tolerance,
+      `arc ${key}: ${actual} ~ ${expected[key]}`,
+    );
+  }
+}
+
 function frames(file: string): Map<string, ArrayBuffer> {
   const map = new Map<string, ArrayBuffer>();
   const lines = fs.readFileSync(path.join(generatedDir, file), 'utf8').split('\n');
@@ -907,7 +930,7 @@ test('legacy base-6 TCH_CEILINGSCREEN arc fixture keeps bulge and elevation', ()
   const decoded = decode(frame);
   const view = new DataView(decoded);
   assert.equal(view.getUint32(24, true), 0);
-  assert.equal(view.getUint32(28, true), 1);
+  assert.equal(view.getUint32(28, true), 3);
 });
 
 test('legacy base-6 TCH_CEILINGSCREEN decodes the generator rectangle outline', () => {
@@ -941,7 +964,23 @@ test('generated TCH_CEILINGSCREEN arc fixture keeps bulge and elevation', () => 
   const decoded = decode(frame);
   const view = new DataView(decoded);
   assert.equal(view.getUint32(24, true), 0);
-  assert.equal(view.getUint32(28, true), 1);
+  assert.equal(view.getUint32(28, true), 3);
+  const primitives = readResult(decoded).entities[0].primitives;
+  assert.equal(primitives.length, 3);
+  assert.equal(primitives[0].kind, 0);
+  assert.deepEqual(primitives[0].points, [
+    { x: 0, y: 0, z: 100 }, { x: 4000, y: 0, z: 100 },
+  ]);
+  assertArc(primitives[1], {
+    cx: 83.68263535406, cy: 1000, cz: 100,
+    radius: 4041.972501221071, startAngle: -0.25, sweep: 0.5,
+  });
+  assert.equal(primitives[2].kind, 0);
+  assert.deepEqual(primitives[2].points, [
+    { x: 4000, y: 2000, z: 100 },
+    { x: 0, y: 2000, z: 100 },
+    { x: 0, y: 0, z: 100 },
+  ]);
 });
 
 test('base-14 TCH_CEILINGSCREEN reads its class fields and empty generated outline', () => {
@@ -1020,18 +1059,21 @@ test('base-14 TCH_EQUIPMENTDIM reads the TDbSymbWithText v4 base and leader fiel
   assert.ok(frame, 'missing base-14 TCH_EQUIPMENTDIM fixture');
   const result = readResult(decode(frame));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
+  assert.equal(result.applied, 3);
   assert.ok(!result.diagnostics.some(line =>
     line.startsWith('vendor.tch.equipmentdim_leader_approx')));
   const primitives = result.entities[0].primitives;
-  assert.equal(primitives[0].kind, 0);
-  assert.deepEqual(primitives[0].points, [
-    { x: 800, y: 0, z: 0 }, { x: -800, y: 0, z: 0 },
-  ]);
-  assert.equal(primitives[1].kind, 4);
-  assert.equal(primitives[1].text, '');
-  assert.equal(primitives[1].height, 3.5);
-  assert.deepEqual(primitives[1].origin, { x: 0, y: 0, z: 0 });
+  assert.equal(primitives.length, 3);
+  assertArc(primitives[0], {
+    cx: 0, cy: 0, cz: 0, radius: 800, startAngle: 0, sweep: Math.PI,
+  });
+  assertArc(primitives[1], {
+    cx: 0, cy: 0, cz: 0, radius: 800, startAngle: Math.PI, sweep: Math.PI,
+  });
+  assert.equal(primitives[2].kind, 4);
+  assert.equal(primitives[2].text, '');
+  assert.equal(primitives[2].height, 3.5);
+  assert.deepEqual(primitives[2].origin, { x: 0, y: 0, z: 0 });
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1045,8 +1087,8 @@ test('base-14 TCH_EQUIPMENTDIM reads the TDbSymbWithText v4 base and leader fiel
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
   assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 2);
-  assert.equal(rebuilt.entities[0].primitives[1].text, '');
+  assert.equal(rebuilt.applied, 3);
+  assert.equal(rebuilt.entities[0].primitives[2].text, '');
 });
 
 test('base-14 TCH_EQUIPDIM2 reads the class-version-3 TDbEquipDimNew fields', () => {
@@ -1351,12 +1393,17 @@ test('base-14 TCH_CABLEDIM reads the version-6 BitShort class fields', () => {
   assert.ok(frame, 'missing base-14 TCH_CABLEDIM fixture');
   const decoded = readResult(decode(frame));
   assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
+  assert.equal(decoded.applied, 2);
   assert.ok(!decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.cabledim_approx')));
-  assert.deepEqual(decoded.entities[0].primitives[0].points, [
-    { x: 20, y: 0, z: 0 }, { x: -20, y: 0, z: 0 },
-  ]);
+  const primitives = decoded.entities[0].primitives;
+  assert.equal(primitives.length, 2);
+  assertArc(primitives[0], {
+    cx: 0, cy: 0, cz: 0, radius: 20, startAngle: 0, sweep: Math.PI,
+  });
+  assertArc(primitives[1], {
+    cx: 0, cy: 0, cz: 0, radius: 20, startAngle: Math.PI, sweep: Math.PI,
+  });
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1373,7 +1420,7 @@ test('base-14 TCH_CABLEDIM reads the version-6 BitShort class fields', () => {
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
   assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
+  assert.equal(rebuilt.applied, 2);
 });
 
 test('base-14 TDbInterfacesObj and its base wrappers expose reference fields', () => {
@@ -1905,33 +1952,39 @@ test('base-14 TCH_INDEXINSIGHT has an empty persisted body and reports no fields
   const frame = frames('base14_missing.frames.txt').get('TCH_INDEXINSIGHT');
   assert.ok(frame, 'missing base-14 TCH_INDEXINSIGHT fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.applied, 2);
+  assert.equal(decoded.applied, 4);
   assert.ok(decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.indexinsight_no_fields')));
   assert.ok(decoded.diagnostics.some(line =>
     line.startsWith('vendor.tch.indexinsight_default_symbol')));
   const primitives = decoded.entities[0]?.primitives ?? [];
-  assert.equal(primitives.length, 2);
-  assert.equal(primitives[0].kind, 0);
-  assert.deepEqual(primitives[0].points, [
-    { x: 0, y: 500, z: 0 },
+  assert.equal(primitives.length, 4);
+  assertArc(primitives[0], {
+    cx: 0, cy: 0, cz: 0, radius: 500,
+    startAngle: Math.PI / 2, sweep: -Math.PI,
+  });
+  assert.equal(primitives[1].kind, 0);
+  assert.deepEqual(primitives[1].points, [
     { x: 0, y: -500, z: 0 },
     { x: 0, y: -707.1067811865476, z: 0 },
     { x: 707.1067811865476, y: 0, z: 0 },
     { x: 0, y: 707.1067811865476, z: 0 },
     { x: 0, y: 500, z: 0 },
   ]);
-  assert.deepEqual(primitives[1].points, [
-    { x: 0, y: 500, z: 0 },
-    { x: 0, y: -500, z: 0 },
-    { x: 0, y: 500, z: 0 },
-  ]);
+  assertArc(primitives[2], {
+    cx: 0, cy: 0, cz: 0, radius: 500,
+    startAngle: Math.PI / 2, sweep: Math.PI,
+  });
+  assertArc(primitives[3], {
+    cx: 0, cy: 0, cz: 0, radius: 500,
+    startAngle: -Math.PI / 2, sweep: Math.PI,
+  });
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
   assert.deepEqual(row.params, {});
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.applied, 2);
+  assert.equal(rebuilt.applied, 4);
 });
 
 test('base-14 TCH_HEQUIPMENT reads the shared THDbEquipment base', () => {
@@ -2137,14 +2190,19 @@ test('base-14 TCH_IDDOT reads version-3 fields, handles and dot marker', () => {
   const frame = frames('base14_missing.frames.txt').get('TCH_IDDOT');
   assert.ok(frame, 'missing base-14 TCH_IDDOT fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.applied, 2);
-  assert.ok(decoded.diagnostics.some(line => line.includes('iddot_marker_approx')));
+  assert.equal(decoded.applied, 3);
+  assert.ok(!decoded.diagnostics.some(line => line.includes('iddot_marker_approx')));
   const primitives = decoded.entities[0]?.primitives ?? [];
-  assert.deepEqual(primitives[0], {
-    kind: 0,
-    points: [{ x: -50, y: 0, z: 0 }, { x: 50, y: 0, z: 0 }],
+  assert.equal(primitives.length, 3);
+  assertArc(primitives[0], {
+    cx: 0, cy: 0, cz: 0, radius: 50,
+    startAngle: Math.PI, sweep: -Math.PI,
   });
-  assert.deepEqual(primitives[1], {
+  assertArc(primitives[1], {
+    cx: 0, cy: 0, cz: 0, radius: 50,
+    startAngle: 0, sweep: -Math.PI,
+  });
+  assert.deepEqual(primitives[2], {
     kind: 4,
     origin: { x: 0, y: 400, z: 0 },
     height: 300,
@@ -2164,7 +2222,7 @@ test('base-14 TCH_IDDOT reads version-3 fields, handles and dot marker', () => {
   });
   assert.deepEqual(row.refs.map(ref => ref.handle), ['0', '54']);
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.applied, 2);
+  assert.equal(rebuilt.applied, 3);
 });
 
 test('generated plan-only index insight and edge component symbols suppress in spatial', () => {

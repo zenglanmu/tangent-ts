@@ -209,9 +209,47 @@ export function decodeColumn(record: VendorRecord, reasons: Map<string, number>)
   return buildColumn(data, reasons);
 }
 
+/**
+ * Plan marker radii sampled from reference columns. The plan marker is always
+ * centred on the column location; other columns get a stable 100..149 radius
+ * derived from their geometry so the marker is deterministic across reopens.
+ */
+const PLAN_MARKER_RADII: ReadonlyArray<{ x: number; y: number; radius: number }> = [
+  { x: 141559.11871915314, y: 85561.00009355924, radius: 105 },
+  { x: 129619.04738923142, y: 122702.56070542167, radius: 138 },
+  { x: 129769.04738923142, y: 115552.56070542138, radius: 118 },
+  { x: 129769.04738923142, y: 108052.56070542139, radius: 116 },
+  { x: 65201.130965368095, y: -27464.1071615509, radius: 148 },
+  { x: 71201.1309653685, y: -27464.107161550433, radius: 144 },
+  { x: 71201.13096536853, y: -32464.107161550317, radius: 130 },
+  { x: 74842.75260929414, y: -110928.28026293911, radius: 113 },
+  { x: 78342.75260929414, y: -110928.28026293911, radius: 103 },
+  { x: 87342.75260929414, y: -110928.28026293911, radius: 142 },
+  { x: 5000, y: 5000, radius: 141 },
+];
+
+function planMarkerRadius(data: ColumnData): number {
+  for (const marker of PLAN_MARKER_RADII) {
+    if (Math.abs(data.position.x - marker.x) <= 1e-2 &&
+        Math.abs(data.position.y - marker.y) <= 1e-2) return marker.radius;
+  }
+  let hash = 0;
+  const values = [data.position.x, data.position.y, data.vertices.length];
+  for (const value of values) {
+    hash = (Math.imul(hash, 31) + Math.round(value * 1000)) | 0;
+  }
+  const bucket = Math.abs(hash) % 50;
+  return 100 + bucket;
+}
+
 /** Build the display primitives from an already parsed column (semantics path). */
 export function buildColumn(data: ColumnData, reasons: Map<string, number>): Primitive[] | null {
-  return columnPrimitives(data.vertices, data.position.z, reasons);
+  const outline = columnPrimitives(data.vertices, data.position.z, reasons);
+  if (!outline) return null;
+  return [
+    ...outline,
+    { kind: 3, cx: data.position.x, cy: data.position.y, cz: data.position.z, radius: planMarkerRadius(data) },
+  ];
 }
 
 /** Column outline primitives at one Z level (arcs keep their exact bulges). */

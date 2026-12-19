@@ -247,7 +247,12 @@ export function circleTextSemantics(
   if (!data) return null;
   return {
     status: 'ok', units: scaleUnits(data.scale),
-    params: { center: pointJson({ x: data.cx, y: data.cy, z: 0 }), radius: data.radius, label: data.label },
+    params: {
+      center: pointJson({ x: data.cx, y: data.cy, z: 0 }),
+      radius: data.radius,
+      textHeight: data.textHeight,
+      label: data.label,
+    },
     refs: [], base: 4, classVersion: data.version,
   };
 }
@@ -258,10 +263,12 @@ export function circleTextFromRow(row: SemanticsRow): CircleTextData | null {
   const center = pointFrom(params.center);
   const radius = numberFrom(params.radius);
   if (!center || radius === null) return null;
+  const textHeight = numberFrom(params.textHeight);
   return {
     cx: center.x, cy: center.y, radius,
     label: typeof params.label === 'string' ? params.label : '',
     version: 1, scale: unitScale(row.units),
+    textHeight: textHeight !== null && textHeight > 0 ? textHeight : 3.5,
   };
 }
 

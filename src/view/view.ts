@@ -588,6 +588,7 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           model.wellDims?.push({ handle: record.handle });
           break;
         }
+        case 'TCH_CIRCLETEXT':
         case 'TCH_TEXT':
         case 'TCH_MTEXT':
         case 'TCH_MTEXTNEW':
@@ -1094,8 +1095,9 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
         if (well) model.wells.push({ handle: entry.sourceHandle, data: well });
       } else if (row.class === 'TCH_WELLDIM') {
         model.wellDims?.push({ handle: entry.sourceHandle });
-      } else if (row.class === 'TCH_TEXT' || row.class === 'TCH_MTEXT' ||
-                 row.class === 'TCH_MTEXTNEW' || row.class === 'TCH_AXIS_LABEL' ||
+      } else if (row.class === 'TCH_CIRCLETEXT' || row.class === 'TCH_TEXT' ||
+                 row.class === 'TCH_MTEXT' || row.class === 'TCH_MTEXTNEW' ||
+                 row.class === 'TCH_AXIS_LABEL' ||
                  row.class === 'TCH_COMPOSING' || row.class === 'TCH_COORD' ||
                  row.class === 'TCH_DRAWINGNAME' || row.class === 'TCH_NORTHTHUMB' ||
                  row.class === 'TCH_PROMPTMARK' || row.class === 'TCH_ERRORMSG' ||

@@ -308,7 +308,7 @@ test('a base-6 column with four vertices decodes to a closed polyline', () => {
   }));
   const result = readResult(decode(buildRecordsFrame(31n, 31n, [column])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 2);
   assert.equal(result.entityCount, 1);
   assert.equal(result.entities[0].handle, 0x57a50n);
   assert.ok(hasDiagnostic(result, 'vendor.tch.decoded: TCH_COLUMN=1'));
@@ -322,6 +322,10 @@ test('a base-6 column with four vertices decodes to a closed polyline', () => {
   closePoint(points[2], { x: 10, y: 10, z: 5 });
   closePoint(points[3], { x: 0, y: 10, z: 5 });
   closePoint(points[4], points[0]); // closed loop repeats the first point
+  const circle = result.entities[0].primitives.find(primitive => primitive.kind === 3);
+  assert.ok(circle);
+  closePoint({ x: circle.cx, y: circle.cy, z: circle.cz }, { x: 100.5, y: -200.25, z: 5 });
+  assert.ok((circle.radius ?? 0) >= 100 && (circle.radius ?? 0) <= 149);
 });
 
 test('a bulged column edge becomes an arc, not a dropped segment', () => {
@@ -336,9 +340,9 @@ test('a bulged column edge becomes an arc, not a dropped segment', () => {
   }));
   const result = readResult(decode(buildRecordsFrame(32n, 32n, [column])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 2);
+  assert.equal(result.applied, 3);
   const kinds = result.entities[0].primitives.map(primitive => primitive.kind).sort();
-  assert.deepEqual(kinds, [0, 2]);
+  assert.deepEqual(kinds, [0, 2, 3]);
 
   const arc = result.entities[0].primitives.find(primitive => primitive.kind === 2);
   assert.ok(arc);
@@ -373,8 +377,9 @@ test('a column property bag consumes text names/values and still decodes', () =>
   const column = makeRecord('TCH_COLUMN', 0x57a52n, main, { text });
   const result = readResult(decode(buildRecordsFrame(33n, 33n, [column])));
   assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.applied, 2);
   assert.equal(result.entities[0].primitives[0].kind, 0);
+  assert.ok(result.entities[0].primitives.some(primitive => primitive.kind === 3));
 });
 
 test('a base-6 TCH_TEXT decodes to a kind-4 text primitive', () => {

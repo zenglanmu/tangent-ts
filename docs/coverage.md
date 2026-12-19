@@ -444,6 +444,8 @@ circletext fixture **5/6** 绘制；剩余 1 条 flags=7 命中官方 unsupporte
 
 已实现竖向剖面类 class version<4：井数据项列表（string/ushort/9 doubles/2 bits）
 和 point3d profile 列表；真实关于桩号.dwg 1/1 绘制，新增语义行与 fixture smoke。
+相邻井间地面线下方的闭合五点剖面线边界（深 3*pscale，6 条）随固定剖面图输出；
+单条表格外边界的嵌套标记不单独生成图元。
 
 ### 全 fixture 扫描（2026-12-16）
 

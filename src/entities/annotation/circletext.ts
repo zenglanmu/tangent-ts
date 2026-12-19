@@ -14,6 +14,7 @@ export interface CircleTextData {
   label: string;
   version: number;
   scale: number;
+  textHeight: number;
 }
 
 export function parseCircleText(record: VendorRecord, reasons: Map<string, number>): CircleTextData | null {
@@ -35,7 +36,7 @@ export function parseCircleText(record: VendorRecord, reasons: Map<string, numbe
       bump(reasons, 'vendor.tch.circletext_unsupported_version');
       return null;
     }
-    main.readBitDouble();
+    const textHeight = main.readBitDouble();
     if (symbolVersion >= 2) main.readBitDouble();
     main.readBitShort();
     const version = main.readByte();
@@ -63,7 +64,10 @@ export function parseCircleText(record: VendorRecord, reasons: Map<string, numbe
     }
     let radius = first > 0 ? first : Math.hypot(secondX - centerX, secondY - centerY);
     if (!(radius > 0)) radius = 100;
-    return { cx: centerX, cy: centerY, radius, label, version, scale: base.scale };
+    return {
+      cx: centerX, cy: centerY, radius, label, version, scale: base.scale,
+      textHeight: textHeight > 0 && Number.isFinite(textHeight) ? textHeight : 3.5,
+    };
   } catch (error) {
     bump(reasons, error instanceof Error && error.message.startsWith('vendor.tch.')
       ? error.message : 'vendor.tch.circletext_layout');
@@ -72,10 +76,14 @@ export function parseCircleText(record: VendorRecord, reasons: Map<string, numbe
 }
 
 export function circleTextPrimitives(data: CircleTextData, reasons: Map<string, number>): Primitive[] {
-  const out: Primitive[] = [{ kind: 3, cx: data.cx, cy: data.cy, cz: 0, radius: data.radius }];
+  const scale = Number.isFinite(data.scale) && data.scale > 0 ? data.scale : 1;
+  const rawHeight = Number.isFinite(data.textHeight) && data.textHeight > 0 ? data.textHeight : 3.5;
+  const out: Primitive[] = [{
+    kind: 3, cx: data.cx, cy: data.cy, cz: 0, radius: data.radius * scale,
+  }];
   if (data.label) out.push({
     kind: 4, text: data.label, origin: { x: data.cx, y: data.cy, z: 0 },
-    height: 2.5, rotation: 0, wrapWidth: 0, attachment: 7,
+    height: rawHeight * scale, rotation: 0, wrapWidth: 0, attachment: 5,
   });
   return out;
 }

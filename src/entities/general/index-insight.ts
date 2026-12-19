@@ -8,6 +8,7 @@
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
+import { bulgeArc } from '../../core/geometry.ts';
 
 export interface IndexInsightData {
   scale: number;
@@ -49,8 +50,17 @@ export function indexInsightPrimitives(
     { x: 707.1067811865476, y: 0, z: 0 },
     { x: 0, y: 707.1067811865476, z: 0 },
   ];
+  const outerArc = bulgeArc(outer[0], outer[1], -1);
+  const innerFirst = bulgeArc(outer[0], outer[1], 1);
+  const innerSecond = bulgeArc(outer[1], outer[0], 1);
+  if (!outerArc || !innerFirst || !innerSecond) {
+    bump(reasons, 'vendor.tch.indexinsight_geometry_invalid');
+    return [];
+  }
   return [
-    { kind: 0, points: [...outer, outer[0]] },
-    { kind: 0, points: [outer[0], outer[1], outer[0]] },
+    outerArc,
+    { kind: 0, points: [outer[1], outer[2], outer[3], outer[4], outer[0]] },
+    innerFirst,
+    innerSecond,
   ];
 }

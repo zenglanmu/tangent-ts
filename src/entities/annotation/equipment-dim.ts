@@ -7,12 +7,12 @@
 //   point1, point2, label1, double1, label2, double2, double3, double4,
 //   byte1, byte2, double5, double6, flag
 //
-// The native 2D draw dispatches the leader-circle (byte `mode == 0`) or
-// leader-line (`mode == 1`) branch. Both build a leader from point1 through
-// point2 with an extension `double1 * PScale` along the rotated X axis and
-// place the label text at the end of the leader. Only the polyline and the
-// label are emitted here; the native text metrics/attachment details are
-// approximated and reported with `vendor.tch.equipmentdim_leader_approx`.
+// The 2D draw dispatches the leader-circle (byte `mode == 0`) or leader-line
+// (`mode == 1`) branch. Both build a leader from point1 through point2 with an
+// extension `double1 * PScale` along the rotated X axis and place the label
+// text at the end of the leader. The leader-circle branch draws the closed
+// marker as two semicircular arcs; the leader-line branch keeps its pending
+// diagnostic.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -21,7 +21,7 @@ import {
 } from '../../core/base14.ts';
 import type { Base14SymbolBase } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
-import { text } from '../../core/geometry.ts';
+import { bulgeArc, text } from '../../core/geometry.ts';
 
 export interface EquipmentDimData {
   point1: Point3;
@@ -134,8 +134,15 @@ export function equipmentDimPrimitives(
       bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
       return [];
     }
+    const first = bulgeArc(plus, minus, 1);
+    const second = bulgeArc(minus, plus, 1);
+    if (!first || !second) {
+      bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
+      return [];
+    }
     return [
-      { kind: 0, points: [plus, minus] },
+      first,
+      second,
       text(data.point2.x, data.point2.y, data.point2.z, height, angle,
         data.label1, 5, 0),
     ];

@@ -71,18 +71,18 @@ test('TCH_VERTICALSECTION real frame emits the fixed elevation/profile/table dra
   assert.equal(result.status, 0);
   const entity = result.entities.find(entry => entry.handle === 0x51574n);
   assert.ok(entity);
-  assert.equal(entity.primitives.length, 284);
+  assert.equal(entity.primitives.length, 290);
   const lines = entity.primitives.filter((p): p is Extract<typeof p, { kind: 0 }> => p.kind === 0);
   const texts = entity.primitives.filter((p): p is Extract<typeof p, { kind: 4 }> => p.kind === 4);
-  assert.equal(lines.length, 232);
+  assert.equal(lines.length, 238);
   assert.equal(texts.length, 52);
   for (const diagnostic of [
-    'vendor.tch.verticalsection_hatch_pending',
     'vendor.tch.verticalsection_pipe_precision_assumed',
     'vendor.tch.verticalsection_text_metrics_assumed',
   ]) {
     assert.ok(result.diagnostics.some(line => line.startsWith(diagnostic)), diagnostic);
   }
+  assert.equal(result.diagnostics.some(line => line.startsWith('vendor.tch.verticalsection_hatch_pending')), false);
 
   const flatTexts = texts.map(primitive => ({
     text: primitive.text,
@@ -169,7 +169,74 @@ test('TCH_VERTICALSECTION real frame emits the fixed elevation/profile/table dra
   assert.equal(spatial.entities.some(entry => entry.handle === 0x51574n), false);
   assert.ok(spatial.diagnostics.some(line => line === 'vendor.tch.verticalsection_spatial: plan_only=1'));
   const planView = readResultFrame(decodeView(frame('51574'), 'plan'));
-  assert.equal(planView.entities.find(entry => entry.handle === 0x51574n)?.primitives.length, 284);
+  assert.equal(planView.entities.find(entry => entry.handle === 0x51574n)?.primitives.length, 290);
+});
+
+test('TCH_VERTICALSECTION emits the six closed five-vertex hatch boundary loops', () => {
+  const result = readResultFrame(decode(frame('51574')));
+  const entity = result.entities.find(entry => entry.handle === 0x51574n);
+  assert.ok(entity);
+  const loops: Array<Array<[number, number]>> = [
+    [
+      [1110522.9300425393, 2405818.9974277983],
+      [1110522.9300425393, 2405814.4974277983],
+      [1110611.43004254, 2405801.7474277983],
+      [1110611.43004254, 2405806.2474277983],
+      [1110522.9300425393, 2405818.9974277983],
+    ],
+    [
+      [1110612.93004254, 2405806.2474277983],
+      [1110612.93004254, 2405801.7474277983],
+      [1110701.2425425393, 2405787.4974277983],
+      [1110701.2425425393, 2405791.9974277983],
+      [1110612.93004254, 2405806.2474277983],
+    ],
+    [
+      [1110703.1175425393, 2405791.9974277983],
+      [1110703.1175425393, 2405787.4974277983],
+      [1110791.24254254, 2405775.7224277984],
+      [1110791.24254254, 2405780.2224277984],
+      [1110703.1175425393, 2405791.9974277983],
+    ],
+    [
+      [1110793.11754254, 2405780.2224277984],
+      [1110793.11754254, 2405775.7224277984],
+      [1110881.24254254, 2405760.7974277986],
+      [1110881.24254254, 2405765.2974277986],
+      [1110793.11754254, 2405780.2224277984],
+    ],
+    [
+      [1110883.11754254, 2405765.2974277986],
+      [1110883.11754254, 2405760.7974277986],
+      [1110971.05504254, 2405751.497427799],
+      [1110971.05504254, 2405755.997427799],
+      [1110883.11754254, 2405765.2974277986],
+    ],
+    [
+      [1110973.30504254, 2405755.997427799],
+      [1110973.30504254, 2405751.497427799],
+      [1111061.05504254, 2405749.247427799],
+      [1111061.05504254, 2405753.747427799],
+      [1110973.30504254, 2405755.997427799],
+    ],
+  ];
+  const polylines = entity.primitives.filter((primitive): primitive is Extract<typeof primitive, { kind: 0 }> =>
+    primitive.kind === 0 && primitive.points.length === 5 &&
+    primitive.points[0].x === primitive.points[4].x &&
+    primitive.points[0].y === primitive.points[4].y &&
+    primitive.points[0].y > 2405700);
+  assert.equal(polylines.length, 6);
+  for (let index = 0; index < loops.length; index += 1) {
+    const points = polylines[index].points;
+    assert.equal(points.length, 5);
+    close(points[0].x, loops[index][0][0]);
+    close(points[0].y, loops[index][0][1]);
+    for (let vertex = 0; vertex < 5; vertex += 1) {
+      assert.equal(points[vertex].z, 0);
+      close(points[vertex].x, loops[index][vertex][0]);
+      close(points[vertex].y, loops[index][vertex][1]);
+    }
+  }
 });
 
 test('TCH_VERTICALSECTION rows without well data keep the simple profile fallback', () => {

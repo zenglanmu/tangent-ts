@@ -12,6 +12,7 @@ import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { openBase14, readBase14Point3d } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
+import { bulgeArc } from '../../core/geometry.ts';
 import { openT20Streams } from '../../core/t20.ts';
 import { reader } from '../../core/bit-reader.ts';
 
@@ -89,16 +90,15 @@ export function idDotPrimitives(
 ): Primitive[] {
   const center = data.point1;
   const radius = 50;
-  bump(reasons, 'vendor.tch.iddot_marker_approx');
-  const primitives: Primitive[] = [
-    {
-      kind: 0,
-      points: [
-        { x: center.x - radius, y: center.y, z: center.z },
-        { x: center.x + radius, y: center.y, z: center.z },
-      ],
-    },
-  ];
+  const left = { x: center.x - radius, y: center.y, z: center.z };
+  const right = { x: center.x + radius, y: center.y, z: center.z };
+  const first = bulgeArc(left, right, -1);
+  const second = bulgeArc(right, left, -1);
+  if (!first || !second) {
+    bump(reasons, 'vendor.tch.iddot_geometry_invalid');
+    return [];
+  }
+  const primitives: Primitive[] = [first, second];
   if (data.value === 7) {
     primitives.push({
       kind: 4,

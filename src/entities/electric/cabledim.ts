@@ -6,12 +6,13 @@
 // three plain strings, two ushorts + one double, an optional encrypted double
 // list and a trailing plain string. The native 2D draw builds the cable
 // dimension geometry and labels; this decoder exposes all parsed fields and
-// emits the point-to-point base line (`vendor.tch.cabledim_approx`).
+// emits the closed base marker as its two semicircular arcs.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 import { isBase14Record, openBase14, readBase14Point3d } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
+import { bulgeArc } from '../../core/geometry.ts';
 
 export interface CableDimData {
   version: number;
@@ -132,13 +133,15 @@ export function cableDimPrimitives(
       bump(reasons, 'vendor.tch.cabledim_geometry_invalid');
       return [];
     }
-    return [{
-      kind: 0,
-      points: [
-        { x: data.start.x + half, y: data.start.y, z: data.start.z },
-        { x: data.start.x - half, y: data.start.y, z: data.start.z },
-      ],
-    }];
+    const firstPoint = { x: data.start.x + half, y: data.start.y, z: data.start.z };
+    const secondPoint = { x: data.start.x - half, y: data.start.y, z: data.start.z };
+    const first = bulgeArc(firstPoint, secondPoint, 1);
+    const second = bulgeArc(secondPoint, firstPoint, 1);
+    if (!first || !second) {
+      bump(reasons, 'vendor.tch.cabledim_geometry_invalid');
+      return [];
+    }
+    return [first, second];
   }
   if (data.label3.trim().length > 0 || data.label4.trim().length > 0 ||
       data.values.length > 0) {

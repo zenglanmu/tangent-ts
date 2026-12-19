@@ -12,8 +12,9 @@ import { bump } from '../../core/diagnostics.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';
 import { openRecord, readBase6 } from '../../core/base6.ts';
 import { readPoly2D } from '../../core/poly2d.ts';
-import { compactConsecutive, tessellateOutlineOpen } from '../architecture/slab.ts';
+import { compactConsecutive, sweepAngleArc, tessellateOutlineOpen } from '../architecture/slab.ts';
 import type { Poly2D } from '../../core/poly2d.ts';
+import type { Point3 } from '../../core/bit-reader.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 
 export interface CeilingScreenData {
@@ -141,11 +142,35 @@ export function ceilingScreenPrimitives(
     y: vertex.y,
     z: data.elevation,
   }));
-  if (data.outline.closed) {
-    const first = points[0];
-    points.push({ x: first.x, y: first.y, z: first.z });
+  const hasArc = vertices.some(vertex => Math.abs(vertex.bulge) >= 1e-6);
+  if (!hasArc) {
+    const outline = [...points];
+    if (data.outline.closed) {
+      const first = outline[0];
+      outline.push({ x: first.x, y: first.y, z: first.z });
+    }
+    return [{ kind: 0, points: outline }];
   }
-  return [{ kind: 0, points }];
+  const primitives: Primitive[] = [];
+  const edgeCount = data.outline.closed ? vertices.length : vertices.length - 1;
+  let run: Point3[] = [];
+  for (let index = 0; index < edgeCount; index += 1) {
+    const nextIndex = (index + 1) % vertices.length;
+    const bulge = vertices[index].bulge;
+    if (Math.abs(bulge) >= 1e-6) {
+      const arc = sweepAngleArc(points[index], points[nextIndex], bulge);
+      if (arc) {
+        if (run.length >= 2) primitives.push({ kind: 0, points: run });
+        run = [];
+        primitives.push(arc);
+        continue;
+      }
+    }
+    if (run.length === 0) run.push(points[index]);
+    run.push(points[nextIndex]);
+  }
+  if (run.length >= 2) primitives.push({ kind: 0, points: run });
+  return primitives;
 }
 
 /** Extruded side faces of the outline between its elevation and elevation + height. */

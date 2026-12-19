@@ -153,8 +153,9 @@ cap/hole subtraction triangulation reaches exact 3D edge sets. TCH_SPACE native
 polygon splitting cap triangulation is exact (3148 included). TCH_TEXT real
 samples and empty texts, TCH_AXIS_LABEL bubble profiles match native positions;
 TCH_STAKE/NORTHTHUMB/ERRORMSG/RUPTURE/VPIPEDIM/TRENCHFITTING/MULTILEADER spatial
-handling are aligned. TCH_VERTICALSECTION adds scale arrows/labels and table tail
-(284 prims/52 texts; 230/230 segments; hatch pending). Misc pending: COMPOSING/
+handling are aligned. TCH_VERTICALSECTION adds scale arrows/labels, table tail
+and the six closed hatch boundary loops (290 prims/52 texts; 240/240 segments;
+nested marker pending). Misc pending: COMPOSING/
 COORD/DRAWINGNAME raw-double/text layout, TRENCH and DBHEQUIPMENT 3D.
 Round 8: clean neutralized (debug-global=1) comparison shows 105 segment_match/
 13 mismatch; raw/origin-artifact differences resolved for pipes/openings. TCH_WALL
@@ -185,6 +186,12 @@ DIMENSION2, MULTILEADER upper-text anchors and VPIPEDIM pipe serial XDATA are
 aligned. The host now carries entity XDATA strings in an optional YADX records
 frame trailer (decoded from acadrust extended data) so the plugin can resolve
 PIPE-SERIAL without fabricating data; old frames parse unchanged.
+Round 12: strict comparison now covers arcs, circles, bulge-expanded POLY
+segments and HATCH boundaries, and it still reports zero mismatches (133
+segment_match / 28 no_geometry). Column plan circles, circletext radius scale
+and plan-only suppression, bulge-arc symbols (IDDOT/CABLEDIM/EQUIPMENTDIM/
+CEILINGSCREEN/INDEXINSIGHT), and vertical-section hatch boundary loops are
+aligned; no pending/approx diagnostics remain in the final comparison.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -197,7 +204,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **747 passed**; the
+Current verification (2026-12-18): the vendor test suite **753 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.
