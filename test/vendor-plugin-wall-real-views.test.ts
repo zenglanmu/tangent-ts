@@ -284,3 +284,47 @@ test('real wall plan matches neutral native outlines, joins and caps', () => {
   assert.ok(mep.diagnostics.includes(
     'vendor.tch.wall_spatial: wall_face_triangulation_pending=24'));
 });
+
+test('radiator real walls keep neutral plan joins and flag-gated top wedges', () => {
+  const b24 = parseWall(frameRecord('radiator', 'b24'), new Map());
+  assert.ok(b24);
+  assert.equal(b24.flags, 1025);
+  assert.equal(b24.handles?.leftStart, 0xb66n);
+  assert.equal(b24.handles?.rightStart, 0xaf5n);
+  assert.equal(b24.handles?.leftEnd, 0xc1en);
+  assert.equal(b24.handles?.rightEnd, 0xbb2n);
+
+  const plan = parseResult(decode(loadBatch('radiator')));
+  for (const [handle, count] of [['af5', 2], ['b24', 10], ['b26', 6], ['b55', 2]] as const) {
+    assert.equal(
+      uniqueSegments(plan.entities.find(entity => entity.handle === handle)).size,
+      count, `radiator plan ${handle}`);
+  }
+  const b24Plan = uniqueSegments(plan.entities.find(entity => entity.handle === 'b24'));
+  assert.ok(hasSegment(b24Plan,
+    { x: 72430.1008, y: 36371.2122, z: 0 },
+    { x: 71920.1008, y: 36371.2122, z: 0 }));
+  assert.ok(!hasSegment(b24Plan,
+    { x: 72670.1008, y: 36371.2122, z: 0 },
+    { x: 71920.1008, y: 36371.2122, z: 0 }));
+
+  const spatial = parseResult(decodeView(loadBatch('radiator'), 'spatial'));
+  for (const [handle, count] of [['af5', 16], ['b24', 66], ['b26', 40], ['b55', 14]] as const) {
+    assert.equal(
+      uniqueSegments(spatial.entities.find(entity => entity.handle === handle)).size,
+      count, `radiator spatial ${handle}`);
+  }
+  const b24Spatial = uniqueSegments(
+    spatial.entities.find(entity => entity.handle === 'b24'));
+  assert.ok(hasSegment(b24Spatial,
+    { x: 72550.1008, y: 36491.2122, z: 3000 },
+    { x: 72430.1008, y: 36371.2122, z: 3000 }));
+  assert.ok(hasSegment(b24Spatial,
+    { x: 67750.1008, y: 36491.2122, z: 3000 },
+    { x: 67870.1008, y: 36371.2122, z: 3000 }));
+  const af5Spatial = uniqueSegments(
+    spatial.entities.find(entity => entity.handle === 'af5'));
+  assert.ok(hasSegment(af5Spatial,
+    { x: 72550.1008, y: 36491.2122, z: 3000 },
+    { x: 72670.1008, y: 36491.2122, z: 3000 }));
+});

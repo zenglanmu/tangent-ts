@@ -346,6 +346,22 @@ export const DECODERS: Readonly<Record<string, (record: VendorRecord, reasons: M
     return dimension ? legacyDimensionPrimitives(dimension, reasons) : null;
   },
   TCH_DIMENSION: (record, reasons) => {
+    // Some TCH_DIMENSION records use the TCH_DIMENSION2 class-body layout
+    // (class-body version 3); try that layout first and keep the legacy body
+    // as the fallback for the older version 1…4 layout.
+    const probe = new Map<string, number>();
+    let variant: Primitive[] | null = null;
+    try {
+      variant = decodeDimension2(record, probe);
+    } catch {
+      variant = null;
+    }
+    if (variant) {
+      for (const [key, value] of probe) {
+        reasons.set(key, (reasons.get(key) ?? 0) + value);
+      }
+      return variant;
+    }
     const dimension = parseLegacyDimension(record, reasons);
     return dimension ? legacyDimensionPrimitives(dimension, reasons) : null;
   },

@@ -201,6 +201,32 @@ test('TCH_WELL meter-unit real frame keeps raw elevations and scaled radius', ()
   close(spatial.primitives[0].points?.[2].z, 302.83, 1e-6);
 });
 
+test('TCH_WELL community frames suppress zero-elevation 3D shafts but keep plan symbols', () => {
+  const well = findEntity(
+    readFrame('community-wastewater.frames.txt', 'TCH_WELL', '82f'), 'plan', '82f');
+  assert.ok(well);
+  assert.equal(well.primitives.length, 2);
+  const block = well.primitives[0];
+  assert.equal(block.kind, 5);
+  assert.equal(block.block, '724');
+  close(block.origin?.x, 78613.231058597186, 1e-6);
+  close(block.origin?.y, -129186.28211472288, 1e-6);
+  close(block.scale?.x, 800, 1e-9);
+  close(block.scale?.y, 800, 1e-9);
+  close(block.rotation, 0, 1e-9);
+  const label = well.primitives[1];
+  assert.equal(label.text, 'W23');
+  close(label.origin?.x, 78613.231058597186, 1e-6);
+  close(label.origin?.y, -128746.28211472288, 1e-6);
+  close(label.height, 3.5, 1e-9);
+  assert.equal(label.attachment, 5);
+
+  for (const handle of ['82f', '830', '831', '832', '833', '834', '835', '836', '837', '838']) {
+    const frame = readFrame('community-wastewater.frames.txt', 'TCH_WELL', handle);
+    assert.equal(findEntity(frame, 'spatial', handle), undefined, handle);
+  }
+});
+
 test('TCH_WELLDIM real frames draw two lines and attached-well elevation texts', () => {
   const municipal = batchFrame('water-well.frames.txt', [
     ['TCH_WELL', '1362'], ['TCH_WELLDIM', '156d'],

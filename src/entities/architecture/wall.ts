@@ -444,8 +444,8 @@ function extendWallSideRange(
     if (!handle) return;
     const neighbor = context.walls?.get(handle);
     if (!neighbor) return;
-    const near = Math.hypot(neighbor.start.x - wallPoint.x, neighbor.start.y - wallPoint.y) <= tolerance ||
-      Math.hypot(neighbor.end.x - wallPoint.x, neighbor.end.y - wallPoint.y) <= tolerance;
+    const meeting = atStart ? neighbor.end : neighbor.start;
+    const near = Math.hypot(meeting.x - wallPoint.x, meeting.y - wallPoint.y) <= tolerance;
     if (!near) return;
     const p1 = wallSideFacePoint(wall, side, 0);
     const p2 = wallSideFacePoint(wall, side, wall.length);
@@ -953,6 +953,22 @@ export function wallViewGeometry(
       pushStraightSideFaceEdges(
         side, wallLength, z0, z1, faceOpenings, linePoints, pending,
       );
+    }
+    if ((flags & 0x400) !== 0) {
+      const topWedge = (center: Point3, a: Point3, b: Point3): void => {
+        const vx = b.x - a.x;
+        const vy = b.y - a.y;
+        const span = Math.hypot(vx, vy);
+        if (!(span > 1e-9)) return;
+        const distance = Math.abs(vx * (center.y - a.y) - vy * (center.x - a.x)) / span;
+        if (!(distance > 1e-6)) return;
+        linePoints.push(
+          { x: center.x, y: center.y, z: z1 }, { x: a.x, y: a.y, z: z1 },
+          { x: center.x, y: center.y, z: z1 }, { x: b.x, y: b.y, z: z1 },
+        );
+      };
+      topWedge(wall.start, base[0], base[3]);
+      topWedge(wall.end, base[1], base[2]);
     }
   } else {
     bumpPending(pending, 'wall_face_triangulation_pending');

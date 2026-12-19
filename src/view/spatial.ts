@@ -1051,7 +1051,10 @@ export function renderSpatial(model: Model): SpatialResult {
   }
   for (const well of model.wells ?? []) {
     const segments = wellViewSegments(well.data);
-    if (segments.length === 0) continue;
+    if (segments.length === 0) {
+      suppressed.add(well.handle);
+      continue;
+    }
     const points: Point3[] = [];
     for (const [from, to] of segments) points.push(from, to);
     push(well.handle, { kind: 1, points });

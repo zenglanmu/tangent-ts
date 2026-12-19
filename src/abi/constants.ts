@@ -11,6 +11,9 @@ export const RECORDS_MAGIC = 0x59414e44;
 /** Result frame magic (`"YANR"`), little-endian. */
 export const RESULT_MAGIC = 0x59414e52;
 
+/** Optional records-frame XDATA trailer magic (`"YADX"`, little-endian). */
+export const XDATA_MAGIC = 0x58444159;
+
 
 export const RECORDS_HEADER_BYTES = 28;
 

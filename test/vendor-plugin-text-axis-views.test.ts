@@ -122,6 +122,42 @@ test('municipal empty TCH_TEXT keeps the native zero-length extent cross', () =>
   assert.deepEqual(spatialPrimitives(frame, 0x1a0en), []);
 });
 
+test('full radiator TCH_TEXT decodes Unicode dashes into one whole-line primitive with matching extent cross', () => {
+  const cases = [
+    {
+      handle: '32bf', token: 0x32bfn,
+      text: '双管下供下回同程系统—平面图—系统图—原里图',
+      origin: [74660.90860629774, 8280.081592505048], width: 34859.842519685044,
+    },
+    {
+      handle: '3e5a', token: 0x3e5an,
+      text: '双管上供下回异程系统—平面图—系统图—原里图',
+      origin: [76406.97357262117, -44092.05464111839], width: 34859.842519685044,
+    },
+    {
+      handle: '44f6', token: 0x44f6n,
+      text: '单管异程—平面图—系统图—原理图',
+      origin: [8823.100389772284, 19730.670104750006], width: 25247.244094488196,
+    },
+  ];
+  for (const item of cases) {
+    const frame = frameBytes('fixtures/frames/radiator.frames.txt', 'TCH_TEXT', item.handle);
+    const pr = planPrimitives(frame, item.token);
+    assert.equal(pr.length, 3);
+    const lines = pr.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
+    assert.equal(lines.length, 2);
+    close(lines[0].points[1].x - lines[0].points[0].x, item.width, 1e-4);
+    close(lines[0].points[1].y - lines[0].points[0].y, 2000, 1e-6);
+    close(lines[0].points[1].z, 2000, 1e-6);
+    const items = texts(pr);
+    assert.deepEqual(items.map(entry => entry.text), [item.text]);
+    close(items[0].origin.x, item.origin[0], 1e-6);
+    close(items[0].origin.y, item.origin[1], 1e-6);
+    close(items[0].height, 2000, 1e-6);
+    assert.deepEqual(spatialPrimitives(frame, item.token), []);
+  }
+});
+
 test('generated base-14 TCH_TEXT matches the expected words and extent lines', () => {
   const frame = frameBytes('fixtures/generated/base14_text.frames.txt', 'TCH_TEXT', '1a0');
   const primitives = planPrimitives(frame, 0x1a0n);

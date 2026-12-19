@@ -27,6 +27,29 @@ per record:
 stream. The plugin starts reading the `TCH_*` class body at those offsets. For
 proxy records `main`/`text` already are the class body, so all three skips are 0.
 
+### Optional XDATA trailer
+
+AutoCAD XDATA (decoded entity EED, group 1000 strings per registered
+application) lives outside the class streams, so it travels in an optional
+trailer after the last record. Frames without the trailer parse unchanged.
+
+```
+u32 magic = 0x58444159 ("YADX")
+u32 abi   = 1
+u32 entry_count
+per entry:
+  u64 handle
+  u32 group_count
+  per group:
+    u32 name_len, name bytes (UTF-8)
+    u32 string_count
+    per string: u32 len, UTF-8 bytes
+```
+
+An entry's `handle` must name a record in the same frame; duplicate entries or
+unknown handles are refused. Each application carries its group-1000 string
+values in stored order. The host omits the trailer when no record has XDATA.
+
 ## Result frame (plugin → host)
 
 ```

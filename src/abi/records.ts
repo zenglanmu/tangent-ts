@@ -1,7 +1,10 @@
 // Records frame (`YAND`) parsing: stream slices and skip-bit validation.
 
-import type { VendorRecord } from './types.ts';
+import type { VendorRecord, VendorXData } from './types.ts';
 import { decode } from '../index.ts';
+import { XDATA_MAGIC, abiVersion } from './constants.ts';
+
+const UTF8 = new TextDecoder();
 
 
 /** Read one u32 at `offset`, demanding that the frame contains it. */
@@ -45,8 +48,67 @@ export function parseRecords(view: DataView, start: number, count: number): Vend
       mainSkipBits, textSkipBits, handleSkipBits,
     });
   }
-  if (offset !== view.byteLength) throw new Error('vendor.trailing_bytes');
+  if (offset !== view.byteLength) {
+    if (offset + 4 > view.byteLength || u32(view, offset) !== XDATA_MAGIC) {
+      throw new Error('vendor.trailing_bytes');
+    }
+    parseXData(view, offset, records);
+  }
   return records;
+}
+
+
+/**
+ * Optional XDATA trailer appended after the record list.
+ *
+ * The record body layout is unchanged, so frames without the trailer (older
+ * fixtures and hosts) parse exactly as before. A frame that carries XDATA ends
+ * with this section and nothing after it.
+ */
+function parseXData(view: DataView, start: number, records: VendorRecord[]): void {
+  let offset = start;
+  if (u32(view, offset) !== XDATA_MAGIC) throw new Error('vendor.trailing_bytes');
+  offset += 4;
+  if (offset + 8 > view.byteLength) throw new Error('vendor.truncated');
+  const abi = u32(view, offset); offset += 4;
+  if (abi !== abiVersion) throw new Error(`vendor.unsupported_abi: ${abi}`);
+  const entryCount = u32(view, offset); offset += 4;
+  const byHandle = new Map<bigint, VendorRecord>();
+  for (const record of records) {
+    if (!byHandle.has(record.handle)) byHandle.set(record.handle, record);
+  }
+  for (let entry = 0; entry < entryCount; entry += 1) {
+    if (offset + 12 > view.byteLength) throw new Error('vendor.truncated');
+    const handle = view.getBigUint64(offset, true); offset += 8;
+    const groupCount = u32(view, offset); offset += 4;
+    const record = byHandle.get(handle);
+    if (!record) throw new Error('vendor.xdata_unknown_handle');
+    if (record.xdata !== undefined) throw new Error('vendor.xdata_duplicate_handle');
+    if (groupCount > 256) throw new Error('vendor.xdata_too_many_groups');
+    const groups: VendorXData[] = [];
+    for (let group = 0; group < groupCount; group += 1) {
+      const application = readString(view, offset); offset = application.offset;
+      if (offset + 4 > view.byteLength) throw new Error('vendor.truncated');
+      const stringCount = u32(view, offset); offset += 4;
+      if (stringCount > 4096) throw new Error('vendor.xdata_too_many_strings');
+      const strings: string[] = [];
+      for (let index = 0; index < stringCount; index += 1) {
+        const item = readString(view, offset); offset = item.offset;
+        strings.push(item.value);
+      }
+      groups.push({ application: application.value, strings });
+    }
+    record.xdata = groups;
+  }
+  if (offset !== view.byteLength) throw new Error('vendor.trailing_bytes');
+}
+
+
+function readString(view: DataView, offset: number): { value: string; offset: number } {
+  const length = u32(view, offset); offset += 4;
+  if (offset + length > view.byteLength) throw new Error('vendor.truncated');
+  const value = UTF8.decode(new Uint8Array(view.buffer, view.byteOffset + offset, length));
+  return { value, offset: offset + length };
 }
 
 

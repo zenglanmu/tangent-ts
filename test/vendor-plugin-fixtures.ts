@@ -1,5 +1,6 @@
 // Synthetic records-frame and class-body builders for the vendor plugin tests.
 import { RECORDS_MAGIC, abiVersion } from '../../../plugins/tch/src/index.ts';
+import { XDATA_MAGIC } from '../../../plugins/tch/src/abi/constants.ts';
 
 export const RECORDS_HEADER_BYTES = 28;
 
@@ -92,6 +93,7 @@ export interface SyntheticRecord {
   textSkipBits: number;
   handleSkipBits: number;
   references: bigint[];
+  xdata?: { application: string; strings: string[] }[];
 }
 
 export interface RecordOptions {
@@ -102,6 +104,7 @@ export interface RecordOptions {
   mainSkipBits?: number;
   textSkipBits?: number;
   handleSkipBits?: number;
+  xdata?: { application: string; strings: string[] }[];
 }
 
 export function makeRecord(
@@ -128,6 +131,7 @@ export function makeRecord(
     textSkipBits: options.textSkipBits ?? 0,
     handleSkipBits: options.handleSkipBits ?? 0,
     references: [],
+    ...(options.xdata ? { xdata: options.xdata } : {}),
   };
 }
 
@@ -139,6 +143,14 @@ export function buildRecordsFrame(
 ): ArrayBuffer {
   const encoder = new TextEncoder();
   const classes = records.map(record => encoder.encode(record.className));
+  const xdataRecords = records.filter(record => (record.xdata?.length ?? 0) > 0);
+  const xdataEntries = xdataRecords.map(record => ({
+    handle: record.handle,
+    groups: (record.xdata ?? []).map(group => ({
+      application: encoder.encode(group.application),
+      strings: group.strings.map(item => encoder.encode(item)),
+    })),
+  }));
   let size = RECORDS_HEADER_BYTES;
   for (let index = 0; index < records.length; index += 1) {
     const record = records[index];
@@ -154,6 +166,16 @@ export function buildRecordsFrame(
       12 +
       4 +
       record.references.length * 8;
+  }
+  if (xdataEntries.length > 0) {
+    size += 12;
+    for (const entry of xdataEntries) {
+      size += 12;
+      for (const group of entry.groups) {
+        size += 4 + group.application.length + 4;
+        for (const item of group.strings) size += 4 + item.length;
+      }
+    }
   }
 
   const buffer = new ArrayBuffer(size);
@@ -202,6 +224,34 @@ export function buildRecordsFrame(
       offset += 8;
     }
   });
+  if (xdataEntries.length > 0) {
+    view.setUint32(offset, XDATA_MAGIC, true);
+    offset += 4;
+    view.setUint32(offset, abi, true);
+    offset += 4;
+    view.setUint32(offset, xdataEntries.length, true);
+    offset += 4;
+    for (const entry of xdataEntries) {
+      view.setBigUint64(offset, entry.handle, true);
+      offset += 8;
+      view.setUint32(offset, entry.groups.length, true);
+      offset += 4;
+      for (const group of entry.groups) {
+        view.setUint32(offset, group.application.length, true);
+        offset += 4;
+        new Uint8Array(buffer, offset, group.application.length).set(group.application);
+        offset += group.application.length;
+        view.setUint32(offset, group.strings.length, true);
+        offset += 4;
+        for (const item of group.strings) {
+          view.setUint32(offset, item.length, true);
+          offset += 4;
+          new Uint8Array(buffer, offset, item.length).set(item);
+          offset += item.length;
+        }
+      }
+    }
+  }
   return buffer;
 }
 

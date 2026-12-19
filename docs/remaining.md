@@ -179,6 +179,12 @@ TCH_PIPEMULTDIM tick intersection order and pipe endpoints align exactly;
 TCH_MULTILEADER upper-text anchor and TCH_VPIPEDIM serial suffix are confirmed
 frame-external (font metrics/XDATA) and stay pending. TCH_RAIL slope faces are
 verified as host block-table expansion (anonymous blocks absent from TCH frames).
+Round 11: clean neutral comparison has zero mismatches (133 segment_match,
+28 no_geometry). Radiator wall/TEXT, community WELL 3D suppression, water-pump
+DIMENSION2, MULTILEADER upper-text anchors and VPIPEDIM pipe serial XDATA are
+aligned. The host now carries entity XDATA strings in an optional YADX records
+frame trailer (decoded from acadrust extended data) so the plugin can resolve
+PIPE-SERIAL without fabricating data; old frames parse unchanged.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -191,7 +197,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **736 passed**; the
+Current verification (2026-12-18): the vendor test suite **747 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

@@ -159,7 +159,7 @@ function decodeDimensionData(
     const base = base6(streams, reasons, 'vendor.tch.dimension_layout');
     if (!base) return;
     const version = main.readByte();
-    if (version !== 1) {
+    if (version !== 1 && version !== 3) {
       bump(reasons, 'vendor.tch.dimension_unsupported_version');
       return;
     }

@@ -68,6 +68,15 @@ export interface BlockFitPrimitive {
 }
 export type Primitive = LinesPrimitive | ArcPrimitive | CirclePrimitive | TextPrimitive | BlockPrimitive | BlockAffinePrimitive | BlockFitPrimitive;
 export interface DecodedEntity { handle: bigint; primitives: Primitive[] }
+/**
+ * Decoded AutoCAD XDATA for one registered application: the group-1000
+ * strings in stored order. The host extracts it from the source entity;
+ * records without XDATA omit the field.
+ */
+export interface VendorXData {
+  application: string;
+  strings: string[];
+}
 export interface VendorRecord {
   className: string; handle: bigint; dwgVersion: number;
   /** 0 = UnknownEntity, 1 = ProxyEntity (wire value). */
@@ -77,4 +86,6 @@ export interface VendorRecord {
   main: Uint8Array; mainBits: number; text: Uint8Array; textBits: number;
   handleStream: Uint8Array; handleBits: number;
   mainSkipBits: number; textSkipBits: number; handleSkipBits: number;
+  /** Decoded entity XDATA supplied by the host, when present. */
+  xdata?: VendorXData[];
 }

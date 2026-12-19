@@ -7,6 +7,8 @@
 
 import { bump } from '../../core/diagnostics.ts';
 import { readBase6, openRecord } from '../../core/base6.ts';
+import { reader } from '../../core/bit-reader.ts';
+import { cachedRecord } from '../../plugin/properties.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
 
@@ -21,6 +23,49 @@ export interface VPipeDimData {
   second: number;
   label: string;
   scale: number;
+  /** Soft pointer to the linked pipe (last class handle slot), when present. */
+  pipeHandle?: bigint;
+  /** AutoCAD XDATA `PIPE-SERIAL` string on the linked pipe, when available. */
+  pipeSerial?: string;
+}
+
+const PIPE_SERIAL_APPLICATION = 'PIPE-SERIAL';
+
+function readHandleSlots(record: VendorRecord): bigint[] {
+  const out: bigint[] = [];
+  try {
+    const stream = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    while (stream.remaining >= 8 && out.length < 64) {
+      const before = stream.position;
+      try {
+        out.push(stream.readHandle(record.handle));
+      } catch {
+        break;
+      }
+      if (stream.position <= before) break;
+    }
+  } catch {
+    // A missing or malformed handle stream leaves the linked pipe unresolved.
+  }
+  return out;
+}
+
+/**
+ * Group-1000 strings of the linked pipe's `PIPE-SERIAL` XDATA application.
+ * The serial lives on the pipe entity, not on the dimension record.
+ */
+function pipeSerialFor(pipeHandle: bigint | undefined): string | undefined {
+  if (pipeHandle === undefined || pipeHandle === 0n) return undefined;
+  const pipe = cachedRecord(pipeHandle);
+  if (!pipe) return undefined;
+  if (pipe.className !== 'TCH_PIPE' && pipe.className !== 'TCH_DOUBLELINEPIPE') return undefined;
+  for (const group of pipe.xdata ?? []) {
+    if (group.application !== PIPE_SERIAL_APPLICATION) continue;
+    for (const value of group.strings) {
+      if (value.length > 0) return value;
+    }
+  }
+  return undefined;
 }
 
 export function parseVPipeDim(record: VendorRecord, reasons: Map<string, number>): VPipeDimData | null {
@@ -71,7 +116,15 @@ export function parseVPipeDim(record: VendorRecord, reasons: Map<string, number>
       bump(reasons, 'vendor.tch.vpipedim_geometry_invalid');
       return null;
     }
-    return { version, dimType, subType, start, turn, direction, first, second, label, scale };
+    const handles = readHandleSlots(record);
+    const linked = handles.length > 0 ? handles[handles.length - 1] : undefined;
+    const pipeHandle = linked !== undefined && linked !== 0n ? linked : undefined;
+    const pipeSerial = pipeSerialFor(pipeHandle);
+    return {
+      version, dimType, subType, start, turn, direction, first, second, label, scale,
+      ...(pipeHandle !== undefined ? { pipeHandle } : {}),
+      ...(pipeSerial !== undefined ? { pipeSerial } : {}),
+    };
   } catch {
     bump(reasons, 'vendor.tch.vpipedim_layout');
     return null;
@@ -93,9 +146,14 @@ export function vPipeDimPrimitives(data: VPipeDimData, reasons: Map<string, numb
     const height = 3.5 * scale;
     const offset = 0.2 * height;
     const rotation = Math.atan2(uy, ux);
-    bump(reasons, 'vendor.tch.vpipedim_pipe_serial_pending');
+    const label = data.pipeSerial !== undefined && data.pipeSerial.length > 0
+      ? `${data.label}-${data.pipeSerial}`
+      : data.label;
+    if (data.pipeSerial === undefined) {
+      bump(reasons, 'vendor.tch.vpipedim_pipe_serial_pending');
+    }
     out.push({
-      kind: 4, text: data.label,
+      kind: 4, text: label,
       origin: { x: end.x - uy * offset, y: end.y + ux * offset, z: data.turn.z },
       height, rotation: rotation < 0 ? rotation + Math.PI * 2 : rotation,
       wrapWidth: 0, attachment: 9,

@@ -2190,9 +2190,11 @@ export function wellViewSegments(data: WellData): Array<[Point3, Point3]> {
   if (!(radius > 0) || !Number.isFinite(radius)) return [];
   const bottom = data.bottom;
   const top = data.top;
-  if (bottom !== undefined && top !== undefined &&
-      Number.isFinite(bottom) && Number.isFinite(top) &&
-      Math.abs(bottom) > 0.01 && data.scale > 0) {
+  if (bottom !== undefined && top !== undefined) {
+    // Once elevation fields are present, the gate is authoritative: a well
+    // without a usable lower elevation or shaft height has no 3D geometry.
+    if (!Number.isFinite(bottom) || !Number.isFinite(top) ||
+        !(data.scale > 0) || Math.abs(bottom) <= 0.01) return [];
     // Document unit mode is not serialized in frames; meter-unit drawings
     // store sub-10 base scales and already carry drawing-unit elevations.
     const zFactor = data.scale < 10 ? 1 : 1000;

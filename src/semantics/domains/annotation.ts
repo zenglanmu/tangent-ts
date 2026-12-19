@@ -793,6 +793,7 @@ export function multiLeaderSemantics(
       side: data.side, arrowSize: data.arrowSize,
       targets: data.targets.map(pointJson),
       upper: data.upper, lower: data.lower, gap: data.gap, align: data.align,
+      upperAnchorOffset: data.upperAnchorOffset ?? 0,
     },
     refs: [], base: 6, classVersion: 1,
   };
@@ -809,6 +810,7 @@ export function multiLeaderFromRow(row: SemanticsRow): MultiLeaderData | null {
   const side = integerFrom(params.side);
   const arrowSize = numberFrom(params.arrowSize);
   const gap = numberFrom(params.gap);
+  const upperAnchorOffset = numberFrom(params.upperAnchorOffset);
   const align = integerFrom(params.align);
   const targetsRaw = params.targets;
   if (textHeight === null || arrow === null || elbowX === null || elbowY === null ||
@@ -826,6 +828,7 @@ export function multiLeaderFromRow(row: SemanticsRow): MultiLeaderData | null {
     upper: typeof params.upper === 'string' ? params.upper : '',
     lower: typeof params.lower === 'string' ? params.lower : '',
     gap, align,
+    upperAnchorOffset: upperAnchorOffset ?? 0,
   };
 }
 

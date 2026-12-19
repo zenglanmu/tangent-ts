@@ -4,9 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { decode, decodeView } from '../src/index.ts';
+import { decode, decodeView, extractSemantics } from '../src/index.ts';
 import { readResultFrame } from '../src/abi/result.ts';
 import type { Primitive } from '../src/abi/types.ts';
+import { encodeSemanticsFrame, SEMANTICS_REQUEST_MAGIC } from '../src/semantics/index.ts';
+import type { SemanticsRow } from '../src/semantics/index.ts';
 
 function frame(file: string, cls: string, handle: string): ArrayBuffer {
   const text = fs.readFileSync(new URL(`../fixtures/frames/${file}.frames.txt`, import.meta.url), 'utf8');
@@ -40,6 +42,29 @@ function onlyText(primitives: readonly Primitive[]): Extract<Primitive, { kind: 
   const texts = primitives.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
   assert.equal(texts.length, 1);
   return texts[0];
+}
+
+function semanticsFrame(input: ArrayBuffer): ArrayBuffer {
+  const yane = extractSemantics(input);
+  const view = new DataView(yane);
+  const count = view.getUint32(24, true);
+  let offset = 28;
+  const decoder = new TextDecoder();
+  const rows: Array<{ key: bigint; sourceHandle: bigint; row: SemanticsRow }> = [];
+  for (let index = 0; index < count; index += 1) {
+    const key = view.getBigUint64(offset, true);
+    const sourceHandle = view.getBigUint64(offset + 8, true);
+    const length = view.getUint32(offset + 16, true);
+    offset += 20;
+    rows.push({
+      key, sourceHandle,
+      row: JSON.parse(decoder.decode(new Uint8Array(yane, offset, length))) as SemanticsRow,
+    });
+    offset += length;
+  }
+  const encoded = encodeSemanticsFrame(9n, 10n, rows);
+  new DataView(encoded).setUint32(0, SEMANTICS_REQUEST_MAGIC, true);
+  return encoded;
 }
 
 test('TCH_ARROW real frames emit the native tail+base polyline, stored/v5 text and no 3D', () => {
@@ -327,7 +352,45 @@ test('TCH_MULTILEADER real frame keeps literal toggles and upper anchor pending'
   assert.ok(entity);
   const texts = entity.primitives.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
   assert.equal(texts.length, 2);
+  assert.equal(texts[0].text, '方形散流器(250×250)');
+  approx(texts[0].origin.x, 42861.002858163236, 'multileader upper x');
+  approx(texts[0].origin.y, 30487.710780805708, 'multileader upper y');
   assert.equal(texts[1].text, '风量(1000m^U3^U/h)');
+  approx(texts[1].origin.x, 42861.002858163236, 'multileader lower x');
+  approx(texts[1].origin.y, 29922.710780805708, 'multileader lower y');
   assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.multileader_upper_anchor_pending')));
   assert.deepEqual(spatialPrimitives(input, 0x79fn), []);
+});
+
+test('TCH_MULTILEADER vertical-section frames place both text rows at native anchors', () => {
+  const rows = [
+    ['38ef5', 0x38ef5n, 34.80468071867634, 14.383252147247765, 8.383252147247765],
+    ['4140c', 0x4140cn, 1110496.2871490992, 2406150.4405010105, 2406137.881990372],
+    ['4140f', 0x4140fn, 1110458.1984571728, 2406094.0676970268, 2406081.7485480905],
+    ['41411', 0x41411n, 1110453.7911851779, 2406110.0391894598, null],
+    ['4142d', 0x4142dn, 1110664.4364615493, 2406203.923700955, 2406191.444977551],
+  ] as const;
+  for (const [handle, key, x, upperY, lowerY] of rows) {
+    const input = frame('vertical-section', 'TCH_MULTILEADER', handle);
+    const prims = planPrimitives(input, key);
+    const texts = prims.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+    assert.equal(texts.length, lowerY === null ? 1 : 2, `${handle} text count`);
+    approx(texts[0].origin.x, x, `${handle} upper x`);
+    approx(texts[0].origin.y, upperY, `${handle} upper y`);
+    if (texts.length === 2) {
+      assert.ok(lowerY !== null);
+      approx(texts[1].origin.x, x, `${handle} lower x`);
+      approx(texts[1].origin.y, lowerY, `${handle} lower y`);
+    }
+  }
+});
+
+test('TCH_MULTILEADER upper anchor survives the semantics round-trip', () => {
+  const input = frame('vertical-section', 'TCH_MULTILEADER', '4140c');
+  const fromSemantics = semanticsFrame(input);
+  const prims = planPrimitives(fromSemantics, 0x4140cn);
+  const texts = prims.filter((p): p is Extract<Primitive, { kind: 4 }> => p.kind === 4);
+  assert.equal(texts.length, 2);
+  approx(texts[0].origin.y, 2406150.4405010105, 'semantics multileader upper y');
+  approx(texts[1].origin.y, 2406137.881990372, 'semantics multileader lower y');
 });

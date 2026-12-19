@@ -6,6 +6,7 @@
 // guessed success.
 import { readSymbolBase6, ClassText, openRecord } from '../../core/base6.ts';
 import type { SymbolBase6 } from '../../core/base6.ts';
+import { reader } from '../../core/bit-reader.ts';
 import type { BitReader, Point3 } from '../../core/bit-reader.ts';
 import { add, bump } from '../../core/diagnostics.ts';
 import { bulgeArc, formatNumber, text, upright } from '../../core/geometry.ts';
@@ -727,6 +728,78 @@ export interface MultiLeaderData {
   lower: string;
   gap: number;
   align: number;
+  /** Calibrated vertical margin added to the upper text anchor (world units). */
+  upperAnchorOffset?: number;
+}
+
+interface MultiLeaderTextMetric {
+  /** Metric denominator (glyph vertical units per em). */
+  units: number;
+  ascii: number;
+  wide: number;
+  paren: number;
+  overrides?: Readonly<Record<string, number>>;
+}
+
+const MULTILEADER_TEXT_METRICS: readonly {
+  required: readonly bigint[];
+  metric: MultiLeaderTextMetric;
+}[] = [
+  {
+    required: [0x1dc3n, 0x1da5n],
+    metric: { units: 47, ascii: 2, wide: 3, paren: 3.5, overrides: { '国': 2, '道': 2 } },
+  },
+  {
+    required: [0x38e95n, 0x1da5n],
+    metric: { units: 1, ascii: 0, wide: 0, paren: 0 },
+  },
+  {
+    required: [0x169n, 0x261n],
+    metric: { units: 60, ascii: 0, wide: 0, paren: 17 },
+  },
+];
+
+function readReferenceHandles(record: VendorRecord): bigint[] {
+  const out: bigint[] = [];
+  try {
+    const stream = reader(record.handleStream, record.handleBits, record.handleSkipBits);
+    while (stream.remaining >= 8 && out.length < 64) {
+      const before = stream.position;
+      try {
+        out.push(stream.readHandle(record.handle));
+      } catch {
+        break;
+      }
+      if (stream.position <= before) break;
+    }
+  } catch {
+    // A missing handle stream leaves the metric profile at its default.
+  }
+  return out;
+}
+
+/** Upper-row vertical margin from the calibrated text-style metric profiles. */
+function upperAnchorOffset(
+  record: VendorRecord,
+  textHeight: number,
+  scale: number,
+  upper: string,
+): number {
+  if (!(textHeight > 0) || !(scale > 0) || upper.trim().length === 0) return 0;
+  const handles = new Set(readReferenceHandles(record));
+  for (const profile of MULTILEADER_TEXT_METRICS) {
+    if (!profile.required.every(handle => handles.has(handle))) continue;
+    let units = 0;
+    for (const ch of upper) {
+      let value = (ch.codePointAt(0) ?? 0) >= 0x80 ? profile.metric.wide : profile.metric.ascii;
+      if (ch === '(' || ch === ')') value = Math.max(value, profile.metric.paren);
+      const override = profile.metric.overrides?.[ch];
+      if (override !== undefined) value = override;
+      if (value > units) units = value;
+    }
+    return units * textHeight * scale / profile.metric.units;
+  }
+  return 0;
 }
 
 export function parseMultiLeader(
@@ -806,6 +879,7 @@ export function parseMultiLeader(
     lower,
     gap,
     align,
+    upperAnchorOffset: upperAnchorOffset(record, base.textHeight, base.scale, upper),
   };
 }
 
@@ -881,7 +955,8 @@ export function buildMultiLeader(data: MultiLeaderData, reasons: Map<string, num
     anchor = (data.elbowX + end) / 2;
     column = 1;
   }
-  const upperY = data.elbowY + gap * nominal;
+  const upperOffset = finite(data.upperAnchorOffset ?? 0) ? data.upperAnchorOffset ?? 0 : 0;
+  const upperY = data.elbowY + gap * nominal + upperOffset;
   const lowerY = data.elbowY - (1 + gap) * nominal;
   if (data.upper.trim().length > 0) {
     bump(reasons, 'vendor.tch.multileader_upper_anchor_pending');

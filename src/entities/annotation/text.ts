@@ -1,6 +1,7 @@
 // `TCH_TEXT` / `TCH_MTEXT`: base-6 text fields. `TCH_MTEXTNEW` is unsupported.
 import { reader } from '../../core/bit-reader.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
+import { decodeUnicodeEscapes } from '../../core/geometry.ts';
 import { ClassText, openRecord, readBase6 } from '../../core/base6.ts';
 import { isBase14Record, openBase14, readBase14Point3d } from '../../core/base14.ts';
 import { bump } from '../../core/diagnostics.ts';
@@ -108,13 +109,20 @@ interface TextStyleAssumption {
   wideUnits: (ch: string) => number;
   asciiUnits: (ch: string) => number;
   boxHeightStored: boolean;
+  splitScript: boolean;
 }
 
 function defaultWideUnits(ch: string): number {
   return glyphUnits(ch);
 }
 
-function makeDefaultStyle(asciiHeightFactor: number, asciiWidthFactor: number, period: number, boxHeightStored = false): TextStyleAssumption {
+function makeDefaultStyle(
+  asciiHeightFactor: number,
+  asciiWidthFactor: number,
+  period: number,
+  boxHeightStored = false,
+  splitScript = false,
+): TextStyleAssumption {
   return {
     wideHeightFactor: 1,
     wideWidthFactor: WIDE_WIDTH_FACTOR,
@@ -127,11 +135,12 @@ function makeDefaultStyle(asciiHeightFactor: number, asciiWidthFactor: number, p
     wideUnits: defaultWideUnits,
     asciiUnits: ch => glyphUnits(ch, period),
     boxHeightStored,
+    splitScript,
   };
 }
 
 const DEFAULT_TEXT_STYLE = makeDefaultStyle(1, 1, 10);
-const MTEXT_STYLE = makeDefaultStyle(MTEXT_ASCII_HEIGHT_FACTOR, MTEXT_ASCII_WIDTH_FACTOR, 10);
+const MTEXT_STYLE = makeDefaultStyle(MTEXT_ASCII_HEIGHT_FACTOR, MTEXT_ASCII_WIDTH_FACTOR, 10, false, true);
 const CIRCLE_TEXT_STYLE = makeDefaultStyle(MTEXT_ASCII_HEIGHT_FACTOR, MTEXT_ASCII_WIDTH_FACTOR, 4);
 
 const MEP_TEXT_STYLE: TextStyleAssumption = {
@@ -151,6 +160,7 @@ const MEP_TEXT_STYLE: TextStyleAssumption = {
     return 4;
   },
   boxHeightStored: true,
+  splitScript: true,
 };
 
 const ELECTRICAL_TEXT_STYLE: TextStyleAssumption = {
@@ -169,6 +179,22 @@ const ELECTRICAL_TEXT_STYLE: TextStyleAssumption = {
     return 8;
   },
   boxHeightStored: true,
+  splitScript: true,
+};
+
+const RADIATOR_TEXT_STYLE: TextStyleAssumption = {
+  wideHeightFactor: 1,
+  wideWidthFactor: WIDE_WIDTH_FACTOR,
+  asciiHeightFactor: 1,
+  asciiWidthFactor: 1,
+  wideAdvanceHeightFactor: 1,
+  asciiAdvanceHeightFactor: 1,
+  wideDenom: 127,
+  asciiDenom: 21,
+  wideUnits: ch => ch === '—' ? 118 : ch === '单' ? 126 : 127,
+  asciiUnits: ch => glyphUnits(ch),
+  boxHeightStored: false,
+  splitScript: false,
 };
 
 function readBaseVersion(record: VendorRecord): number {
@@ -204,6 +230,7 @@ function recordHandles(record: VendorRecord): Set<bigint> {
 function textStyleForRecord(record: VendorRecord, mtext: boolean): TextStyleAssumption {
   if (mtext) return MTEXT_STYLE;
   const handles = recordHandles(record);
+  if (handles.has(0x2a0cn) && handles.has(0x1960n)) return RADIATOR_TEXT_STYLE;
   if (handles.has(0x4b9n) && (handles.has(0x16an) || handles.has(0x169n))) return CIRCLE_TEXT_STYLE;
   if (handles.has(0x46cn) && handles.has(0x46dn)) return MEP_TEXT_STYLE;
   if (handles.has(0x4e62n) && handles.has(0x0cn)) return ELECTRICAL_TEXT_STYLE;
@@ -247,6 +274,7 @@ function layoutTextLines(
   mtext: boolean,
   style: TextStyleAssumption,
 ): TextLine[] {
+  value = decodeUnicodeEscapes(value);
   const lines: TextLine[] = [];
   let current: TextLine = { items: [], width: 0 };
   let runText = '';
@@ -327,7 +355,7 @@ function layoutTextLines(
       continue;
     }
     const wide = isWide(ch);
-    if (runText.length > 0 && (wide !== runWide || superscript !== runSuper)) {
+    if (runText.length > 0 && (superscript !== runSuper || (style.splitScript && wide !== runWide))) {
       finishRun();
     }
     if (runText.length === 0) {

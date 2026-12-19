@@ -407,3 +407,43 @@ test('TCH_PIPEMULTDIM semantics round-trip preserves lines and labels', () => {
   approxPoint(actualTick.points[0], [expectedTick.points[0].x, expectedTick.points[0].y, 0], 'semantics tick start');
   approxPoint(actualTick.points[1], [expectedTick.points[1].x, expectedTick.points[1].y, 0], 'semantics tick end');
 });
+
+test('TCH_DIMENSION water-pump variant uses definition segments and stored positions', () => {
+  const input = frame('water-pump', 'TCH_DIMENSION', '1055');
+  const result = planResult(input);
+  assert.ok(result.diagnostics.some(line => line === 'vendor.tch.dimension_style_defaults: 1'));
+  const prims = planPrimitives(input, 0x1055n);
+  const lines = linesOf(prims);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].kind, 1);
+  assert.equal(lines[0].points.length, 39 * 2);
+  assert.equal(segmentsOf(prims).length, 39);
+  assert.equal(uniqueSegmentCount([prims]), 27);
+
+  approxPoint(lines[0].points[0], [36181.815456876975, 9438.6899521331397, 0], 'variant span start');
+  approxPoint(lines[0].points[1], [36181.815456876975, 10118.376412899164, 0], 'variant span start dim');
+  approxPoint(lines[0].points[2], [35981.815456876975, 9438.6899521331397, 0], 'variant span end');
+  approxPoint(lines[0].points[3], [35981.815456876975, 10118.376412899164, 0], 'variant span end dim');
+  approxPoint(lines[0].points[4], [36181.815456876975, 10118.376412899164, 0], 'variant dim start');
+  approxPoint(lines[0].points[5], [35981.815456876975, 10118.376412899164, 0], 'variant dim end');
+
+  const texts = textsOf(prims);
+  assert.equal(texts.length, 13);
+  assert.deepEqual(texts.map(item => item.text),
+    ['200', '800', '200', '800', '200', '800', '200', '800', '200', '800', '200', '800', '200']);
+  const stored: ReadonlyArray<readonly [number, number, number]> = [
+    [0, 36395.951775774614, 10323.376412899164],
+    [2, 35081.815456876975, 10475.876412899164],
+    [4, 34081.815456876975, 10475.876412899164],
+    [6, 33081.815456876975, 10475.876412899164],
+    [8, 32081.81545687697, 10475.876412899164],
+    [10, 31081.815456876975, 10475.876412899164],
+    [12, 29767.679137979336, 10323.376412899164],
+  ];
+  for (const [index, x, y] of stored) {
+    approxPoint(texts[index].origin, [x, y, 0], `variant stored text ${index}`);
+  }
+  assert.deepEqual(spatialPrimitives(input, 0x1055n), []);
+  const spatial = readResultFrame(decodeView(input, 'spatial'));
+  assert.ok(spatial.diagnostics.some(line => line === 'vendor.tch.dimension_spatial: plan_only=1'));
+});

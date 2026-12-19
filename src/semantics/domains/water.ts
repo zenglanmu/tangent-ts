@@ -628,6 +628,9 @@ export function vPipeDimSemantics(
 ): ExtractedParams | null {
   const data = parseVPipeDim(record, reasons);
   if (!data) return null;
+  const refs = data.pipeHandle !== undefined && data.pipeHandle !== 0n
+    ? [{ role: 'pipe', handle: handleHex(data.pipeHandle), kind: 'entity' as const }]
+    : [];
   return {
     status: 'ok', units: scaleUnits(data.scale),
     params: {
@@ -635,8 +638,9 @@ export function vPipeDimSemantics(
       start: pointJson(data.start), turn: pointJson(data.turn),
       direction: pointJson(data.direction), first: data.first, second: data.second,
       label: data.label,
+      ...(data.pipeSerial !== undefined ? { pipeSerial: data.pipeSerial } : {}),
     },
-    refs: [], base: 6, classVersion: data.version,
+    refs, base: 6, classVersion: data.version,
   };
 }
 
@@ -651,11 +655,16 @@ export function vPipeDimFromRow(row: SemanticsRow): VPipeDimData | null {
   const dimType = numberFrom(params.dimType);
   const subType = numberFrom(params.subType);
   const label = typeof params.label === 'string' ? params.label : '';
+  const pipeSerial = typeof params.pipeSerial === 'string' && params.pipeSerial.length > 0
+    ? params.pipeSerial : undefined;
+  const pipeHandle = refHandle(row.refs, 'pipe');
   if (!start || !turn || !direction || first === null || second === null ||
       dimType === null || subType === null) return null;
   return {
     version: 1, dimType, subType, start, turn, direction,
     first, second, label, scale: unitScale(row.units),
+    ...(pipeSerial !== undefined ? { pipeSerial } : {}),
+    ...(pipeHandle !== 0n ? { pipeHandle } : {}),
   };
 }
 
