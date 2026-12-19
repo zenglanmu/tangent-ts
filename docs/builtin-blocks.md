@@ -77,6 +77,6 @@ opening instances referencing these same symbol libraries (`$WINLIB2D$...`,
 
 ## Verification
 
-- `cd plugins/tch && npm test`: 729 passed (includes the 3 built-in-block tests).
+- `cd plugins/tch && npm test`: 733 passed (includes the 3 built-in-block tests).
 - The full Rust workspace remains NOT RUN (solidcore git dependency not
   fetchable here). No host-side TCH block table is added.

@@ -64,7 +64,7 @@ import { flangeViewSegments } from '../entities/water/flange.ts';
 import { eEquipment3dPrimitives } from '../entities/electric/eequipment.ts';
 import { eFitting3dPrimitives } from '../entities/electric/efit.ts';
 import { pumpSpatialPrimitive } from '../entities/water/pump.ts';
-import { poly2dPrimitives } from '../core/poly2d.ts';
+import { ceilingScreenSpatialPrimitives } from '../entities/hvac/ceilingscreen.ts';
 import { tchBuiltinBlock3d } from '../blocks/tchsys3d.ts';
 import type { CeilingScreenData } from '../entities/hvac/ceilingscreen.ts';
 import type { Model } from './view.ts';
@@ -298,20 +298,9 @@ function emitCeilingScreen(
   screen: CeilingScreenData,
   push: Push,
 ): void {
-  const { outline, elevation } = screen;
-  if (outline.vertices.length < 2 || !(screen.height > 0)) return;
   const reasons = new Map<string, number>();
-  const base = poly2dPrimitives(outline, elevation, reasons, 'vendor.tch.ceilingscreen');
-  const top = poly2dPrimitives(outline, elevation + screen.height, reasons, 'vendor.tch.ceilingscreen');
-  for (const primitive of [...base, ...top]) push(handle, primitive);
-  const posts: Point3[] = [];
-  for (const vertex of outline.vertices) {
-    posts.push(
-      { x: vertex.x, y: vertex.y, z: elevation },
-      { x: vertex.x, y: vertex.y, z: elevation + screen.height },
-    );
-  }
-  if (posts.length >= 2) push(handle, { kind: 1, points: posts });
+  const primitives = ceilingScreenSpatialPrimitives(screen, reasons);
+  for (const primitive of primitives) push(handle, primitive);
 }
 
 /** Door/window frame as the vertical rectangle defined by its placement. */
@@ -1392,6 +1381,12 @@ export function renderSpatial(model: Model): SpatialResult {
     push(item.handle, { kind: 1, points });
   }
   for (const item of model.sheets ?? []) {
+    suppressed.add(item.handle);
+  }
+  for (const item of model.indexInsights ?? []) {
+    suppressed.add(item.handle);
+  }
+  for (const item of model.edgeComps ?? []) {
     suppressed.add(item.handle);
   }
   for (const item of model.areaRedLines ?? []) {

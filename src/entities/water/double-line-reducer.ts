@@ -87,12 +87,55 @@ export function doubleLinePipeReducerPrimitives(
   data: DoubleLinePipeReducerData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  const start = data.base.at;
-  const end = data.point;
-  if (![start, end].every(point => [point.x, point.y, point.z].every(Number.isFinite))) {
+  const anchor = data.point;
+  if (![anchor.x, anchor.y, anchor.z, data.doubleA, data.doubles[0],
+    data.doubles[1], data.doubles[2]].every(Number.isFinite)) {
     bump(reasons, 'vendor.tch.doublelinepipereducer_geometry_invalid');
     return [];
   }
-  bump(reasons, 'vendor.tch.doublelinepipereducer_approx');
-  return [{ kind: 0, points: [start, end] }];
+  const angle = data.doubleA;
+  const dirX = Math.cos(angle);
+  const dirY = Math.sin(angle);
+  const sideX = -dirY;
+  const sideY = dirX;
+  const length = data.doubles[0];
+  const startRadius = Math.abs(data.doubles[1]) * 0.5;
+  const endRadius = Math.abs(data.doubles[2]) * 0.5;
+  const startMinus = {
+    x: anchor.x - sideX * startRadius,
+    y: anchor.y - sideY * startRadius,
+    z: anchor.z,
+  };
+  const startPlus = {
+    x: anchor.x + sideX * startRadius,
+    y: anchor.y + sideY * startRadius,
+    z: anchor.z,
+  };
+  const endMinus = {
+    x: anchor.x + dirX * length - sideX * endRadius,
+    y: anchor.y + dirY * length - sideY * endRadius,
+    z: anchor.z,
+  };
+  const endPlus = {
+    x: anchor.x + dirX * length + sideX * endRadius,
+    y: anchor.y + dirY * length + sideY * endRadius,
+    z: anchor.z,
+  };
+  const corners = [startMinus, endMinus, startPlus, endPlus];
+  if (!corners.every(point => [point.x, point.y, point.z].every(Number.isFinite))) {
+    bump(reasons, 'vendor.tch.doublelinepipereducer_geometry_invalid');
+    return [];
+  }
+  if (data.short2 === 4 || data.short1 !== 0) {
+    bump(reasons, 'vendor.tch.doublelinepipereducer_flange_pending');
+  }
+  if (data.short2 === 4) {
+    bump(reasons, 'vendor.tch.doublelinepipereducer_spatial_pending');
+  }
+  return [
+    { kind: 0, points: [startMinus, endMinus] },
+    { kind: 0, points: [startPlus, endPlus] },
+    { kind: 0, points: [startMinus, startPlus] },
+    { kind: 0, points: [endMinus, endPlus] },
+  ];
 }

@@ -11,7 +11,8 @@
 import { bump } from '../../core/diagnostics.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';
 import { openRecord, readBase6 } from '../../core/base6.ts';
-import { readPoly2D, poly2dPrimitives } from '../../core/poly2d.ts';
+import { readPoly2D } from '../../core/poly2d.ts';
+import { compactConsecutive, tessellateOutlineOpen } from '../architecture/slab.ts';
 import type { Poly2D } from '../../core/poly2d.ts';
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 
@@ -131,7 +132,57 @@ export function parseCeilingScreen(
 
 export function ceilingScreenPrimitives(
   data: CeilingScreenData,
+  _reasons: Map<string, number>,
+): Primitive[] {
+  const vertices = data.outline.vertices;
+  if (vertices.length < 2) return [];
+  const points = vertices.map(vertex => ({
+    x: vertex.x,
+    y: vertex.y,
+    z: data.elevation,
+  }));
+  if (data.outline.closed) {
+    const first = points[0];
+    points.push({ x: first.x, y: first.y, z: first.z });
+  }
+  return [{ kind: 0, points }];
+}
+
+/** Extruded side faces of the outline between its elevation and elevation + height. */
+export function ceilingScreenSpatialPrimitives(
+  data: CeilingScreenData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  return poly2dPrimitives(data.outline, data.elevation, reasons, 'vendor.tch.ceilingscreen');
+  if (!data.outline.closed || data.outline.vertices.length < 3) {
+    bump(reasons, 'vendor.tch.ceilingscreen_spatial_outline_pending');
+    return [];
+  }
+  if (!(data.height > 0) || !Number.isFinite(data.height) ||
+      !Number.isFinite(data.elevation)) {
+    bump(reasons, 'vendor.tch.ceilingscreen_spatial_height_pending');
+    return [];
+  }
+  const ring = compactConsecutive(tessellateOutlineOpen(data.outline, data.elevation, 4));
+  if (ring.length > 1) {
+    const first = ring[0];
+    const last = ring[ring.length - 1];
+    if (Math.abs(first.x - last.x) < 1e-9 && Math.abs(first.y - last.y) < 1e-9) {
+      ring.pop();
+    }
+  }
+  if (ring.length < 3) return [];
+  const low = data.elevation;
+  const high = data.elevation + data.height;
+  const faces: Primitive[] = [];
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index];
+    const b = ring[(index + 1) % ring.length];
+    if (Math.abs(a.x - b.x) < 1e-12 && Math.abs(a.y - b.y) < 1e-12) continue;
+    const aLow = { x: a.x, y: a.y, z: low };
+    const bLow = { x: b.x, y: b.y, z: low };
+    const bHigh = { x: b.x, y: b.y, z: high };
+    const aHigh = { x: a.x, y: a.y, z: high };
+    faces.push({ kind: 0, points: [aLow, bLow, bHigh, aHigh, aLow] });
+  }
+  return faces;
 }

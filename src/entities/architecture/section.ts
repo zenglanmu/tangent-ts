@@ -107,10 +107,66 @@ export function parseSection(
   }
 }
 
+const SECTION_TEXT_HEIGHT = 3.5;
+const SECTION_CAP_HEIGHT_FACTOR = 0.85;
+const SECTION_LABEL_GAP_FACTOR = 0.7;
+const SECTION_ADVANCE: Readonly<Record<string, number>> = {
+  S: 0.6, E: 0.5, C: 0.6, T: 0.55, I: 0.25, O: 0.65, N: 0.65,
+};
+
+function sectionTextWidth(value: string, height: number): number {
+  let advance = 0;
+  for (const character of value) {
+    advance += SECTION_ADVANCE[character.toUpperCase()] ?? 0.6;
+  }
+  return advance * height;
+}
+
 export function sectionPrimitives(
   data: SectionData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  bump(reasons, 'vendor.tch.section_approx');
-  return [{ kind: 0, points: [data.start, data.end] }];
+  if (![data.start, data.end].every(point =>
+    [point.x, point.y, point.z].every(Number.isFinite)) ||
+    !Number.isFinite(data.scale)) {
+    bump(reasons, 'vendor.tch.section_geometry_invalid');
+    return [];
+  }
+  const heightScaled = SECTION_TEXT_HEIGHT * data.scale;
+  const width = sectionTextWidth(data.name, heightScaled);
+  const extentHeight = SECTION_CAP_HEIGHT_FACTOR * heightScaled;
+  const centerX = (data.start.x - data.end.x) * 0.5 + data.end.x;
+  const textY = data.end.y - extentHeight;
+  const lineY = textY - extentHeight * SECTION_LABEL_GAP_FACTOR;
+  const out: Primitive[] = [
+    {
+      kind: 4,
+      origin: { x: centerX, y: textY, z: 0 },
+      height: SECTION_TEXT_HEIGHT,
+      rotation: 0,
+      wrapWidth: 0,
+      attachment: 5,
+      text: data.name,
+    },
+    {
+      kind: 0,
+      points: [
+        { x: centerX - width * 0.5, y: lineY, z: 0 },
+        { x: centerX + width * 0.5, y: lineY, z: 0 },
+      ],
+    },
+  ];
+  if (data.toggle3 !== 0) {
+    out.push({
+      kind: 0,
+      points: [
+        { x: data.start.x, y: data.start.y, z: 0 },
+        { x: data.end.x, y: data.start.y, z: 0 },
+        { x: data.end.x, y: data.end.y, z: 0 },
+        { x: data.start.x, y: data.end.y, z: 0 },
+        { x: data.start.x, y: data.start.y, z: 0 },
+      ],
+    });
+  }
+  return out;
 }

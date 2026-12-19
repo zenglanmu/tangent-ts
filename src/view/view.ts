@@ -324,6 +324,10 @@ export interface Model {
   planOnly?: Array<{ handle: bigint }>;
   /** Text and axis-label annotations are 2D-only; spatial views suppress them. */
   planOnlyAnnotations?: Array<{ handle: bigint }>;
+  /** Index-insight symbols are 2D-only; spatial views suppress their plan primitives. */
+  indexInsights?: Array<{ handle: bigint }>;
+  /** Edge-component records are 2D-only; spatial views suppress their plan primitives. */
+  edgeComps?: Array<{ handle: bigint }>;
   extinguishers: Array<{ handle: bigint; data: FireExtinguisherData }>;
   rectStairs: Array<{ handle: bigint; data: RectStairData }>;
   lineStairs: Array<{ handle: bigint; data: LineStairData }>;
@@ -383,6 +387,8 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
   model.wellDims = [];
   model.planOnlyAnnotations = [];
   model.planOnly = [];
+  model.indexInsights = [];
+  model.edgeComps = [];
   for (const record of records) {
     try {
       model.knownHandles?.add(record.handle);
@@ -607,7 +613,9 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
         case 'TCH_ARROW':
         case 'TCH_ELEVATION':
         case 'TCH_SYMB_SECTION':
-        case 'TCH_PIPEMULTDIM': {
+        case 'TCH_PIPEMULTDIM':
+        case 'TCH_EQUIPMENTDIM':
+        case 'TCH_DOUBLELINEPIPEREDUCER': {
           model.planOnly?.push({ handle: record.handle });
           break;
         }
@@ -862,6 +870,14 @@ export function modelFromRecords(records: readonly VendorRecord[]): Model {
           model.sheets.push({ handle: record.handle });
           break;
         }
+        case 'TCH_INDEXINSIGHT': {
+          model.indexInsights?.push({ handle: record.handle });
+          break;
+        }
+        case 'TCH_EDGECOMP': {
+          model.edgeComps?.push({ handle: record.handle });
+          break;
+        }
         case 'TCH_AREAREDLINE': {
           const reasons = new Map<string, number>();
           const item = parseAreaRedLine(record, reasons);
@@ -975,6 +991,8 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
   model.wellDims = [];
   model.planOnlyAnnotations = [];
   model.planOnly = [];
+  model.indexInsights = [];
+  model.edgeComps = [];
   for (const entry of rows) {
     model.knownHandles?.add(entry.sourceHandle);
     const row = entry.row;
@@ -1088,7 +1106,8 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
       } else if (row.class === 'TCH_DIMENSION2' || row.class === 'TCH_DIMENSION' ||
                  row.class === 'TCH_DIM' || row.class === 'TCH_RADIUSDIM' ||
                  row.class === 'TCH_ARROW' || row.class === 'TCH_ELEVATION' ||
-                 row.class === 'TCH_SYMB_SECTION' || row.class === 'TCH_PIPEMULTDIM') {
+                 row.class === 'TCH_SYMB_SECTION' || row.class === 'TCH_PIPEMULTDIM' ||
+                 row.class === 'TCH_EQUIPMENTDIM' || row.class === 'TCH_DOUBLELINEPIPEREDUCER') {
         model.planOnly?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_FIRE_EXTINGUISHER') {
         const item = fireExtinguisherFromRow(row);
@@ -1214,6 +1233,10 @@ export function modelFromSemantics(rows: readonly { sourceHandle: bigint; row: S
         if (item) model.spaces.push({ handle: entry.sourceHandle, data: item });
       } else if (row.class === 'TCH_SHEET') {
         model.sheets.push({ handle: entry.sourceHandle });
+      } else if (row.class === 'TCH_INDEXINSIGHT') {
+        model.indexInsights?.push({ handle: entry.sourceHandle });
+      } else if (row.class === 'TCH_EDGECOMP') {
+        model.edgeComps?.push({ handle: entry.sourceHandle });
       } else if (row.class === 'TCH_AREAREDLINE') {
         const item = areaRedLineFromRow(row);
         if (item) model.areaRedLines.push({ handle: entry.sourceHandle, data: item });

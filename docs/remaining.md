@@ -167,6 +167,12 @@ MULTILEADER upper-text anchor pending font metrics. Remaining major: TCH_RAIL sl
 anonymous block faces (external DWG block table), TCH_STEP/other pending branches,
 dimension style/extension offsets, MULTILEADER text anchor, and generated stair
 non-default parameter branches.
+Round 9: generated Section/CeilingScreen arc/EquipmentDim/DoubleLinePipeReducer/
+CableDim aligned; INDEXINSIGHT/IDDOT/IDPROCESSLINE/EDGECOMP implemented
+(plugin_zero cleared); TCH_TRENCH neutral 2D exact; PIPEMULTDIM remaining 2 tick
+rounding segments, MULTILEADER upper-text anchor and VPIPEDIM serial suffix are
+frame-external pending; PARALLELSTAIR/RECTCORNERSTAIR aggregate pending frames
+aligned.
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -179,7 +185,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **729 passed**; the
+Current verification (2026-12-18): the vendor test suite **733 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

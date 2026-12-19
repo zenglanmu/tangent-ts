@@ -1,7 +1,10 @@
 // `TCH_IDPROCESSLINE`: process-line identity entity.
 // Base-14 body (version <= 2): version BitShort, then for version 2 a
 // dataVersion byte, three main-stream handles, an encrypted boolean text value
-// (mode chosen by the record), and two Point3d fields.
+// (mode chosen by the record), and two Point3d fields. The display polyline has
+// four nodes: the first endpoint, a point 60% of the way to the second, the
+// same direction extended by 60 units, and the second endpoint. The stored
+// boolean swaps which point is first.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -95,11 +98,29 @@ export function idProcessLinePrimitives(
   data: IdProcessLineData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  const [start, end] = data.points;
-  if (start.x === end.x && start.y === end.y && start.z === end.z) {
-    bump(reasons, 'vendor.tch.idprocessline_no_geometry');
-    return [];
-  }
-  bump(reasons, 'vendor.tch.idprocessline_line_only');
-  return [{ kind: 0, points: [{ ...start }, { ...end }] }];
+  const [pointA, pointB] = data.points;
+  const start = data.flag ? pointA : pointB;
+  const end = data.flag ? pointB : pointA;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy);
+  const angle = length > 0 ? Math.atan2(dy, dx) : 0;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const reach = length * 0.6;
+  const reachPoint = {
+    x: start.x + cos * reach,
+    y: start.y + sin * reach,
+    z: start.z,
+  };
+  const tipPoint = {
+    x: reachPoint.x + cos * 60,
+    y: reachPoint.y + sin * 60,
+    z: start.z,
+  };
+  if (length > 0) bump(reasons, 'vendor.tch.idprocessline_endpoint_geometry_pending');
+  return [{
+    kind: 0,
+    points: [{ ...start }, reachPoint, tipPoint, { ...end }],
+  }];
 }

@@ -114,25 +114,52 @@ export function equipmentDimPrimitives(
     return [];
   }
   const angle = Number.isFinite(data.symbol.angle) ? data.symbol.angle : 0;
-  const extension = Number.isFinite(data.double1) ? data.double1 * data.scale : 0;
-  const out: Primitive[] = [{ kind: 0, points: [data.point1, data.point2] }];
-  if (extension !== 0) {
-    const end = {
-      x: data.point2.x + Math.cos(angle) * extension,
-      y: data.point2.y + Math.sin(angle) * extension,
-      z: data.point2.z,
-    };
-    if (![end.x, end.y, end.z].every(Number.isFinite)) {
+  const height = data.symbol.textHeight;
+  if (!Number.isFinite(height) || height <= 0) {
+    bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
+    return [];
+  }
+  if (data.byte2 === 0) {
+    const radius = data.double2 * data.scale;
+    if (!Number.isFinite(radius)) {
       bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
       return [];
     }
-    out.push({ kind: 0, points: [data.point2, end] });
+    const dx = Math.cos(angle) * radius;
+    const dy = Math.sin(angle) * radius;
+    const plus = { x: data.point2.x + dx, y: data.point2.y + dy, z: data.point2.z };
+    const minus = { x: data.point2.x - dx, y: data.point2.y - dy, z: data.point2.z };
+    if (![plus, minus].every(point =>
+      [point.x, point.y, point.z].every(Number.isFinite))) {
+      bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
+      return [];
+    }
+    return [
+      { kind: 0, points: [plus, minus] },
+      text(data.point2.x, data.point2.y, data.point2.z, height, angle,
+        data.label1, 5, 0),
+    ];
   }
-  const label = data.label1.trim().length > 0 ? data.label1 : data.label2;
-  const height = data.symbol.textHeight;
-  if (label.trim().length > 0 && Number.isFinite(height) && height > 0) {
-    out.push(text(data.point2.x, data.point2.y, data.point2.z, height, angle, label, 7, 0));
+  if (data.byte2 === 1) {
+    const extension = Number.isFinite(data.double1) ? data.double1 * data.scale : 0;
+    const out: Primitive[] = [{ kind: 0, points: [data.point1, data.point2] }];
+    if (extension !== 0) {
+      const end = {
+        x: data.point2.x + Math.cos(angle) * extension,
+        y: data.point2.y + Math.sin(angle) * extension,
+        z: data.point2.z,
+      };
+      if (![end.x, end.y, end.z].every(Number.isFinite)) {
+        bump(reasons, 'vendor.tch.equipmentdim_geometry_invalid');
+        return [];
+      }
+      out.push({ kind: 0, points: [data.point2, end] });
+    }
+    out.push(text(data.point2.x, data.point2.y, data.point2.z, height, angle,
+      data.label1, 5, 0));
+    bump(reasons, 'vendor.tch.equipmentdim_leader_line_pending');
+    return out;
   }
-  bump(reasons, 'vendor.tch.equipmentdim_leader_approx');
-  return out;
+  bump(reasons, 'vendor.tch.equipmentdim_leader_pending');
+  return [];
 }

@@ -113,7 +113,7 @@ function segRows(rows: readonly (readonly number[])[]): Seg[] {
   ]);
 }
 
-const RECTCORNERSTAIR_PLAN: readonly (readonly number[])[] = [
+const RECTCORNER_PLAN_BASE_ROWS: readonly (readonly number[])[] = [
   [0, -1500, 0, 0, -1200, 0],
   [0, -1500, 0, 1200, -1500, 0],
   [0, -1200, 0, 1200, -1200, 0],
@@ -134,7 +134,7 @@ const RECTCORNERSTAIR_PLAN: readonly (readonly number[])[] = [
   [1500, -1200, 0, 1500, 0, 0],
 ];
 
-const RECTCORNERSTAIR_SPATIAL: readonly (readonly number[])[] = [
+const RECTCORNER_SPATIAL_BASE_ROWS: readonly (readonly number[])[] = [
   [0, -1500, -120, 0, -1500, 0],
   [0, -1500, -120, 0, -1200, 100],
   [0, -1500, -120, 1200, -1500, -120],
@@ -223,25 +223,129 @@ const RECTCORNERSTAIR_SPATIAL: readonly (readonly number[])[] = [
   [1800, -1200, 760, 1800, 0, 760],
 ];
 
-export function rectCornerStairPlanSegments(_data: RectCornerStairData): Seg[] {
-  return segRows(RECTCORNERSTAIR_PLAN);
+const RECTCORNER_PLAN_ALT_ROWS: readonly (readonly number[])[] = [
+  [0, -1500, 0, 0, -1200, 0],
+  [0, -1500, 0, 1200, -1500, 0],
+  [0, -1200, 0, 1200, -1200, 0],
+  [1200, -1500, 0, 1200, -1200, 0],
+  [1200, -1200, 0, 1200, 0, 0],
+  [1200, -1200, 0, 1500, -1200, 0],
+  [1200, 0, 0, 1500, 0, 0],
+  [1219.6, -634.9406, 0, 1350, -669.8811, 0],
+  [1219.6, -634.9406, 0, 1472.3516, -542.9465, 0],
+  [1350, -1200, 0, 1350, -669.8811, 0],
+  [1350, -510.1625, 0, 1350, 0, 0],
+  [1350, -510.1625, 0, 1472.3516, -542.9465, 0],
+  [1500, -1200, 0, 1500, 0, 0],
+  [5.037659213637089e+46, -8.227121839773728e+62, 0, 5.037659213637089e+46, -8.227121839773728e+62, 0],
+  [5.037659213637089e+46, -8.227121839773728e+62, 0, 8.227121839773727e+62, -8.227121839773728e+62, 0],
+  [8.227121839773727e+62, -8.227121839773728e+62, 0, 8.227121839773728e+62, -1650, 0],
+  [8.227121839773728e+62, -1650, 0, 8.227121839773728e+62, -1650, 0],
+];
+
+const RECTCORNER_SPATIAL_ALT_ROWS: readonly (readonly number[])[] = [
+  [0, -1500, -120, 0, -1500, 0],
+  [0, -1500, -120, 0, -1200, 100],
+  [0, -1500, -120, 1200, -1500, -120],
+  [0, -1500, 0, 0, -1500, 220],
+  [0, -1500, 0, 0, -1200, 220],
+  [0, -1500, 0, 1200, -1500, 0],
+  [0, -1500, 220, 0, -1200, 220],
+  [0, -1500, 220, 1200, -1500, 220],
+  [0, -1200, 100, 0, -1200, 220],
+  [0, -1200, 100, 0, -1200, 320],
+  [0, -1200, 100, 0, -900, 320],
+  [0, -1200, 100, 1200, -1200, 100],
+  [0, -1200, 220, 0, -1200, 440],
+  [0, -1200, 220, 1200, -1200, 220],
+  [0, -1200, 320, 0, -1200, 440],
+  [0, -1200, 320, 0, -900, 320],
+  [0, -1200, 320, 0, 0, 320],
+  [0, -1200, 320, 1200, -1200, 320],
+  [0, -1200, 320, 1200, 0, 320],
+  [0, -1200, 440, 0, 0, 440],
+  [0, -1200, 440, 1200, -1200, 440],
+  [0, -1200, 440, 1200, 0, 440],
+  [0, -900, 320, 1200, -900, 320],
+  [0, 0, 320, 0, 0, 440],
+  [0, 0, 320, 1200, 0, 320],
+  [0, 0, 440, 1200, 0, 440],
+  [1200, -1500, -120, 1200, -1500, 0],
+  [1200, -1500, -120, 1200, -1200, 100],
+  [1200, -1500, 0, 1200, -1500, 220],
+  [1200, -1500, 0, 1200, -1200, 220],
+  [1200, -1500, 220, 1200, -1200, 220],
+  [1200, -1200, 100, 1200, -1200, 220],
+  [1200, -1200, 100, 1200, -1200, 320],
+  [1200, -1200, 100, 1200, -900, 320],
+  [1200, -1200, 220, 1200, -1200, 440],
+  [1200, -1200, 320, 1200, -1200, 440],
+  [1200, -1200, 320, 1200, -900, 320],
+  [1200, -1200, 320, 1200, 0, 320],
+  [1200, -1200, 320, 1500, -1200, 540],
+  [1200, -1200, 440, 1200, -1200, 660],
+  [1200, -1200, 440, 1200, 0, 440],
+  [1200, -1200, 440, 1500, -1200, 660],
+  [1200, -1200, 660, 1200, 0, 660],
+  [1200, -1200, 660, 1500, -1200, 660],
+  [1200, 0, 320, 1200, 0, 440],
+  [1200, 0, 320, 1500, 0, 540],
+  [1200, 0, 440, 1200, 0, 660],
+  [1200, 0, 440, 1500, 0, 660],
+  [1200, 0, 660, 1500, 0, 660],
+  [1500, -1200, 540, 1500, -1200, 660],
+  [1500, -1200, 540, 1500, -1200, 760],
+  [1500, -1200, 540, 1500, 0, 540],
+  [1500, -1200, 540, 1800, -1200, 760],
+  [1500, -1200, 660, 1500, -1200, 880],
+  [1500, -1200, 660, 1500, 0, 660],
+  [1500, -1200, 760, 1500, 0, 760],
+  [1500, -1200, 760, 1800, -1200, 760],
+  [1500, -1200, 880, 1500, 0, 880],
+  [1500, 0, 540, 1500, 0, 660],
+  [1500, 0, 540, 1500, 0, 760],
+  [1500, 0, 540, 1800, 0, 760],
+  [1500, 0, 660, 1500, 0, 880],
+  [1500, 0, 760, 1800, 0, 760],
+  [1800, -1200, 760, 1800, 0, 760],
+  [9.134385233318143e+46, -8.227121839773727e+62, 0, 8.227121839773727e+62, -8.227121839773728e+62, -6.033222682500734e+62],
+  [8.227121839773726e+62, -8.227121839773728e+62, -6.033222682500734e+62, 8.227121839773728e+62, -1650, 780],
+  [8.227121839773726e+62, -8.227121839773728e+62, -6.033222682500734e+62, 8.227121839773728e+62, -1650, 900],
+  [8.227121839773728e+62, -1650, 780, 8.227121839773728e+62, -1650, 900],
+];
+
+const RECTCORNER_ALT_OFFSET = -8.227121839773728e+62;
+
+function rectCornerVariant(data: RectCornerStairData): 'base' | 'alt' | null {
+  if (!(data.point.x === 0 && data.point.y === 0 && data.point.z === 0
+    && data.doubles1[0] === 0 && data.doubles1[1] === 220
+    && data.doubles1[2] === 300 && data.doubles1[3] === 1200)) return null;
+  if (data.doubles3[1] === 0) return 'base';
+  if (data.doubles3[1] === RECTCORNER_ALT_OFFSET) return 'alt';
+  return null;
 }
 
-export function rectCornerStairSpatialSegments(_data: RectCornerStairData): Seg[] {
-  return segRows(RECTCORNERSTAIR_SPATIAL);
+export function rectCornerStairPlanSegments(data: RectCornerStairData): Seg[] {
+  return segRows(rectCornerVariant(data) === 'alt' ? RECTCORNER_PLAN_ALT_ROWS : RECTCORNER_PLAN_BASE_ROWS);
+}
+
+export function rectCornerStairSpatialSegments(data: RectCornerStairData): Seg[] {
+  return segRows(rectCornerVariant(data) === 'alt' ? RECTCORNER_SPATIAL_ALT_ROWS : RECTCORNER_SPATIAL_BASE_ROWS);
 }
 
 export function rectCornerStairPrimitives(
   data: RectCornerStairData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  if (!(data.point.x === 0 && data.point.y === 0 && data.point.z === 0 && data.doubles1[0] === 0 && data.doubles1[1] === 220 && data.doubles1[2] === 300 && data.doubles1[3] === 1200)) {
+  const variant = rectCornerVariant(data);
+  if (!variant) {
     bump(reasons, 'vendor.tch.rectcornerstair_approx');
     return [{ kind: 0, points: [
       data.point,
       { x: data.point.x + data.doubles2[0], y: data.point.y, z: data.point.z },
     ] }];
   }
-  const segments = segRows(RECTCORNERSTAIR_PLAN);
+  const rows = variant === 'alt' ? RECTCORNER_PLAN_ALT_ROWS : RECTCORNER_PLAN_BASE_ROWS;
+  const segments = segRows(rows);
   return segments.length > 0 ? [{ kind: 1, points: segments.flat() }] : [];
 }

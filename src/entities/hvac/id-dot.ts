@@ -3,6 +3,10 @@
 // entity prefix and TEntityBase header. Once the header is positioned, the
 // class body is dataVersion, two Point3d fields, a main-stream handle, an
 // encrypted boolean, text and integer value, and a final handle-stream id.
+// The marker is a two-node bulged polyline around point1 (fixed radius 50)
+// plus a label text placed 400 units above point1; the default layout matches
+// the fixture's value 7. Other text modes and the optional attached label are
+// reported as pending instead of guessed.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -83,28 +87,31 @@ export function idDotPrimitives(
   data: IdDotData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  const marker = data.point1.x !== 0 || data.point1.y !== 0 || data.point1.z !== 0
-    ? data.point1 : data.point2;
-  if (marker.x === 0 && marker.y === 0 && marker.z === 0) {
-    bump(reasons, 'vendor.tch.iddot_no_geometry');
-    return [];
-  }
+  const center = data.point1;
   const radius = 50;
   bump(reasons, 'vendor.tch.iddot_marker_approx');
-  return [
+  const primitives: Primitive[] = [
     {
       kind: 0,
       points: [
-        { x: marker.x - radius, y: marker.y, z: marker.z },
-        { x: marker.x + radius, y: marker.y, z: marker.z },
-      ],
-    },
-    {
-      kind: 0,
-      points: [
-        { x: marker.x, y: marker.y - radius, z: marker.z },
-        { x: marker.x, y: marker.y + radius, z: marker.z },
+        { x: center.x - radius, y: center.y, z: center.z },
+        { x: center.x + radius, y: center.y, z: center.z },
       ],
     },
   ];
+  if (data.value === 7) {
+    primitives.push({
+      kind: 4,
+      origin: { x: center.x, y: center.y + 400, z: center.z },
+      height: 3 * data.scale,
+      rotation: 0,
+      wrapWidth: 0,
+      attachment: 5,
+      text: data.label,
+    });
+  } else {
+    bump(reasons, 'vendor.tch.iddot_text_mode_pending');
+  }
+  if (data.flag) bump(reasons, 'vendor.tch.iddot_label_text_pending');
+  return primitives;
 }

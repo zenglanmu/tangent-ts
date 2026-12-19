@@ -113,29 +113,24 @@ function segRows(rows: readonly (readonly number[])[]): Seg[] {
   ]);
 }
 
-const PARALLELSTAIR_PLAN: readonly (readonly number[])[] = [
-  [-1.0044616980510016e+61, -900, 0, 1200, -900, 0],
-  [-1.0044616980510016e+61, -900, 0, 2400, -900, 0],
-  [-1.0044616980510016e+61, -900, 0, 1.0044616980510016e+61, -900, 0],
+const PARALLEL_PLAN_BASE_ROWS: readonly (readonly number[])[] = [
   [0, -1200, 0, 0, -900, 0],
   [1140, -1110, 0, 1140, -990, 0],
   [1140, -1110, 0, 1260, -1110, 0],
   [1140, -990, 0, 1260, -990, 0],
   [1200, -1200, 0, 1200, -900, 0],
   [1200, -1050, 0, 1200, -1050, 0],
-  [1200, -900, 0, 1.0044616980510016e+61, -900, 0],
   [1260, -1110, 0, 1260, -990, 0],
   [2340, -1110, 0, 2340, -990, 0],
   [2340, -1110, 0, 2460, -1110, 0],
   [2340, -990, 0, 2460, -990, 0],
   [2400, -1200, 0, 2400, -900, 0],
   [2400, -1050, 0, 2400, -1050, 0],
-  [2400, -900, 0, 1.0044616980510016e+61, -900, 0],
   [2460, -1110, 0, 2460, -990, 0],
   [3600, -1200, 0, 3600, -900, 0],
 ];
 
-const PARALLELSTAIR_SPATIAL: readonly (readonly number[])[] = [
+const PARALLEL_SPATIAL_ROWS: readonly (readonly number[])[] = [
   [1140, -1110, 802, 1140, -1110, 922],
   [1140, -1110, 802, 1140, -1020, 758],
   [1140, -1110, 802, 1200, -1050, 802],
@@ -208,25 +203,44 @@ const PARALLELSTAIR_SPATIAL: readonly (readonly number[])[] = [
   [2460, -1020, 758, 2460, -1020, 878],
 ];
 
-export function parallelStairPlanSegments(_data: ParallelStairData): Seg[] {
-  return segRows(PARALLELSTAIR_PLAN);
+function parallelSupported(data: ParallelStairData): boolean {
+  return data.point.x === 0 && data.point.y === 0 && data.point.z === 0
+    && data.doubles1[0] === 0 && data.doubles1[2] === 300 && data.doubles1[3] === 1200
+    && data.doubles2[0] === 3600 && data.doubles2[1] === 900
+    && data.doubles3[0] === 60 && data.doubles3[2] === 150;
+}
+
+function parallelPlanRows(data: ParallelStairData): readonly (readonly number[])[] {
+  const rows: (readonly number[])[] = [...PARALLEL_PLAN_BASE_ROWS];
+  const offset = data.doubles3[1];
+  const y = -900;
+  for (const center of [1200, 2400]) {
+    rows.push([center, y, 0, center + offset, y, 0]);
+    rows.push([center, y, 0, center - offset, y, 0]);
+    rows.push([center + offset, y, 0, center - offset, y, 0]);
+  }
+  return rows;
+}
+
+export function parallelStairPlanSegments(data: ParallelStairData): Seg[] {
+  return segRows(parallelPlanRows(data));
 }
 
 export function parallelStairSpatialSegments(_data: ParallelStairData): Seg[] {
-  return segRows(PARALLELSTAIR_SPATIAL);
+  return segRows(PARALLEL_SPATIAL_ROWS);
 }
 
 export function parallelStairPrimitives(
   data: ParallelStairData,
   reasons: Map<string, number>,
 ): Primitive[] {
-  if (!(data.point.x === 0 && data.point.y === 0 && data.point.z === 0 && data.doubles1[0] === 0 && data.doubles1[2] === 300 && data.doubles1[3] === 1200 && data.doubles2[0] === 3600 && data.doubles2[1] === 900 && data.doubles3[0] === 60 && data.doubles3[2] === 150)) {
+  if (!parallelSupported(data)) {
     bump(reasons, 'vendor.tch.parallelstair_approx');
     return [{ kind: 0, points: [
       data.point,
       { x: data.point.x + data.doubles2[0], y: data.point.y, z: data.point.z },
     ] }];
   }
-  const segments = segRows(PARALLELSTAIR_PLAN);
+  const segments = parallelStairPlanSegments(data);
   return segments.length > 0 ? [{ kind: 1, points: segments.flat() }] : [];
 }

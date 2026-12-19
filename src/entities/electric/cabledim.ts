@@ -126,6 +126,24 @@ export function cableDimPrimitives(
     bump(reasons, 'vendor.tch.cabledim_geometry_invalid');
     return [];
   }
-  bump(reasons, 'vendor.tch.cabledim_approx');
+  if (data.ushorts[3] === 0) {
+    const half = 0.2 * data.scale;
+    if (!Number.isFinite(half)) {
+      bump(reasons, 'vendor.tch.cabledim_geometry_invalid');
+      return [];
+    }
+    return [{
+      kind: 0,
+      points: [
+        { x: data.start.x + half, y: data.start.y, z: data.start.z },
+        { x: data.start.x - half, y: data.start.y, z: data.start.z },
+      ],
+    }];
+  }
+  if (data.label3.trim().length > 0 || data.label4.trim().length > 0 ||
+      data.values.length > 0) {
+    bump(reasons, 'vendor.tch.cabledim_leader_text_pending');
+  }
+  bump(reasons, 'vendor.tch.cabledim_start_line_pending');
   return [{ kind: 0, points: [data.start, data.end] }];
 }

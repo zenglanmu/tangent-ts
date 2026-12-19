@@ -4,7 +4,9 @@
 // optional second Poly2D, two point3d fields, double, plain label, byte,
 // uint32, four bytes, two doubles, byte, two doubles and a trailing byte.
 // The generated fixture has empty outlines and reports `edgecomp_no_outline`;
-// non-empty outlines are emitted at the stored point.
+// before drawing its (empty) outline loop the display builder still emits one
+// empty polyline, which is kept so an empty record stays visible to the host.
+// Non-empty outlines are emitted at the stored point.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -113,7 +115,7 @@ export function edgeCompPrimitives(
     .filter((item): item is Poly2D => !!item && item.vertices.length >= 2);
   if (outlines.length === 0) {
     bump(reasons, 'vendor.tch.edgecomp_no_outline');
-    return [];
+    return [{ kind: 0, points: [] }];
   }
   const primitives: Primitive[] = [];
   for (const outline of outlines) {

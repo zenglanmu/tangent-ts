@@ -249,3 +249,37 @@ test('section stair and multi-section stair draw the native plan section lines',
     assert.equal(spatial.entities.length, 0);
   }
 });
+
+
+test('parallel stair aggregate pending frame matches the combined drawing geometry', () => {
+  const frame = fixtureFrame('TCH_PARALLELSTAIR', '185');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 16);
+  assert.ok(hasSegment(planSegments, [1200, -900, 0], [1200, -900, 0]));
+  assert.ok(hasSegment(planSegments, [2400, -900, 0], [2400, -900, 0]));
+  assert.ok(!planSegments.some(([from, to]) =>
+    from.x > 1e20 || to.x > 1e20 || from.x < -1e20 || to.x < -1e20));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  assert.equal(uniqueSegments(segmentsOf(spatial)), 70);
+});
+
+test('rect corner stair aggregate pending frame matches the combined drawing geometry', () => {
+  const frame = fixtureFrame('TCH_RECTCORNERSTAIR', '186');
+  const plan = parseFrame(decode(frame));
+  assert.equal(plan.status, 0);
+  const planSegments = segmentsOf(plan);
+  assert.equal(uniqueSegments(planSegments), 17);
+  assert.ok(hasSegment(planSegments,
+    [8.227121839773728e+62, -1650, 0], [8.227121839773727e+62, -8.227121839773728e+62, 0]));
+  assert.ok(hasSegment(planSegments,
+    [8.227121839773728e+62, -1650, 0], [8.227121839773728e+62, -1650, 0]));
+  const spatial = parseFrame(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 0);
+  const spatialSegments = segmentsOf(spatial);
+  assert.equal(uniqueSegments(spatialSegments), 68);
+  assert.ok(hasSegment(spatialSegments,
+    [8.227121839773728e+62, -1650, 780], [8.227121839773728e+62, -1650, 900]));
+});

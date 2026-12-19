@@ -286,9 +286,15 @@ test('TCH_TRENCH real frame emits the trench sides, brackets and four-face body'
   assert.equal(plan.length, 8);
   const seeded = plan.filter((p): p is Extract<Primitive, { kind: 0 }> => p.kind === 0);
   assert.equal(seeded.length, 8);
-  approx(seeded[0].points[0].x, 0, 'trench side origin');
-  approx(seeded[0].points[1].x, 145209.04738923177, 'trench right top');
-  approx(seeded[1].points[1].x, 144709.04738923177, 'trench left top');
+  // Native 2D sides are full-length offsets (no origin seed line).
+  approx(seeded[0].points[0].x, 145209.04738923177, 'trench right start x');
+  approx(seeded[0].points[0].y, 85712.56070542181, 'trench right start y');
+  approx(seeded[0].points[1].x, 145209.04738923177, 'trench right end x');
+  approx(seeded[0].points[1].y, 88412.56070541867, 'trench right end y');
+  approx(seeded[1].points[0].x, 144709.04738923177, 'trench left start x');
+  approx(seeded[1].points[0].y, 85712.56070542181, 'trench left start y');
+  approx(seeded[1].points[1].x, 144709.04738923177, 'trench left end x');
+  approx(seeded[1].points[1].y, 88412.56070541867, 'trench left end y');
   approx(seeded[4].points[0].x, 144709.04738923177, 'trench bracket start');
   const spatial = spatialPrimitives(input, 0x864dn);
   assert.equal(spatial.length, 4);

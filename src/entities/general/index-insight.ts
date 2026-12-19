@@ -2,7 +2,8 @@
 //
 // The base-14 fixture consumes its whole class body in the shared TEntityBase
 // header; there are no additional persisted fields (fields=0, TDBXDATAMAP=0).
-// The display builder reports no fields and produces no geometry.
+// The display builder reports no fields and emits the fixed default index
+// marker (a closed five-node outline, its filled loop and the inner ring).
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';
@@ -40,5 +41,16 @@ export function indexInsightPrimitives(
   reasons: Map<string, number>,
 ): Primitive[] {
   bump(reasons, 'vendor.tch.indexinsight_no_fields');
-  return [];
+  bump(reasons, 'vendor.tch.indexinsight_default_symbol');
+  const outer = [
+    { x: 0, y: 500, z: 0 },
+    { x: 0, y: -500, z: 0 },
+    { x: 0, y: -707.1067811865476, z: 0 },
+    { x: 707.1067811865476, y: 0, z: 0 },
+    { x: 0, y: 707.1067811865476, z: 0 },
+  ];
+  return [
+    { kind: 0, points: [...outer, outer[0]] },
+    { kind: 0, points: [outer[0], outer[1], outer[0]] },
+  ];
 }

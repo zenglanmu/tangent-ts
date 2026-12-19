@@ -3042,7 +3042,7 @@ test('spatial view extrudes a CeilingScreen Poly2D outline by its height', () =>
   const entity = result.entities.find(item => item.handle === 0x910n);
   assert.ok(entity);
   assert.equal(result.replaced.has(0x910n), true);
-  assert.equal(entity.primitives.length, 3);
+  assert.equal(entity.primitives.length, 4);
   const allPoints = entity.primitives.flatMap(item => item.kind === 0 || item.kind === 1 ? item.points : []);
   assert.deepEqual([...new Set(allPoints.map(point => point.z))].sort((a, b) => a - b), [10, 110]);
 });

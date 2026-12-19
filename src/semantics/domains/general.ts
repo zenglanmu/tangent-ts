@@ -2,6 +2,7 @@
 
 import type { VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
+import type { Poly2D, Poly2DVertex } from '../../core/poly2d.ts';
 import { parseCamera } from '../../entities/general/camera.ts';
 import type { CameraData } from '../../entities/general/camera.ts';
 import { parseCurveMeshPlain } from '../../entities/general/curve-mesh-plain.ts';
@@ -581,7 +582,7 @@ export function edgeCompSemantics(
 export function edgeCompFromRow(row: SemanticsRow): EdgeCompData | null {
   const params = asParams(row.params);
   const point = pointFrom(params.point);
-  const outline = polyFrom(params.outline);
+  const outline = edgeCompPolyFrom(params.outline);
   const point2 = pointFrom(params.point2);
   const point3 = pointFrom(params.point3);
   if (!point || !outline || !point2 || !point3) return null;
@@ -591,7 +592,7 @@ export function edgeCompFromRow(row: SemanticsRow): EdgeCompData | null {
     point, outline,
     double1: numberFrom(params.double1) ?? 0,
     byte1: integerFrom(params.byte1) ?? 0,
-    secondOutline: params.secondOutline ? polyFrom(params.secondOutline) : null,
+    secondOutline: params.secondOutline ? edgeCompPolyFrom(params.secondOutline) : null,
     point2, point3,
     double2: numberFrom(params.double2) ?? 0,
     label: typeof params.label === 'string' ? params.label : '',
@@ -605,4 +606,22 @@ export function edgeCompFromRow(row: SemanticsRow): EdgeCompData | null {
     scale: unitScale(row.units),
     base: row.source.tch_base ?? 14,
   };
+}
+
+/** Edge-component outlines may be empty; unlike the general poly helper they keep zero vertices. */
+function edgeCompPolyFrom(value: unknown): Poly2D | null {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  const raw = record.vertices;
+  if (!Array.isArray(raw)) return null;
+  const vertices: Poly2DVertex[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return null;
+    const vertex = item as Record<string, unknown>;
+    const x = numberFrom(vertex.x);
+    const y = numberFrom(vertex.y);
+    if (x === null || y === null) return null;
+    vertices.push({ x, y, bulge: numberFrom(vertex.bulge) ?? 0 });
+  }
+  return { closed: record.closed === true, vertices };
 }

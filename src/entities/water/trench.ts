@@ -191,8 +191,8 @@ export function trenchPrimitives(data: TrenchData, reasons: Map<string, number>)
   const endRight = offset(end, 1);
   const endLeft = offset(end, -1);
   const out: Primitive[] = [
-    { kind: 0, points: [{ x: 0, y: 0, z: 0 }, endRight] },
-    { kind: 0, points: [{ x: 0, y: 0, z: 0 }, endLeft] },
+    { kind: 0, points: [startRight, endRight] },
+    { kind: 0, points: [startLeft, endLeft] },
     { kind: 0, points: [startRight, startLeft] },
     { kind: 0, points: [endRight, endLeft] },
   ];
