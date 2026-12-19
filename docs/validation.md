@@ -420,6 +420,29 @@ generated fixtures are not checked-in real samples.
   macOS/Android/Web runtime, GUI/GPU/pixel acceptance. The generated fixtures
   are not real-sample evidence.
 
+## Final audit (2026-12-19): strict comparison closure
+
+- Final strict clean-neutral comparison: **133 segment_match, 28 no_geometry,
+  0 mismatch** across 161 class rows (68 fixture files/samples), with no
+  plugin-zero/plugin-extra/no_plugin_frames and no pending/approx diagnostics
+  left in the compared output.
+- All rows that have native geometry match segments, arcs, circles and texts
+  exactly. The 28 no_geometry rows are native-empty inputs too: one real
+  `TCH_TRENCHFITTING` frame and 27 generated default-instance fixtures whose
+  native dumps also contain zero primitives.
+- Frame classes not present as compared rows (`TCH_PARKING`, `TCH_PARKINGSPACE`,
+  `TCH_VERTICALSECTION_FEED`, `TCH_PIPEBASE`, `TCH_FIRE_EXTINGUISHER`,
+  `TCH_WATERALLOT`, `TCH_ROAD`, `TCH_ESTRM`) are either
+  hidden-block/base-14 records whose native view dump has zero model-space
+  entities or no-display fixture data; their plugin decoders remain covered by
+  generated fixture tests and explicit no-display/pending diagnostics.
+- Fixture corpus and all new regressions remain checked in (9 real frame files,
+  11235 frames; generated base-14/stair/zero-branch fixtures; strict arc/hatch
+  regressions).
+- Final plugin suite **753 passed / 0 failed**; `npm run check` PASS; gates
+  (reference traces, source hygiene, architecture, fixture manifest, file size,
+  diff whitespace) PASS; parent plugin tests **8 passed**.
+
 ## Native real-sample pass 12: strict arc/circle/bulge/hatch comparison
 
 - The comparison verdict is now strict per mode for line segments, arcs,
