@@ -90,6 +90,9 @@ test('TCH fixture manifest matches the checked-in counts', () => {
   assert.equal(manifest.files['hvac-vent.frames.txt'].classes.TCH_DUCTNODE, 64);
   assert.equal(manifest.files['hvac-vent.frames.txt'].classes.TCH_AIRLETS, 32);
   assert.equal(manifest.files['radiator.frames.txt'].classes.TCH_RADIATOR, 378);
+  assert.equal(manifest.files['radiator.frames.txt'].classes.TCH_WALL, 153);
+  assert.equal(manifest.files['radiator.frames.txt'].classes.TCH_PIPE, 1678);
+  assert.equal(manifest.files['radiator.frames.txt'].classes.TCH_TEXT, 3);
   assert.equal(manifest.files['circletext.frames.txt'].classes.TCH_CIRCLETEXT, 80);
   assert.equal(manifest.files['circletext.frames.txt'].classes.TCH_WALL, 163);
   assert.equal(manifest.files['circletext.frames.txt'].classes.TCH_PIPE, 1385);
@@ -98,13 +101,16 @@ test('TCH fixture manifest matches the checked-in counts', () => {
   assert.equal(manifest.files['electrical.frames.txt'].frames, 1406);
   assert.equal(manifest.files['hvac-vent.frames.txt'].frames, 172);
   assert.equal(manifest.files['mep.frames.txt'].frames, 1669);
-  assert.equal(manifest.files['radiator.frames.txt'].frames, 378);
+  assert.equal(manifest.files['radiator.frames.txt'].frames, 3510);
+  assert.equal(manifest.files['community-wastewater.frames.txt'].frames, 51);
+  assert.equal(manifest.files['community-wastewater.frames.txt'].classes.TCH_WELL, 26);
+  assert.equal(manifest.files['community-wastewater.frames.txt'].classes.TCH_PIPE, 25);
   assert.equal(manifest.files['water-pump.frames.txt'].frames, 78);
   assert.equal(manifest.files['water-well.frames.txt'].frames, 804);
   assert.equal(manifest.files['circletext.frames.txt'].frames, 3249);
   assert.equal(manifest.files['vertical-section.frames.txt'].frames, 296);
   assert.equal(manifest.files['vertical-section.frames.txt'].classes.TCH_VERTICALSECTION, 1);
-  assert.equal(Object.values(manifest.files).reduce((sum, file) => sum + file.frames, 0), 8052);
+  assert.equal(Object.values(manifest.files).reduce((sum, file) => sum + file.frames, 0), 11235);
 });
 test('all fixture classes except the known context/data classes draw', () => {
   const seen = new Set<string>();

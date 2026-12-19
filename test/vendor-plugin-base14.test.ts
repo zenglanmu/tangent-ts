@@ -17,6 +17,9 @@ import { parseRecords } from '../../../plugins/tch/src/abi/records.ts';
 import { base14Encryption, isBase14Record, openBase14 } from '../../../plugins/tch/src/core/base14.ts';
 import { SEMANTICS_REQUEST_MAGIC, decodeSemanticsFrame, encodeSemanticsFrame } from '../../../plugins/tch/src/semantics/index.ts';
 import { ceilingScreenPrimitives, parseCeilingScreen } from '../../../plugins/tch/src/entities/hvac/ceilingscreen.ts';
+import { equipDim2Primitives, parseEquipDim2 } from '../../../plugins/tch/src/entities/annotation/equipment-dim2.ts';
+import { floorPipePrimitives, parseFloorPipe } from '../../../plugins/tch/src/entities/hvac/floorpipe.ts';
+import { parsePipeCanal, pipeCanalPrimitives } from '../../../plugins/tch/src/entities/water/pipe-canal.ts';
 import { waterTankPrimitives } from '../../../plugins/tch/src/entities/water/watertank.ts';
 import { underlyingSurfacePrimitives } from '../../../plugins/tch/src/entities/water/underlying-surface.ts';
 import { smokeControlZonePrimitives } from '../../../plugins/tch/src/entities/hvac/smoke-control-zone.ts';
@@ -268,16 +271,15 @@ test('generated missing-class fixtures decode without throwing and report header
   const other: string[] = [];
   for (const [className, frame] of missing) {
     // Every generated frame is one record: both entry points must return a
-    // frame instead of throwing. SumpPit has a plan outline, and the two
-    // equipment-dimension classes now decode their stored fields + base line;
-    // the still-pending frames must not invent geometry.
+    // frame instead of throwing. SumpPit has a plan outline, and the remaining
+    // drawn classes decode their stored fields + primitive; default/empty
+    // fixtures that take a native early-out branch stay at zero applied.
     const decoded = decode(frame);
     const decodedView = new DataView(decoded);
     const decodedNow = new Set([
-      'TCH_SUMPPIT', 'TCH_EQUIPMENTDIM', 'TCH_EQUIPDIM2',
-      'TCH_FLOORPIPE', 'TCH_DOUBLELINEPIPEREDUCER', 'TCH_CABLEDIM',
+      'TCH_SUMPPIT', 'TCH_EQUIPMENTDIM',
+      'TCH_DOUBLELINEPIPEREDUCER', 'TCH_CABLEDIM',
       'TCH_VERTICALSECTION_FEED',
-      'TCH_PIPECANAL',
       'TCH_FIRE_EXTINGUISHER',
       'TCH_IDENTITY',
       'TCH_Section', 'TCH_SECT_STAIR', 'TCH_SECT_MSTAIR',
@@ -1051,13 +1053,15 @@ test('base-14 TCH_EQUIPDIM2 reads the class-version-3 TDbEquipDimNew fields', ()
   const frame = frames('base14_missing.frames.txt').get('TCH_EQUIPDIM2');
   assert.ok(frame, 'missing base-14 TCH_EQUIPDIM2 fixture');
   const result = readResult(decode(frame));
-  assert.equal(result.status, 0);
-  assert.equal(result.applied, 1);
+  assert.equal(result.status, 1);
+  assert.equal(result.applied, 0);
+  assert.equal(result.entities.length, 0);
   assert.ok(result.diagnostics.some(line =>
-    line.startsWith('vendor.tch.equipdim2_dimension_line_only')));
-  assert.deepEqual(result.entities[0].primitives[0].points, [
-    { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 },
-  ]);
+    line.startsWith('vendor.tch.equipdim2_empty_point')));
+  const spatial = readResult(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 1);
+  assert.equal(spatial.applied, 0);
+  assert.equal(spatial.entities.length, 0);
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1069,11 +1073,38 @@ test('base-14 TCH_EQUIPDIM2 reads the class-version-3 TDbEquipDimNew fields', ()
     tail: 0, textHeight: 3.5, angle: 0, textColor: 7, symbolVersion: 4,
   });
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
-  assert.deepEqual(rebuilt.entities[0].primitives[0].points, [
-    { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 },
+  assert.equal(rebuilt.status, 1);
+  assert.equal(rebuilt.applied, 0);
+  assert.equal(rebuilt.entities.length, 0);
+});
+
+test('TCH_EQUIPDIM2 keeps the base line for non-origin points', () => {
+  const frame = frames('base14_missing.frames.txt').get('TCH_EQUIPDIM2');
+  assert.ok(frame, 'missing base-14 TCH_EQUIPDIM2 fixture');
+  const record = readRecords(frame)[0];
+  const data = parseEquipDim2(record, new Map());
+  assert.ok(data, 'TCH_EQUIPDIM2 parse');
+  const reasons = new Map<string, number>();
+  const primitives = equipDim2Primitives({
+    ...data,
+    start: { x: 10, y: 20, z: 0 },
+    end: { x: 30, y: 40, z: 0 },
+  }, reasons);
+  assert.equal(primitives.length, 1);
+  assert.deepEqual(primitives[0].points, [
+    { x: 10, y: 20, z: 0 }, { x: 30, y: 40, z: 0 },
   ]);
+  assert.ok(reasons.has('vendor.tch.equipdim2_dimension_line_only'));
+  assert.deepEqual(equipDim2Primitives({
+    ...data,
+    start: { x: 10, y: 20, z: 0 },
+    end: { x: 0, y: 0, z: 5 },
+  }, new Map()), []);
+  assert.deepEqual(equipDim2Primitives({
+    ...data,
+    start: { x: 0, y: 0, z: 0 },
+    end: { x: 30, y: 40, z: 0 },
+  }, new Map()), []);
 });
 
 test('base-14 THDbEquipment base decodes TCH_FAN and TCH_FANCOIL fields', () => {
@@ -1137,10 +1168,15 @@ test('base-14 TCH_FLOORPIPE reads the version-5 floor-pipe fields', () => {
   const frame = frames('base14_missing.frames.txt').get('TCH_FLOORPIPE');
   assert.ok(frame, 'missing base-14 TCH_FLOORPIPE fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
+  assert.equal(decoded.status, 1);
+  assert.equal(decoded.applied, 0);
+  assert.equal(decoded.entities.length, 0);
   assert.ok(decoded.diagnostics.some(line =>
-    line.startsWith('vendor.tch.floorpipe_coil_approx')));
+    line.startsWith('vendor.tch.floorpipe_spacing_invalid')));
+  const spatial = readResult(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 1);
+  assert.equal(spatial.applied, 0);
+  assert.equal(spatial.entities.length, 0);
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1158,11 +1194,36 @@ test('base-14 TCH_FLOORPIPE reads the version-5 floor-pipe fields', () => {
   assert.deepEqual(row.params.doubles3, [1000, 1000]);
   assert.equal(row.params.bool2, true);
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
-  assert.deepEqual(rebuilt.entities[0].primitives[0].points, [
-    { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 },
+  assert.equal(rebuilt.status, 1);
+  assert.equal(rebuilt.applied, 0);
+  assert.equal(rebuilt.entities.length, 0);
+});
+
+test('TCH_FLOORPIPE keeps the base segment when spacing and entry type are valid', () => {
+  const frame = frames('base14_missing.frames.txt').get('TCH_FLOORPIPE');
+  assert.ok(frame, 'missing base-14 TCH_FLOORPIPE fixture');
+  const record = readRecords(frame)[0];
+  const data = parseFloorPipe(record, new Map());
+  assert.ok(data, 'TCH_FLOORPIPE parse');
+  const reasons = new Map<string, number>();
+  const primitives = floorPipePrimitives({
+    ...data,
+    start: { x: 10, y: 20, z: 0 },
+    end: { x: 30, y: 40, z: 0 },
+    doubles1: [100, 0, 0, 0],
+  }, reasons);
+  assert.equal(primitives.length, 1);
+  assert.deepEqual(primitives[0].points, [
+    { x: 10, y: 20, z: 0 }, { x: 30, y: 40, z: 0 },
   ]);
+  assert.ok(reasons.has('vendor.tch.floorpipe_coil_approx'));
+  const invalidEntry = new Map<string, number>();
+  assert.deepEqual(floorPipePrimitives({
+    ...data,
+    doubles1: [100, 0, 0, 0],
+    ushort1: 0,
+  }, invalidEntry), []);
+  assert.ok(invalidEntry.has('vendor.tch.floorpipe_entry_type_invalid'));
 });
 
 test('synthetic TCH_FLOORPIPE legacy version-4 body uses direct field readers', () => {
@@ -1437,10 +1498,15 @@ test('base-14 TCH_PIPECANAL reads the TDbPipe base and canal fields', () => {
   const frame = frames('base14_missing.frames.txt').get('TCH_PIPECANAL');
   assert.ok(frame, 'missing base-14 TCH_PIPECANAL fixture');
   const decoded = readResult(decode(frame));
-  assert.equal(decoded.status, 0);
-  assert.equal(decoded.applied, 1);
+  assert.equal(decoded.status, 1);
+  assert.equal(decoded.applied, 0);
+  assert.equal(decoded.entities.length, 0);
   assert.ok(decoded.diagnostics.some(line =>
-    line.startsWith('vendor.tch.pipecanal_approx')));
+    line.startsWith('vendor.tch.pipecanal_zero_length')));
+  const spatial = readResult(decodeView(frame, 'spatial'));
+  assert.equal(spatial.status, 1);
+  assert.equal(spatial.applied, 0);
+  assert.equal(spatial.entities.length, 0);
   const row = semanticsRows(frame)[0];
   assert.equal(row.status, 'ok');
   assert.equal(row.source.tch_base, 14);
@@ -1461,8 +1527,39 @@ test('base-14 TCH_PIPECANAL reads the TDbPipe base and canal fields', () => {
   assert.deepEqual(params.ushorts, [0, 0]);
   assert.equal(params.name, '');
   const rebuilt = readResult(decode(yansFromYane(extractSemantics(frame))));
-  assert.equal(rebuilt.status, 0);
-  assert.equal(rebuilt.applied, 1);
+  assert.equal(rebuilt.status, 1);
+  assert.equal(rebuilt.applied, 0);
+  assert.equal(rebuilt.entities.length, 0);
+});
+
+test('TCH_PIPECANAL keeps the base segment for a non-degenerate centre line', () => {
+  const frame = frames('base14_missing.frames.txt').get('TCH_PIPECANAL');
+  assert.ok(frame, 'missing base-14 TCH_PIPECANAL fixture');
+  const record = readRecords(frame)[0];
+  const data = parsePipeCanal(record, new Map());
+  assert.ok(data, 'TCH_PIPECANAL parse');
+  const reasons = new Map<string, number>();
+  const primitives = pipeCanalPrimitives({
+    ...data,
+    prototype: {
+      ...data.prototype,
+      start: { x: 10, y: 20, z: 0 },
+      end: { x: 30, y: 40, z: 0 },
+    },
+  }, reasons);
+  assert.equal(primitives.length, 1);
+  assert.deepEqual(primitives[0].points, [
+    { x: 10, y: 20, z: 0 }, { x: 30, y: 40, z: 0 },
+  ]);
+  assert.ok(reasons.has('vendor.tch.pipecanal_approx'));
+  assert.deepEqual(pipeCanalPrimitives({
+    ...data,
+    prototype: {
+      ...data.prototype,
+      start: { x: 10, y: 20, z: 0 },
+      end: { x: 10, y: 20, z: 5 },
+    },
+  }, new Map()), []);
 });
 
 test('base-14 TCH_FIRE_EXTINGUISHER reads the direct filer scalar fields', () => {

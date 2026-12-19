@@ -353,8 +353,8 @@ test('TCH_PIPEMULTDIM vertical-section frames match lines, marks and label rows'
     totalLines += lines.length;
     approxPoint(lines[0].points[0], [row.p1[0], row.p1[1], 0], 'span start');
     approxPoint(lines[0].points[1], [row.p2[0], row.p2[1], 0], 'span end');
-    approxPoint(lines[1].points[0], [row.tick[0], row.tick[1], 0], 'tick start', 1e-4);
-    approxPoint(lines[1].points[1], [row.tick[2], row.tick[3], 0], 'tick end', 1e-4);
+    approxPoint(lines[1].points[0], [row.tick[0], row.tick[1], 0], 'tick start');
+    approxPoint(lines[1].points[1], [row.tick[2], row.tick[3], 0], 'tick end');
     approxPoint(lines[2].points[0], [row.p2[0], row.p2[1], 0], 'end mark a');
     approxPoint(lines[2].points[1], [row.p2[0], row.p2[1], 0], 'end mark b');
     approxPoint(lines[3].points[0], [row.p2[0], row.p2[1], 0], 'dimension start');
@@ -402,4 +402,8 @@ test('TCH_PIPEMULTDIM semantics round-trip preserves lines and labels', () => {
   assert.equal(actual.length, expected.length);
   assert.deepEqual(textsOf(actual).map(item => item.text), textsOf(expected).map(item => item.text));
   assert.deepEqual(segmentsOf(actual).length, segmentsOf(expected).length);
+  const expectedTick = linesOf(expected)[1];
+  const actualTick = linesOf(actual)[1];
+  approxPoint(actualTick.points[0], [expectedTick.points[0].x, expectedTick.points[0].y, 0], 'semantics tick start');
+  approxPoint(actualTick.points[1], [expectedTick.points[1].x, expectedTick.points[1].y, 0], 'semantics tick end');
 });

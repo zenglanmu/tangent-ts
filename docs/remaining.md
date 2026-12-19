@@ -1,6 +1,6 @@
 # Remaining TCH decoder work
 
-The checked-in real-sample fixture corpus (8 files / 8052 frames) still draws at
+The checked-in real-sample fixture corpus (9 files / 11235 frames) still draws at
 least one primitive for every class it contains; `TCH_ERRORMSG` is the only
 no-geometry data class.
 
@@ -173,6 +173,12 @@ CableDim aligned; INDEXINSIGHT/IDDOT/IDPROCESSLINE/EDGECOMP implemented
 rounding segments, MULTILEADER upper-text anchor and VPIPEDIM serial suffix are
 frame-external pending; PARALLELSTAIR/RECTCORNERSTAIR aggregate pending frames
 aligned.
+Round 10: TCH_EQUIPDIM2/FLOORPIPE/PIPECANAL zero-branch generated fixtures
+match native 0 geometry (degraded/empty data early-exit branches);
+TCH_PIPEMULTDIM tick intersection order and pipe endpoints align exactly;
+TCH_MULTILEADER upper-text anchor and TCH_VPIPEDIM serial suffix are confirmed
+frame-external (font metrics/XDATA) and stay pending. TCH_RAIL slope faces are
+verified as host block-table expansion (anonymous blocks absent from TCH frames).
 The T30 symb-with-text base version 4 is read by the base-14 symbol reader;
 `TCH_EQUIPMENTDIM` and `TCH_EQUIPDIM2` decode their class-version-2 / 3 field
 layouts (two points, labels, dimensions) and emit the base dimension polyline
@@ -185,7 +191,7 @@ version-2 equipment fields) is decoded for `TCH_FAN`, `TCH_FANCOIL` and
 block2d rendering uses stored sizes as unit-extent scales and flags the
 assumption.
 
-Current verification (2026-12-18): the vendor test suite **733 passed**; the
+Current verification (2026-12-18): the vendor test suite **736 passed**; the
 pending inventory is tracked in docs/pending.md and checked by
 vendor-plugin-registry.test.ts. The generated fixtures are not real samples and
 do not count as real-sample evidence.

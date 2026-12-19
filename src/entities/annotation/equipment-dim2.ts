@@ -5,10 +5,12 @@
 // one trailing encrypted integer. The generated `base14_missing` fixture is
 // the T30 save-version-21 save of the class-version-3 branch.
 //
-// The native 2D draw sets a line between the two stored points and additionally
-// builds dimension text/leaders from the label fields. This decoder emits the
-// exact base line and reports the text/leader part with
-// `vendor.tch.equipdim2_dimension_line_only`.
+// The native 2D draw returns before any base line or label when the second
+// stored point has zero XY; the default generated fixture takes that branch.
+// Otherwise it sets a base line from the first stored point to the second when
+// the first point is not the origin and builds dimension text/leaders from the
+// label fields. This decoder emits the base line and reports the text/leader
+// part with `vendor.tch.equipdim2_dimension_line_only`.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -91,6 +93,16 @@ export function equipDim2Primitives(
   if (![data.start, data.end].every(point =>
     [point.x, point.y, point.z].every(Number.isFinite))) {
     bump(reasons, 'vendor.tch.equipdim2_geometry_invalid');
+    return [];
+  }
+  if (data.end.x === 0 && data.end.y === 0) {
+    bump(reasons, 'vendor.tch.equipdim2_empty_point');
+    return [];
+  }
+  if (Math.abs(data.start.x) <= 1e-10 &&
+      Math.abs(data.start.y) <= 1e-10 &&
+      Math.abs(data.start.z) <= 1e-10) {
+    bump(reasons, 'vendor.tch.equipdim2_origin_start_pending');
     return [];
   }
   bump(reasons, 'vendor.tch.equipdim2_dimension_line_only');

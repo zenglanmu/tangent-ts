@@ -4,9 +4,11 @@
 // TDbPipeCanal class version 2:
 //   dataVersion, three doubles, hard pointer (handle stream), double, two
 //   ushorts and a plain trailing string.
-// The native 2D draw renders the canal centre line / type-specific box; this
-// decoder exposes all fields and emits the prototype start→end base segment
-// with `vendor.tch.pipecanal_approx`.
+// The native 2D and 3D draws skip the canal when the prototype centre line is
+// degenerate in XY (both |dx| and |dy| below 1e-6); the default generated
+// fixture takes that branch. Otherwise the native 2D draw renders the canal
+// centre line / type-specific box; this decoder exposes all fields and emits
+// the prototype start→end base segment with `vendor.tch.pipecanal_approx`.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import { isBase14Record, openBase14 } from '../../core/base14.ts';
@@ -134,6 +136,11 @@ export function pipeCanalPrimitives(
   if (![start, end].every(point =>
     [point.x, point.y, point.z].every(Number.isFinite))) {
     bump(reasons, 'vendor.tch.pipecanal_geometry_invalid');
+    return [];
+  }
+  if (Math.abs(end.x - start.x) < 1e-6 &&
+      Math.abs(end.y - start.y) < 1e-6) {
+    bump(reasons, 'vendor.tch.pipecanal_zero_length');
     return [];
   }
   bump(reasons, 'vendor.tch.pipecanal_approx');

@@ -18,6 +18,9 @@ export interface PipeMultDimPipe {
   diameter: number;
   slope: number;
   length: number;
+  /** 2D pipe start/end used for the native dimension tick intersection. */
+  start?: { x: number; y: number };
+  end?: { x: number; y: number };
 }
 
 export interface PipeMultDimData {
@@ -78,6 +81,8 @@ function referencedPipe(handle: bigint | undefined): PipeMultDimPipe | undefined
       diameter: pipe.diameter,
       slope,
       length,
+      start: { x: pipe.start.x, y: pipe.start.y },
+      end: { x: pipe.end.x, y: pipe.end.y },
     };
   } catch {
     return undefined;
@@ -171,6 +176,29 @@ function normalizeAngle(angle: number): number {
   return value;
 }
 
+/**
+ * 2D line intersection in the same operation order as the native geometry
+ * kernel (evaluated at drawing coordinates, so the rounding matches).
+ */
+function nativeLineIntersection(
+  ax: number, ay: number, bx: number, by: number,
+  cx: number, cy: number, dx: number, dy: number,
+): { x: number; y: number } | null {
+  const dVar1 = dy;
+  const dVar2 = by;
+  const dVar3 = cy;
+  const dVar4 = ay;
+  const dVar6 = ax - bx;
+  const dVar5 = bx * ay - ax * by;
+  const dVar10 = cx - dx;
+  const dVar9 = dx * cy - cx * dy;
+  const dVar8 = dVar10 * (dVar2 - dVar4) - (dVar1 - dVar3) * dVar6;
+  if (!(1e-12 <= Math.abs(dVar8))) return null;
+  const x = (dVar9 * dVar6 - dVar10 * dVar5) / dVar8;
+  const y = ((dVar1 - dVar3) * dVar5 - dVar9 * (dVar2 - dVar4)) / dVar8;
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : null;
+}
+
 export function pipeMultDimPrimitives(data: PipeMultDimData, reasons: Map<string, number>): Primitive[] {
   const out: Primitive[] = [];
   const scale = Number.isFinite(data.scale) && data.scale > 0 ? data.scale : 1;
@@ -189,18 +217,34 @@ export function pipeMultDimPrimitives(data: PipeMultDimData, reasons: Map<string
 
   out.push({ kind: 1, points: [p1, p2] });
   const tickHalf = textHeight * scale / 2;
-  const tickX = (nx + ux) / Math.SQRT2;
-  const tickY = (ny + uy) / Math.SQRT2;
+  const pipe = data.pipe;
+  let tickStart = { x: p1.x - ((nx + ux) / Math.SQRT2) * tickHalf, y: p1.y - ((ny + uy) / Math.SQRT2) * tickHalf };
+  let tickEnd = { x: p1.x + ((nx + ux) / Math.SQRT2) * tickHalf, y: p1.y + ((ny + uy) / Math.SQRT2) * tickHalf };
+  if (pipe?.start && pipe?.end) {
+    const center = nativeLineIntersection(
+      pipe.start.x, pipe.start.y, pipe.end.x, pipe.end.y,
+      p1.x, p1.y, p2.x, p2.y,
+    );
+    if (center) {
+      const total = textHeight * scale;
+      const half = total * 0.5;
+      const angle = Math.atan2(pipe.end.y - pipe.start.y, pipe.end.x - pipe.start.x) + Math.PI / 4;
+      tickStart = {
+        x: center.x + half * Math.cos(angle),
+        y: center.y + half * Math.sin(angle),
+      };
+      tickEnd = {
+        x: tickStart.x + total * Math.cos(angle + Math.PI),
+        y: tickStart.y + total * Math.sin(angle + Math.PI),
+      };
+    }
+  }
   out.push({
     kind: 1,
-    points: [
-      { x: p1.x - tickX * tickHalf, y: p1.y - tickY * tickHalf, z: 0 },
-      { x: p1.x + tickX * tickHalf, y: p1.y + tickY * tickHalf, z: 0 },
-    ],
+    points: [{ x: tickStart.x, y: tickStart.y, z: 0 }, { x: tickEnd.x, y: tickEnd.y, z: 0 }],
   });
   out.push({ kind: 1, points: [p2, p2] });
 
-  const pipe = data.pipe;
   if (pipe && textHeight > 0) {
     const label = `${pipe.labelPrefix}${formatScalar(pipe.diameter)}${pipe.labelSuffix}`;
     const slope = `i=${formatScalar(pipe.slope)}`;

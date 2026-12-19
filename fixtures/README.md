@@ -41,7 +41,8 @@ The files contain the complete extracted frames for the listed demo:
 | `electrical.frames.txt` | 1406 |
 | `hvac-vent.frames.txt` | 172 |
 | `mep.frames.txt` | 1669 |
-| `radiator.frames.txt` | 378 |
+| `radiator.frames.txt` | 3510 |
+| `community-wastewater.frames.txt` | 51 |
 | `water-pump.frames.txt` | 78 |
 | `water-well.frames.txt` | 804 |
 | `circletext.frames.txt` | 3249 |

@@ -8,9 +8,12 @@
 // base-14 header and exposed through the attribute table.
 //
 // The native 2D draw builds the floor-heating coil from the stored routing
-// fields. The coil path itself is not reconstructed here; this decoder exposes
-// all parsed fields and emits the base segment between the two stored points
-// with `vendor.tch.floorpipe_coil_approx`.
+// fields. Its coil builder first validates a spacing integer derived from the
+// first stored spacing value and the entry type; the default generated fixture
+// has no usable spacing and takes that early-out branch. The coil path itself
+// is not reconstructed here; this decoder exposes all parsed fields and emits
+// the base segment between the two stored points with
+// `vendor.tch.floorpipe_coil_approx`.
 
 import type { Primitive, VendorRecord } from '../../abi/types.ts';
 import type { Point3 } from '../../core/bit-reader.ts';
@@ -37,6 +40,19 @@ export interface FloorPipeData {
 }
 
 const MAX_POINT = 1e12;
+
+function spacingInt(value: number): number {
+  if (!Number.isFinite(value) || value >= 2147483648 || value < -2147483648) {
+    return -2147483648;
+  }
+  return Math.trunc(value);
+}
+
+function spacingInvalid(value: number): boolean {
+  const converted = spacingInt(value);
+  const sign = converted >> 31;
+  return (((converted ^ sign) - sign) | 0) < 1;
+}
 
 export function parseFloorPipe(
   record: VendorRecord,
@@ -118,6 +134,14 @@ export function floorPipePrimitives(
   if (![data.start, data.end].every(point =>
     [point.x, point.y, point.z].every(Number.isFinite))) {
     bump(reasons, 'vendor.tch.floorpipe_geometry_invalid');
+    return [];
+  }
+  if (spacingInvalid(data.doubles1[0])) {
+    bump(reasons, 'vendor.tch.floorpipe_spacing_invalid');
+    return [];
+  }
+  if (data.ushort1 < 1 || data.ushort1 > 8) {
+    bump(reasons, 'vendor.tch.floorpipe_entry_type_invalid');
     return [];
   }
   bump(reasons, 'vendor.tch.floorpipe_coil_approx');

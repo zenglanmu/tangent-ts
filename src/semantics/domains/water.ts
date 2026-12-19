@@ -230,6 +230,10 @@ export function pipeMultDimSemantics(
         diameter: pipe.diameter,
         slope: pipe.slope,
         length: pipe.length,
+        startX: pipe.start?.x ?? null,
+        startY: pipe.start?.y ?? null,
+        endX: pipe.end?.x ?? null,
+        endY: pipe.end?.y ?? null,
       } : null,
     },
     refs, base: 4, classVersion: data.version,
@@ -256,6 +260,14 @@ export function pipeMultDimFromRow(row: SemanticsRow): PipeMultDimData | null {
         labelSuffix: typeof raw.labelSuffix === 'string' ? raw.labelSuffix : '',
         diameter, slope, length,
       };
+      const startX = numberFrom(raw.startX);
+      const startY = numberFrom(raw.startY);
+      const endX = numberFrom(raw.endX);
+      const endY = numberFrom(raw.endY);
+      if (startX !== null && startY !== null && endX !== null && endY !== null) {
+        pipe.start = { x: startX, y: startY };
+        pipe.end = { x: endX, y: endY };
+      }
     }
   }
   const pipeHandle = refHandle(row.refs, 'pipe');
