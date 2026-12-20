@@ -1,0 +1,277 @@
+{
+  "format": "yacr tchgen generated fixture summary v1",
+  "generator": "isolated T30 V1.0 fixture generator on AutoCAD 2016",
+  "note": "v21 = normal global format version 21; v13 = YACRTCHLEGACY (global 13) save. body_base is the first TCH base-version byte of the frame main stream.",
+  "classes": [
+    {
+      "class": "TCH_AUTOSTAIR",
+      "cpp": "TDbAutoStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_autostair_v21.dwg",
+          "frames": "tch_autostair_v21.frames.txt",
+          "sha256": "4d968a1bfb5892ad57f0f72765352aecd97ae21fed3e3045783f785d3946bec0",
+          "dwg_bytes": 36234,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 16758,
+          "handle_bits": 60
+        },
+        "v13": {
+          "dwg": "tch_autostair_v13.dwg",
+          "frames": "tch_autostair_v13.frames.txt",
+          "sha256": "eae49928e5e009988d8446fad7ccd2dd310badb0f3ebb65a9ae05dcecafda5f8",
+          "dwg_bytes": 36234,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 16758,
+          "handle_bits": 60
+        }
+      }
+    },
+    {
+      "class": "TCH_CORNERSTAIR",
+      "cpp": "TDbCornerStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_cornerstair_v21.dwg",
+          "frames": "tch_cornerstair_v21.frames.txt",
+          "sha256": "832589856a8d4138d3fda87f005b8cea4307da9ef11f1a4698b85dd02030aef4",
+          "dwg_bytes": 36234,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 17300,
+          "handle_bits": 86
+        },
+        "v13": {
+          "dwg": "tch_cornerstair_v13.dwg",
+          "frames": "tch_cornerstair_v13.frames.txt",
+          "sha256": "993f9d3f234b7280fbb3213fa70cfa23d838533f3d12cd5db482f386ccc7d996",
+          "dwg_bytes": 24276,
+          "body_base": 6,
+          "main_bits": 1405,
+          "text_bits": 756,
+          "handle_bits": 84
+        }
+      }
+    },
+    {
+      "class": "TCH_CROSSSTAIR",
+      "cpp": "TDbCrossStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_crossstair_v21.dwg",
+          "frames": "tch_crossstair_v21.frames.txt",
+          "sha256": "83dfb5d749613941041d92336594a7ab71d3af6036e730833893244065fdeea0",
+          "dwg_bytes": 38205,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 19348,
+          "handle_bits": 86
+        },
+        "v13": {
+          "dwg": "tch_crossstair_v13.dwg",
+          "frames": "tch_crossstair_v13.frames.txt",
+          "sha256": "b12decaead501de3fd9d571bf4e1e594f56550117718f968e0ff6b437524db76",
+          "dwg_bytes": 38312,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 19348,
+          "handle_bits": 86
+        }
+      }
+    },
+    {
+      "class": "TCH_DOUBLEMULSTAIR",
+      "cpp": "TDbDoubleMulStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_doublemulstair_v21.dwg",
+          "frames": "tch_doublemulstair_v21.frames.txt",
+          "sha256": "5b044a87452d6f008ea40658d78994c3102f819bb1f8d3366263bc0d3a4c1ff0",
+          "dwg_bytes": 38414,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 20240,
+          "handle_bits": 82
+        },
+        "v13": {
+          "dwg": "tch_doublemulstair_v13.dwg",
+          "frames": "tch_doublemulstair_v13.frames.txt",
+          "sha256": "9a64b0b699686656b21ad2045c649b1812c7ade424e4b3a16d1fb6da86764fdd",
+          "dwg_bytes": 38414,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 20240,
+          "handle_bits": 82
+        }
+      }
+    },
+    {
+      "class": "TCH_MULTISTAIR",
+      "cpp": "TDbMultiStair",
+      "parent": "TDbEntity",
+      "files": {
+        "v21": {
+          "dwg": "tch_multistair_v21.dwg",
+          "frames": "tch_multistair_v21.frames.txt",
+          "sha256": "af238c544a4629c22f0a9efb60e45034ce1eb972e418ca2009a6b14fd2bdf5bb",
+          "dwg_bytes": 38414,
+          "body_base": 14,
+          "main_bits": 173,
+          "text_bits": 17598,
+          "handle_bits": 106
+        },
+        "v13": {
+          "dwg": "tch_multistair_v13.dwg",
+          "frames": "tch_multistair_v13.frames.txt",
+          "sha256": "4b881e21309ee6be10fe013991ca3f8902d30c5bb04305399aa6864104289428",
+          "dwg_bytes": 24114,
+          "body_base": 6,
+          "main_bits": 1114,
+          "text_bits": 756,
+          "handle_bits": 111
+        }
+      }
+    },
+    {
+      "class": "TCH_PARALLELSTAIR",
+      "cpp": "TDbParallelStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_parallelstair_v21.dwg",
+          "frames": "tch_parallelstair_v21.frames.txt",
+          "sha256": "a2e5078c85f5fc64f9bc90d991026de683841d591819a0967aa46b65a04cd79e",
+          "dwg_bytes": 34891,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 20850,
+          "handle_bits": 80
+        },
+        "v13": {
+          "dwg": "tch_parallelstair_v13.dwg",
+          "frames": "tch_parallelstair_v13.frames.txt",
+          "sha256": "e92f53cda705d198cb576b3c1934125f4f482c02f35d16dfa660021b4e68272e",
+          "dwg_bytes": 34891,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 20850,
+          "handle_bits": 80
+        }
+      }
+    },
+    {
+      "class": "TCH_RECTCORNERSTAIR",
+      "cpp": "TDbRectCornerStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_rectcornerstair_v21.dwg",
+          "frames": "tch_rectcornerstair_v21.frames.txt",
+          "sha256": "577f8a8ed64e2cebc4b26c60b333d4d3b5aa39e568bd3b07a1ad846da6bdc897",
+          "dwg_bytes": 34891,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 21902,
+          "handle_bits": 84
+        },
+        "v13": {
+          "dwg": "tch_rectcornerstair_v13.dwg",
+          "frames": "tch_rectcornerstair_v13.frames.txt",
+          "sha256": "f985685aa52d3a8a76577d2fa1dcb5d092b010f13a9292500e4dd3512009ac3f",
+          "dwg_bytes": 34891,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 21902,
+          "handle_bits": 84
+        }
+      }
+    },
+    {
+      "class": "TCH_SCISSORSSTAIR",
+      "cpp": "TDbScissorsStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_scissorsstair_v21.dwg",
+          "frames": "tch_scissorsstair_v21.frames.txt",
+          "sha256": "1abe61a3f86479fad792f82c884b1109320ecf3a98260b140f1d64dd9bb9f049",
+          "dwg_bytes": 20554,
+          "body_base": 14,
+          "main_bits": 203,
+          "text_bits": 16532,
+          "handle_bits": 86
+        },
+        "v13": {
+          "dwg": "tch_scissorsstair_v13.dwg",
+          "frames": "tch_scissorsstair_v13.frames.txt",
+          "sha256": "95be6bbd50e1df46bad38f911de1f5b89ed74fdd30be0519ae1bf8922f45462e",
+          "dwg_bytes": 20010,
+          "body_base": 6,
+          "main_bits": 1355,
+          "text_bits": 756,
+          "handle_bits": 86
+        }
+      }
+    },
+    {
+      "class": "TCH_TRIANGLESTAIR",
+      "cpp": "TDbTriangleStair",
+      "parent": "TDbPolyPathEnt",
+      "files": {
+        "v21": {
+          "dwg": "tch_trianglestair_v21.dwg",
+          "frames": "tch_trianglestair_v21.frames.txt",
+          "sha256": "86a15abc279b919652fdb6824dd88a0759887c14439f88533378436c59833447",
+          "dwg_bytes": 20522,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 15734,
+          "handle_bits": 84
+        },
+        "v13": {
+          "dwg": "tch_trianglestair_v13.dwg",
+          "frames": "tch_trianglestair_v13.frames.txt",
+          "sha256": "192b28e452d408aeda13f7bd3cf078c7a2e6d839c5fe00056153b20445d9f99d",
+          "dwg_bytes": 31097,
+          "body_base": 14,
+          "main_bits": 195,
+          "text_bits": 15734,
+          "handle_bits": 84
+        }
+      }
+    },
+    {
+      "class": "TCH_EDGECOMP",
+      "cpp": "TDbEdgeComp",
+      "parent": "TDbEntity",
+      "files": {
+        "v21": {
+          "dwg": "tch_edgecomp_v21.dwg",
+          "frames": "tch_edgecomp_v21.frames.txt",
+          "sha256": "40aa01d3f4c6a7127ac376e3b8d2d49a512fa1ee7dc8595f320397bd77fad376",
+          "dwg_bytes": 31097,
+          "body_base": 14,
+          "main_bits": 201,
+          "text_bits": 9394,
+          "handle_bits": 42
+        },
+        "v13": {
+          "dwg": "tch_edgecomp_v13.dwg",
+          "frames": "tch_edgecomp_v13.frames.txt",
+          "sha256": "4089294a05d30bcfdf1e162b913bbcf3addece8c8928be8b87f6956b9345545a",
+          "dwg_bytes": 31097,
+          "body_base": 14,
+          "main_bits": 201,
+          "text_bits": 9394,
+          "handle_bits": 42
+        }
+      }
+    }
+  ]
+}

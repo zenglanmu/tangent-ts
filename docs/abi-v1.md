@@ -27,6 +27,29 @@ per record:
 stream. The plugin starts reading the `TCH_*` class body at those offsets. For
 proxy records `main`/`text` already are the class body, so all three skips are 0.
 
+### Optional XDATA trailer
+
+AutoCAD XDATA (decoded entity EED, group 1000 strings per registered
+application) lives outside the class streams, so it travels in an optional
+trailer after the last record. Frames without the trailer parse unchanged.
+
+```
+u32 magic = 0x58444159 ("YADX")
+u32 abi   = 1
+u32 entry_count
+per entry:
+  u64 handle
+  u32 group_count
+  per group:
+    u32 name_len, name bytes (UTF-8)
+    u32 string_count
+    per string: u32 len, UTF-8 bytes
+```
+
+An entry's `handle` must name a record in the same frame; duplicate entries or
+unknown handles are refused. Each application carries its group-1000 string
+values in stored order. The host omits the trailer when no record has XDATA.
+
 ## Result frame (plugin → host)
 
 ```
@@ -52,11 +75,22 @@ per entity:
                          u8 attachment (1..9), u16 text_len, UTF-8 bytes
     5 = block insert:    u64 block_handle, f64 ox, oy, oz,
                          f64 sx, sy, sz, f64 rotation
+    6 = affine block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 xx, xy, xz, f64 yx, yy, yz, f64 zx, zy, zz
+                         (3x3 basis columns; fixed 105-byte payload)
+    7 = fitted block:    u64 block_handle, f64 ox, oy, oz,
+                         f64 tx, ty, tz, f64 rotation, u8 anchor, u8 flags
+                         (fixed 67-byte payload; host measures block extents:
+                          positive target fits that world size, non-positive is
+                          explicit scale with -1 = unit; anchor 0 origin,
+                          1 XY bbox centre, 2 XY bottom-centre; flag bit0
+                          makes Y follow fitted X for tall blocks)
 ```
 
-Limits: records frame <= 64 MiB; result <= 4 MiB; diagnostics <= 16 entries of
+Limits: records frame <= 64 MiB; result <= 32 MiB; diagnostics <= 16 entries of
 <= 512 B; `applied` <= 2,000,000; total primitives <= 2,000,000; points in one
-primitive <= 1,000,000.
+primitive <= 1,000,000. The 32 MiB result cap matches the semantics-frame bound;
+full-drawing spatial results for the largest fixtures reach about 6.8 MiB.
 
 The host enforces `applied == primitive_count`. A pass with records that returns
 `status=0, applied=0` is rejected as `vendor.empty_success`; `status=1` carrying
@@ -176,3 +210,53 @@ Rules:
   before writing `tables/vendor.json`. A semantics validation failure is
   reported as `vendor.semantics.*` and does not block the primitive display
   pass or write a partial table.
+## Universal attribute table (semantics rows)
+
+`attributes` is not class-specific: `extractSemantics` decodes the shared
+`TchBase` field bag and the `TDBXDATAMAP` block for **every** record and writes
+the items as `{ name, type, value }`:
+
+| type | value |
+|---|---|
+| `bool` / `char` / `short` / `long` / `double` | JSON number (bool is `true`/`false`) |
+| `text` | string |
+| `point2d` | `[x, y]` |
+| `point3d` | `[x, y, z]` |
+| `handle` | uppercase hex string |
+| `bag` | nested array of `{ name, type, value }` |
+
+R2007+ class strings after the shared table are appended as `text.<n>`. A class
+without a geometry decoder keeps its parameters: the row is `status: "partial"`
+with `vendor.tch.geometry_not_implemented` when attributes were read, and
+`status: "unsupported"` with `vendor.tch.semantics_not_implemented` when the
+body could not be read at all. `source.protected` is `true` for a base 9…14
+protected body, and `source.tch_base` is the plaintext base version.
+
+## Optional multi-view extension
+
+ABI stays **1** and neither frame layout changes. The module may additionally
+export and expose on `globalThis.__YACR_VENDOR_PLUGIN__`:
+
+```ts
+export function decodeView(
+  records: ArrayBuffer,
+  kind: 'plan' | 'elevation' | 'section' | 'axon' | 'spatial',
+  options?: { angleDeg?: number; sectionY?: number },
+): ArrayBuffer;
+```
+
+`kind === 'plan'` returns exactly `decode(records)`. `elevation`/`section`/`axon`
+rebuild the parameter model (walls, curved walls, columns, doors/windows, slabs,
+vertical panels, rails, steps, balconies, handrails, multi-view inserts) from
+either a records frame (`YAND`) or a semantics frame (`YANS`) and return the
+unchanged `YANR` result frame with screen-space 2D primitives. `spatial` returns
+the same model in **world-space 3D** (z = height) while keeping every plan
+primitive of classes without a 3D model, so a 3D camera supplies elevation, side,
+isometric and orbit views. An unknown kind throws `vendor.tch.view_kind: <kind>`;
+`section` without a numeric `sectionY` throws `vendor.tch.view_section_plane`.
+
+> Note: Tianzheng's native T30 multi-view is per-class 2D/3D draw dispatch
+> plus object-stored fixed-view selectors (see
+> `../docs/tianzheng-views.md`); `elevation`/`section`/`axon` here are an
+> optional host-side parameter projection, not a reconstruction of that native
+> dispatch.
