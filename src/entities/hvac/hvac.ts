@@ -98,20 +98,27 @@ export function buildHvacDuct(duct: HvacDuct): Primitive[] {
   const dx = duct.end.x - duct.start.x;
   const dy = duct.end.y - duct.start.y;
   const length = Math.hypot(dx, dy);
-  if (!(length >= EPS)) {
+  const dz = duct.end.z - duct.start.z;
+  // Risers store a vertical column whose start/end plan coordinates can drift
+  // by a few 1e-9; treat plan drift negligible against the run length as
+  // vertical instead of drawing a sliver rectangle.
+  const verticalTolerance = Math.max(EPS, 1e-9 * Math.abs(dz));
+  if (!(length > verticalTolerance)) {
     // Vertical ducts draw their cross-section in plan at the start elevation;
     // a zero-length record stays no-display.
-    const dz = duct.end.z - duct.start.z;
     if (!(Math.abs(dz) >= EPS)) return [];
     const height = duct.height !== undefined && duct.height > 0 && Number.isFinite(duct.height)
       ? duct.height
       : duct.width;
     const normal = duct.normal && finitePoint(duct.normal) ? duct.normal : { x: 0, y: 0, z: 1 };
     const normalLength = Math.hypot(normal.x, normal.y);
-    const widthAxis: V2 = normalLength >= EPS
+    // The duct-plane normal is the section's height axis (the same convention
+    // the straight prism mesh and the flange/elbow rings use); the width runs
+    // perpendicular to it.
+    const heightAxis: V2 = normalLength >= EPS
       ? { x: normal.x / normalLength, y: normal.y / normalLength }
-      : { x: 1, y: 0 };
-    const heightAxis: V2 = { x: -widthAxis.y, y: widthAxis.x };
+      : { x: 0, y: 1 };
+    const widthAxis: V2 = { x: -heightAxis.y, y: heightAxis.x };
     const corner = (sw: number, sh: number): PathVertex => ({
       x: duct.start.x + widthAxis.x * (duct.width / 2) * sw + heightAxis.x * (height / 2) * sh,
       y: duct.start.y + widthAxis.y * (duct.width / 2) * sw + heightAxis.y * (height / 2) * sh,
@@ -1098,7 +1105,10 @@ export function buildHvacFitting(fitting: HvacFitting): Primitive[] {
     return out;
   }
   const cross = u.x * v.y - u.y * v.x;
-  const straight = Math.abs(turn - HALF_PI) < 1e-4 ? fitting.extra : 0.1;
+  // `R0` (`extra`) is the straight length at each arm end for every bend
+  // angle; the arm length then equals straight + bendRadius * tan(turn / 2)
+  // (the native field relation, independent of the bend angle).
+  const straight = Number.isFinite(fitting.extra) && fitting.extra > 0 ? fitting.extra : 0;
   const tangent = Math.max(0, l0 - straight);
   const half = fitting.width0 / 2;
   const bulge = Math.tan(turn / 4) * (cross > 0 ? 1 : -1);
@@ -1245,18 +1255,31 @@ function nativeFittingPlan(fitting: HvacFitting): Primitive[] | null {
     if (!(angle > 1e-6) || !(angle < Math.PI - 1e-6)) return null;
     const axis = p3Unit(p3Cross(vDir, uDir));
     if (!axis) return null;
-    const radialStart = p3Scale(vDir, -1);
-    const radialEnd = p3Rotate(radialStart, axis, angle);
-    const width0 = fitting.width0 > 0 ? fitting.width0 : fitting.width2;
-    const width2 = fitting.width2 > 0 ? fitting.width2 : width0;
-    const height2 = fitting.height2 !== undefined && fitting.height2 > 0
-      ? fitting.height2
-      : (fitting.height0 !== undefined && fitting.height0 > 0 ? fitting.height0 : width2);
-    const rightA = p3Add(fitting.pt0, p3Scale(axis, width0 / 2));
-    const rightB = p3Add(fitting.pt0, p3Scale(axis, -width0 / 2));
-    const leftBase = p3Add(fitting.pt2, p3Scale(radialEnd, height2 / 2));
-    const leftA = p3Add(leftBase, p3Scale(axis, width2 / 2));
-    const leftB = p3Add(leftBase, p3Scale(axis, -width2 / 2));
+    // A planar (horizontal) elbow turns inside the plan itself: its outline is
+    // the two edge arcs and end lines built by the generic elbow planter, not
+    // this projected rectangle. Only riser elbows project onto the plan as a
+    // rectangle.
+    if (Math.abs(axis.z) > 0.5) return null;
+    const deflection = Math.PI - angle;
+    const radialStart = p3Unit(p3Add(
+      p3Scale(vDir, -1),
+      p3Scale(uDir, p3Dot(vDir, uDir)),
+    ));
+    if (!radialStart) return null;
+    const radialEnd = p3Rotate(radialStart, axis, deflection);
+    // The elbow's across-plane dimension is the section height (`R3`/`R8`)
+    // and the in-plane dimension (toward the bend centre) is its width
+    // (`R5`/`R7`), matching the 3D ring and the connected duct sections.
+    const across0 = fitting.height0 !== undefined && fitting.height0 > 0
+      ? fitting.height0
+      : (fitting.width0 > 0 ? fitting.width0 : fitting.width2);
+    const inPlane2 = fitting.width2 > 0 ? fitting.width2 : (fitting.width0 > 0 ? fitting.width0 : across0);
+    const across2 = fitting.height2 !== undefined && fitting.height2 > 0 ? fitting.height2 : across0;
+    const rightA = p3Add(fitting.pt0, p3Scale(axis, across0 / 2));
+    const rightB = p3Add(fitting.pt0, p3Scale(axis, -across0 / 2));
+    const leftBase = p3Add(fitting.pt2, p3Scale(radialEnd, inPlane2 / 2));
+    const leftA = p3Add(leftBase, p3Scale(axis, across2 / 2));
+    const leftB = p3Add(leftBase, p3Scale(axis, -across2 / 2));
     const ring = [rightA, rightB, leftB, leftA];
     const out: Primitive[] = [];
     for (let index = 0; index < 4; index += 1) {

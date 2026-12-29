@@ -11,6 +11,10 @@ import test from 'node:test';
 import { decode, extractSemantics } from '../../../plugins/tch/src/index.ts';
 import { encodeSemanticsFrame, SEMANTICS_REQUEST_MAGIC } from '../../../plugins/tch/src/semantics/index.ts';
 import type { SemanticsFrameRow, SemanticsRow } from '../../../plugins/tch/src/semantics/index.ts';
+import { parseRecords } from '../../../plugins/tch/src/abi/records.ts';
+import { parseHvacDuct, parseHvacFitting } from '../../../plugins/tch/src/entities/hvac/hvac.ts';
+import { hvacDuctMesh } from '../../../plugins/tch/src/entities/hvac/duct-geometry.ts';
+import { hvacFittingWireSegments } from '../../../plugins/tch/src/entities/hvac/fitting-geometry.ts';
 import { BitWriter, buildRecordsFrame, makeRecord } from './vendor-plugin-fixtures.ts';
 
 const DATAMAP_BEGIN = 'TDBXDATAMAP_BLOCK_BEGIN_';
@@ -606,4 +610,317 @@ test('TCH_PIPEFITTING is valid no-display in plan and keeps its connection point
   assert.equal(result.status, 1);
   assert.equal(result.applied, 0);
   assert.ok(result.diagnostics.some(line => line.startsWith('vendor.tch.no_display: TCH_PIPEFITTING=1')));
+});
+
+// ---------------------------------------------------------------------------
+// Duct/fitting joint geometry (rectangular sections)
+// ---------------------------------------------------------------------------
+
+function pointKey(point: { x: number; y: number; z: number }): string {
+  return `${Math.round(point.x * 1e6)},${Math.round(point.y * 1e6)},${Math.round(point.z * 1e6)}`;
+}
+
+function lineKeys(primitives: readonly ParsedPrimitive[]): Set<string> {
+  const keys = new Set<string>();
+  for (const primitive of primitives) {
+    if (primitive.kind !== 0 && primitive.kind !== 1) continue;
+    const points = primitive.points ?? [];
+    const step = primitive.kind === 0 ? 1 : 2;
+    for (let index = 0; index + 1 < points.length; index += step) {
+      const a = pointKey(points[index]);
+      const b = pointKey(points[index + 1]);
+      keys.add(a <= b ? `${a}|${b}` : `${b}|${a}`);
+    }
+  }
+  return keys;
+}
+
+function recordFromFrame(frame: ArrayBuffer, index = 0) {
+  const view = new DataView(frame);
+  return parseRecords(view, 28, view.getUint32(24, true))[index];
+}
+
+function wirePointKeys(segments: ReadonlyArray<readonly [{ x: number; y: number; z: number }, { x: number; y: number; z: number }]>): Set<string> {
+  const keys = new Set<string>();
+  for (const [from, to] of segments) {
+    keys.add(pointKey(from));
+    keys.add(pointKey(to));
+  }
+  return keys;
+}
+
+function meshRingKeys(mesh: NonNullable<ReturnType<typeof hvacDuctMesh>>, column: 0 | 1): string[] {
+  assert.equal(mesh.layout, 'straight');
+  const keys: string[] = [];
+  for (let row = 0; row < mesh.rows - 1; row += 1) {
+    keys.push(pointKey(mesh.points[row * mesh.cols + column]));
+  }
+  return keys;
+}
+
+test('TCH_DBHVACDUCT riser plan section follows the duct normal and meets a riser flange', () => {
+  // Mirrors the AC1018 630×500 riser: Normal = +X means the 500 height runs
+  // along X and the 630 width across it; the 3e-9 plan drift is numeric noise,
+  // not a sliver duct.
+  const ductFrame = buildRecordsFrame(17n, 18n, [
+    ductRecord(0x400n, [0, 0, 100], [3.259629011154175e-9, 0, 937.6], 630, {
+      entries: [
+        { key: 'R3', type: 5, number: 500 },
+        { key: 'Normal', type: 0x4005, point: [1, 0, 0] },
+      ],
+    }),
+  ]);
+  const duct = readResult(decode(ductFrame));
+  assert.equal(duct.status, 0);
+  // Rectangle (4 edges) plus the native two-segment end line; no sliver.
+  assert.equal(duct.entities[0].primitives.length, 6);
+  const ductKeys = lineKeys(duct.entities[0].primitives);
+  for (const expected of [
+    '250000000,-315000000,0|250000000,315000000,0',
+    '-250000000,-315000000,0|-250000000,315000000,0',
+    '-250000000,315000000,0|250000000,315000000,0',
+    '-250000000,-315000000,0|250000000,-315000000,0',
+  ]) assert.ok(ductKeys.has(expected), expected);
+
+  // The riser flange's ring reuses the section: 630 across X (normal ×
+  // thickness), 500 along the normal. With a zero rim its outer ring
+  // coincides with the duct rectangle.
+  const flangeFrame = buildRecordsFrame(17n, 18n, [
+    fittingRecord(0x401n, [
+      { key: 'Pt0', type: 0x4005, point: [0, 0, -0.1] },
+      { key: 'Pt2', type: 0x4005, point: [0, 0, 0.1] },
+      { key: 'R2', type: 5, number: 630 },
+      { key: 'R3', type: 5, number: 500 },
+      { key: 'R22', type: 5, number: 0 },
+      { key: 'Normal', type: 0x4005, point: [1, 0, 0] },
+      { key: 'I0', type: 3, number: 0 },
+      { key: 'I4', type: 3, number: 1 },
+      { key: 'Runtime', type: 3, number: 9 },
+    ]),
+  ]);
+  const flange = readResult(decode(flangeFrame));
+  assert.equal(flange.status, 0);
+  const flangeKeys = lineKeys(flange.entities[0].primitives);
+  for (const expected of [
+    '250000000,-315000000,0|250000000,315000000,0',
+    '-250000000,-315000000,0|-250000000,315000000,0',
+    '-250000000,315000000,0|250000000,315000000,0',
+    '-250000000,-315000000,0|250000000,-315000000,0',
+  ]) assert.ok(flangeKeys.has(expected), expected);
+});
+
+test('TCH_DBHFITTING planar elbow turns inside the plan and its end lines match the ducts', () => {
+  // 90-degree planar rectangular elbow: in-plane width 600 (R5/R7),
+  // across-plane height 300 (R3/R8), 50 straight at each arm end (R0).
+  const elbowEntries: readonly XDataEntry[] = [
+    { key: 'Pt0', type: 0x4005, point: [1000, 0, 0] },
+    { key: 'Pt1', type: 0x4005, point: [0, 0, 0] },
+    { key: 'Pt2', type: 0x4005, point: [0, 1000, 0] },
+    { key: 'R0', type: 5, number: 50 },
+    { key: 'R21', type: 5, number: 0.8 },
+    { key: 'R5', type: 5, number: 600 },
+    { key: 'R7', type: 5, number: 600 },
+    { key: 'R3', type: 5, number: 300 },
+    { key: 'R8', type: 5, number: 300 },
+    { key: 'I0', type: 3, number: 0 },
+    { key: 'I4', type: 3, number: 1 },
+    { key: 'Runtime', type: 3, number: 2 },
+  ];
+  const frame = buildRecordsFrame(19n, 20n, [
+    fittingRecord(0x410n, elbowEntries),
+    ductRecord(0x411n, [2000, 0, 0], [1000, 0, 0], 600, {
+      entries: [
+        { key: 'R3', type: 5, number: 300 },
+        { key: 'Normal', type: 0x4005, point: [0, 0, 1] },
+      ],
+    }),
+    ductRecord(0x412n, [0, 1000, 0], [0, 2000, 0], 600, {
+      entries: [
+        { key: 'R3', type: 5, number: 300 },
+        { key: 'Normal', type: 0x4005, point: [0, 0, 1] },
+      ],
+    }),
+  ]);
+  const result = readResult(decode(frame));
+  assert.equal(result.status, 0);
+  const elbow = result.entities.find(entity => entity.handle === 0x410n)!;
+  const arcs = elbow.primitives.filter(primitive => primitive.kind === 2);
+  assert.equal(arcs.length, 3, 'two edge arcs and the centreline arc');
+  const keys = lineKeys(elbow.primitives);
+  // End lines span the full in-plane width at both ports (the old projected
+  // rectangle collapsed to a point-line because the bend axis is Z).
+  assert.ok(keys.has('1000000000,-300000000,0|1000000000,300000000,0'));
+  assert.ok(keys.has('-300000000,1000000000,0|300000000,1000000000,0'));
+  for (const primitive of elbow.primitives) {
+    if (primitive.kind !== 0) continue;
+    const points = primitive.points ?? [];
+    for (let index = 0; index + 1 < points.length; index += 1) {
+      const a = points[index];
+      const b = points[index + 1];
+      assert.ok(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > 1e-6, 'no zero-length plan line');
+    }
+  }
+  // Each adjacent duct's end edge coincides with the elbow's end line.
+  const ductA = result.entities.find(entity => entity.handle === 0x411n)!;
+  const ductB = result.entities.find(entity => entity.handle === 0x412n)!;
+  const ductKeys = new Set([...lineKeys(ductA.primitives), ...lineKeys(ductB.primitives)]);
+  assert.ok(ductKeys.has('1000000000,-300000000,0|1000000000,300000000,0'));
+  assert.ok(ductKeys.has('-300000000,1000000000,0|300000000,1000000000,0'));
+});
+
+test('TCH_DBHFITTING elbow 3D rings meet the connected duct sections', () => {
+  const planarEntries: readonly XDataEntry[] = [
+    { key: 'Pt0', type: 0x4005, point: [1000, 0, 0] },
+    { key: 'Pt1', type: 0x4005, point: [0, 0, 0] },
+    { key: 'Pt2', type: 0x4005, point: [0, 1000, 0] },
+    { key: 'R0', type: 5, number: 50 },
+    { key: 'R5', type: 5, number: 600 },
+    { key: 'R7', type: 5, number: 600 },
+    { key: 'R3', type: 5, number: 300 },
+    { key: 'R8', type: 5, number: 300 },
+    { key: 'I0', type: 3, number: 0 },
+    { key: 'I4', type: 3, number: 1 },
+    { key: 'Runtime', type: 3, number: 2 },
+  ];
+  const frame = buildRecordsFrame(21n, 22n, [
+    fittingRecord(0x420n, planarEntries),
+    ductRecord(0x421n, [2000, 0, 0], [1000, 0, 0], 600, {
+      entries: [
+        { key: 'R3', type: 5, number: 300 },
+        { key: 'Normal', type: 0x4005, point: [0, 0, 1] },
+      ],
+    }),
+    ductRecord(0x422n, [0, 1000, 0], [0, 2000, 0], 600, {
+      entries: [
+        { key: 'R3', type: 5, number: 300 },
+        { key: 'Normal', type: 0x4005, point: [0, 0, 1] },
+      ],
+    }),
+  ]);
+  const fitting = parseHvacFitting(recordFromFrame(frame, 0), new Map());
+  assert.ok(fitting);
+  const wire = hvacFittingWireSegments(fitting!);
+  assert.deepEqual(wire.pending, []);
+  const wirePoints = wirePointKeys(wire.segments);
+  // Planar bend: across-plane height 300 along Z, in-plane width 600 along
+  // the station radius (Y at pt0, -Y at pt2).
+  for (const expected of [
+    { x: 1000, y: 300, z: 150 }, { x: 1000, y: 300, z: -150 },
+    { x: 1000, y: -300, z: 150 }, { x: 1000, y: -300, z: -150 },
+    { x: 300, y: 1000, z: 150 }, { x: 300, y: 1000, z: -150 },
+    { x: -300, y: 1000, z: 150 }, { x: -300, y: 1000, z: -150 },
+  ]) assert.ok(wirePoints.has(pointKey(expected)), JSON.stringify(expected));
+  const ductA = parseHvacDuct(recordFromFrame(frame, 1), new Map());
+  const ductB = parseHvacDuct(recordFromFrame(frame, 2), new Map());
+  assert.ok(ductA && ductB);
+  const meshA = hvacDuctMesh(ductA!);
+  const meshB = hvacDuctMesh(ductB!);
+  assert.ok(meshA && meshB);
+  for (const key of [...meshRingKeys(meshA!, 1), ...meshRingKeys(meshB!, 0)]) {
+    assert.ok(wirePoints.has(key), `duct corner ${key} not on the elbow ring`);
+  }
+
+  // Riser elbow 200 in-plane × 400 across-plane (R5/R7 = 200, R3/R8 = 400):
+  // 400 runs on the horizontal duct width / across the riser section, 200 on
+  // the horizontal duct height / riser normal.
+  const riserEntries: readonly XDataEntry[] = [
+    { key: 'Pt0', type: 0x4005, point: [0, -210, 0] },
+    { key: 'Pt1', type: 0x4005, point: [0, 0, 0] },
+    { key: 'Pt2', type: 0x4005, point: [0, 0, -210] },
+    { key: 'R0', type: 5, number: 50 },
+    { key: 'R5', type: 5, number: 200 },
+    { key: 'R7', type: 5, number: 200 },
+    { key: 'R3', type: 5, number: 400 },
+    { key: 'R8', type: 5, number: 400 },
+    { key: 'I0', type: 3, number: 0 },
+    { key: 'I4', type: 3, number: 1 },
+    { key: 'Runtime', type: 3, number: 2 },
+  ];
+  const riserFrame = buildRecordsFrame(23n, 24n, [
+    fittingRecord(0x430n, riserEntries),
+    ductRecord(0x431n, [0, -210, 0], [0, -710, 0], 400, {
+      entries: [
+        { key: 'R3', type: 5, number: 200 },
+        { key: 'Normal', type: 0x4005, point: [0, 0, 1] },
+      ],
+    }),
+    ductRecord(0x432n, [0, 0, -210], [0, 0, 500], 400, {
+      entries: [
+        { key: 'R3', type: 5, number: 200 },
+        { key: 'Normal', type: 0x4005, point: [0, -1, 0] },
+      ],
+    }),
+  ]);
+  const riserFitting = parseHvacFitting(recordFromFrame(riserFrame, 0), new Map());
+  assert.ok(riserFitting);
+  const riserWire = hvacFittingWireSegments(riserFitting!);
+  const riserPoints = wirePointKeys(riserWire.segments);
+  const riserDuctA = parseHvacDuct(recordFromFrame(riserFrame, 1), new Map());
+  const riserDuctB = parseHvacDuct(recordFromFrame(riserFrame, 2), new Map());
+  assert.ok(riserDuctA && riserDuctB);
+  const meshRA = hvacDuctMesh(riserDuctA!);
+  const meshRB = hvacDuctMesh(riserDuctB!);
+  assert.ok(meshRA && meshRB);
+  for (const key of [...meshRingKeys(meshRA!, 0), ...meshRingKeys(meshRB!, 0)]) {
+    assert.ok(riserPoints.has(key), `riser duct corner ${key} not on the elbow ring`);
+  }
+});
+
+test('TCH_DBHFITTING oblique planar elbow uses the deflection angle and R0 straight length', () => {
+  // The arms meet at 135 degrees, so the duct deflects by 45 degrees; with
+  // arm length 215.685 and R0 = 50 the bend radius is
+  // (215.685 - 50) / tan(22.5 deg) = 400 = 0.8 * in-plane width (500).
+  const arm = 50 + 400 * Math.tan(Math.PI / 8);
+  const entries: readonly XDataEntry[] = [
+    { key: 'Pt0', type: 0x4005, point: [arm, 0, 0] },
+    { key: 'Pt1', type: 0x4005, point: [0, 0, 0] },
+    { key: 'Pt2', type: 0x4005, point: [-arm * Math.SQRT1_2, -arm * Math.SQRT1_2, 0] },
+    { key: 'R0', type: 5, number: 50 },
+    { key: 'R5', type: 5, number: 500 },
+    { key: 'R7', type: 5, number: 500 },
+    { key: 'R3', type: 5, number: 250 },
+    { key: 'R8', type: 5, number: 250 },
+    { key: 'I0', type: 3, number: 0 },
+    { key: 'I4', type: 3, number: 1 },
+    { key: 'Runtime', type: 3, number: 2 },
+  ];
+  const frame = buildRecordsFrame(25n, 26n, [fittingRecord(0x440n, entries)]);
+  const plan = readResult(decode(frame));
+  assert.equal(plan.status, 0);
+  const arcs = plan.entities[0].primitives.filter(primitive => primitive.kind === 2);
+  assert.equal(arcs.length, 3);
+  const radii = arcs.map(arc => Math.round((arc.radius ?? 0) * 1e6) / 1e6).sort((a, b) => a - b);
+  assert.deepEqual(radii, [150, 400, 650]);
+  // End lines span the full in-plane width at both ports.
+  const keys = lineKeys(plan.entities[0].primitives);
+  const pairKey = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): string => {
+    const ka = pointKey(a);
+    const kb = pointKey(b);
+    return ka <= kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+  };
+  assert.ok(keys.has(pairKey({ x: arm, y: 250, z: 0 }, { x: arm, y: -250, z: 0 })));
+  const pt2 = { x: -arm * Math.SQRT1_2, y: -arm * Math.SQRT1_2, z: 0 };
+  assert.ok(keys.has(pairKey(
+    { x: pt2.x - 250 * Math.SQRT1_2, y: pt2.y + 250 * Math.SQRT1_2, z: 0 },
+    { x: pt2.x + 250 * Math.SQRT1_2, y: pt2.y - 250 * Math.SQRT1_2, z: 0 },
+  )));
+
+  const fitting = parseHvacFitting(recordFromFrame(frame, 0), new Map());
+  assert.ok(fitting);
+  const wire = hvacFittingWireSegments(fitting!);
+  const points = wirePointKeys(wire.segments);
+  for (const expected of [
+    { x: arm, y: 250, z: 125 }, { x: arm, y: 250, z: -125 },
+    { x: arm, y: -250, z: 125 }, { x: arm, y: -250, z: -125 },
+  ]) assert.ok(points.has(pointKey(expected)), JSON.stringify(expected));
+  for (const s of [1, -1]) {
+    for (const t of [1, -1]) {
+      const expected = {
+        x: pt2.x + s * 250 * -Math.SQRT1_2,
+        y: pt2.y + s * 250 * Math.SQRT1_2,
+        z: t * 125,
+      };
+      assert.ok(points.has(pointKey(expected)), JSON.stringify(expected));
+    }
+  }
 });

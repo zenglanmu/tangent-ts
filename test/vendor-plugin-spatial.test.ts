@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { decode, decodeView } from '../../../plugins/tch/src/index.ts';
+import { decode, decodeView, extractSemantics } from '../../../plugins/tch/src/index.ts';
 import { renderSpatial } from '../../../plugins/tch/src/view/spatial.ts';
 import { modelFromRecords, modelFromSemantics, openingModels, renderView } from '../../../plugins/tch/src/view/view.ts';
 import type { Model } from '../../../plugins/tch/src/view/view.ts';
@@ -124,6 +124,28 @@ test('spatial view adds world-space height to a straight wall', () => {
   assert.notDeepEqual(new Uint8Array(decodeView(frame, 'spatial')), plan);
   const zs = [...new Set(points(decodeView(frame, 'spatial')).map(point => point.z))].sort((a, b) => a - b);
   assert.deepEqual(zs, [0, 3]);
+});
+
+test('spatial decode accepts a YANS semantics reopen frame and keeps the wall height', () => {
+  const wall = makeRecord('TCH_WALL', 0x911n, wallWriter({
+    start: [0, 0, 0], end: [10, 0, 0], left: 1, right: 2, height: 3,
+  }));
+  const frame = buildRecordsFrame(911n, 912n, [wall]);
+  // The import pass writes the `YANE` rows; a `.ymodel` reopen stages the same
+  // row layout under the `YANS` request magic.
+  const yane = extractSemantics(frame);
+  const yans = yane.slice(0);
+  new DataView(yans).setUint32(0, 0x59414e53, true);
+  const plan = new DataView(decode(yans));
+  assert.equal(plan.getBigUint64(8, true), 911n);
+  assert.equal(plan.getBigUint64(16, true), 912n);
+  const result = decodeView(yans, 'spatial');
+  const view = new DataView(result);
+  assert.equal(view.getBigUint64(8, true), 911n, 'token echoed');
+  assert.equal(view.getBigUint64(16, true), 912n, 'generation echoed');
+  const zs = [...new Set(points(result).map(point => point.z))].sort((a, b) => a - b);
+  assert.deepEqual(zs, [0, 3], 'the reopened spatial wall keeps its world height');
+  assert.equal(points(result, 0x911n).length > 8, true);
 });
 
 test('spatial view suppresses 2D-only text annotations', () => {

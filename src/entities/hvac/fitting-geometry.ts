@@ -197,9 +197,9 @@ function elbowWire(data: HvacFitting, out: Array<[Point3, Point3]>): string[] {
     pending.push('elbow_geometry_invalid');
     return pending;
   }
-  // The bend centre sits inside the turn, one radius off the tangent point
-  // along the other arm direction; rotating the ring's height axis around the
-  // bend axis produces the same native station layout.
+  // The bend axis is the normal of the plane spanned by the two arms. The
+  // elbow turns by the deflection angle between the incoming arm (-uDir) and
+  // the outgoing arm (vDir), not by the angle between the arms themselves.
   let axis = unit(cross(vDir, uDir));
   if (!axis) {
     const normal = data.normal && finitePoint(data.normal) ? unit(data.normal) : null;
@@ -209,11 +209,23 @@ function elbowWire(data: HvacFitting, out: Array<[Point3, Point3]>): string[] {
     pending.push('elbow_geometry_invalid');
     return pending;
   }
-  const cut = data.straight > 0 && Number.isFinite(data.straight) ? data.straight : 50;
-  const radius0 = length0 - cut;
-  const radius2 = length2 - cut;
-  if (!(radius0 > EPS) || !(radius2 > EPS)) {
+  const deflection = Math.PI - angle;
+  const cut = Number.isFinite(data.straight) && data.straight >= 0 ? data.straight : 50;
+  const tangent0 = length0 - cut;
+  const tangent2 = length2 - cut;
+  if (!(tangent0 > EPS) || !(tangent2 > EPS)) {
     pending.push('elbow_cut_exceeds_arm');
+    return pending;
+  }
+  const tanHalf = Math.tan(deflection / 2);
+  if (!(tanHalf > 1e-12) || !Number.isFinite(tanHalf)) {
+    pending.push('elbow_geometry_invalid');
+    return pending;
+  }
+  const radius0 = tangent0 / tanHalf;
+  const radius2 = tangent2 / tanHalf;
+  if (!(radius0 > EPS) || !(radius2 > EPS)) {
+    pending.push('elbow_geometry_invalid');
     return pending;
   }
   if (Math.abs(radius0 - radius2) > 1e-3 * Math.max(radius0, radius2, 1)) {
@@ -227,33 +239,56 @@ function elbowWire(data: HvacFitting, out: Array<[Point3, Point3]>): string[] {
     pending.push('elbow_section_invalid');
     return pending;
   }
-  const segments = Math.max(1, Math.round(angle / DUCT_MIN_DIFF_ANGLE));
-  const tangentStart = add(pt1, scale(uDir, radius0));
-  const radialStart = scale(vDir, -1);
-  const arcCenter = add(tangentStart, scale(vDir, radius0));
-  const stations: Array<{ center: Point3; heightDir: Point3; width: number; height: number }> = [
-    { center: pt0, heightDir: radialStart, width: width0, height: height0 },
+  const segments = Math.max(1, Math.round(deflection / DUCT_MIN_DIFF_ANGLE));
+  const tangentStart = add(pt1, scale(uDir, tangent0));
+  // The station radius at the first tangent point is the in-plane direction
+  // perpendicular to the incoming arm; rotating it by the deflection around
+  // the bend axis sweeps the bend.
+  const radialStart = unit(add(scale(vDir, -1), scale(uDir, dot(vDir, uDir))));
+  if (!radialStart) {
+    pending.push('elbow_geometry_invalid');
+    return pending;
+  }
+  const arcCenter = sub(tangentStart, scale(radialStart, radius0));
+  const stations: Array<{ center: Point3; radial: Point3; width: number; height: number }> = [
+    { center: pt0, radial: radialStart, width: width0, height: height0 },
   ];
   for (let index = 0; index <= segments; index += 1) {
     const t = index / segments;
-    const radial = rotateAroundAxis(radialStart, axis, angle * t);
+    const radial = rotateAroundAxis(radialStart, axis, deflection * t);
     const radius = radius0 + (radius2 - radius0) * t;
     stations.push({
       center: add(arcCenter, scale(radial, radius)),
-      heightDir: radial,
+      radial,
       width: width0 + (width2 - width0) * t,
       height: height0 + (height2 - height0) * t,
     });
   }
-  const radialEnd = rotateAroundAxis(radialStart, axis, angle);
-  stations.push({ center: pt2, heightDir: radialEnd, width: width2, height: height2 });
+  const radialEnd = rotateAroundAxis(radialStart, axis, deflection);
+  stations.push({ center: pt2, radial: radialEnd, width: width2, height: height2 });
+  // In a horizontal (plan) bend the section height stays world-vertical and
+  // the width stays horizontal, as on the connected horizontal ducts. A
+  // nearly-horizontal bend whose arms change elevation still keeps vertical
+  // side walls, so its section axis is world Z rather than the tilted bend
+  // plane normal.
+  const planBend = Math.abs(axis.z) > 0.5;
+  const acrossAxis = planBend
+    ? { x: 0, y: 0, z: axis.z > 0 ? 1 : -1 }
+    : axis;
+  const horizontal = (value: Point3): Point3 | null => {
+    const projected = sub(value, scale(acrossAxis, dot(value, acrossAxis)));
+    return unit(projected);
+  };
   const rings: Point3[][] = stations.map((station) => {
-    const heightDir = station.heightDir;
-    const wAxis = axis;
-    const hAxis = heightDir;
+    const wAxis = acrossAxis;
+    const hAxis = planBend ? (horizontal(station.radial) ?? station.radial) : station.radial;
+    // The elbow record's `R3`/`R8` (`height`) is the section dimension across
+    // the bend plane (along the bend axis); `R5`/`R7` (`width`) is the
+    // in-plane dimension along the station radius. This matches the connected
+    // ducts' width (side axis) and height (duct-plane normal).
     const corner = (sw: number, sh: number): Point3 => add(
       station.center,
-      add(scale(wAxis, sw * station.width / 2), scale(hAxis, sh * station.height / 2)),
+      add(scale(wAxis, sw * station.height / 2), scale(hAxis, sh * station.width / 2)),
     );
     return [corner(1, 1), corner(1, -1), corner(-1, -1), corner(-1, 1)];
   });

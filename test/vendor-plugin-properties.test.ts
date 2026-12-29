@@ -7,8 +7,11 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 
 import { decode, register } from '../../../plugins/tch/src/index.ts';
+import { attributeRowKey } from '../../../plugins/tch/src/core/attributes.ts';
+import { TCH_CLASS_NAMES } from '../../../plugins/tch/src/core/classes.ts';
 import type {
   PluginCommandDecision,
   PluginCommandRequest,
@@ -18,7 +21,7 @@ import type {
   PluginSelectionRow,
   VendorPluginHost,
 } from '../../../plugins/tch/src/index.ts';
-import { buildRecordsFrame, makeRecord, wallWriter } from './vendor-plugin-fixtures.ts';
+import { BitWriter, buildRecordsFrame, columnWriter, makeRecord, wallWriter } from './vendor-plugin-fixtures.ts';
 
 const WALL_HANDLE = 0x3e868n;
 const WALL_HANDLE_TEXT = '3E868';
@@ -199,4 +202,62 @@ test('edit commands on a TCH record are refused, everything else passes through'
     null,
     'multi-selection is pass-through',
   );
+});
+
+test('attribute rows keep stable keys for encoded names and duplicate suffixes', () => {
+  assert.equal(attributeRowKey('S5'), 'attributes.S5');
+  // Non-ASCII names stay reversible for the host fallback label.
+  assert.equal(attributeRowKey('型号'), 'attributes.%E5%9E%8B%E5%8F%B7');
+  // A literal '#' is encoded so the panel's '#2' duplicate marker is unambiguous.
+  assert.equal(attributeRowKey('a#b'), 'attributes.a%23b');
+});
+
+test('the property panel exposes attribute rows, duplicates and the raw machine tokens', () => {
+  const text = new BitWriter();
+  const column = makeRecord('TCH_COLUMN', 0x57a99n, columnWriter({
+    position: [1, 2, 3],
+    vertices: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }],
+    text,
+    bag: [
+      { name: 'S5', type: 0x65, value: '双层百叶风口' },
+      { name: 'S5', type: 0x65, value: '第二项' },
+      { name: '型号', type: 200, number: 12.5 },
+    ],
+  }), { text });
+  decode(buildRecordsFrame(73n, 74n, [column]));
+
+  const captured: Captured = {};
+  const host = {
+    on(event: string, handler: unknown): void {
+      if (event === 'properties') captured.properties = handler as Captured['properties'];
+    },
+  } as unknown as VendorPluginHost;
+  register(host);
+  assert.ok(captured.properties);
+
+  const panel = captured.properties(selection('57A99'));
+  assert.ok(panel);
+  assert.deepEqual(groupKeys(panel), ['identity', 'attributes', 'geometry']);
+  assert.equal(findRow(panel, 'identity.attributes')?.value, '3');
+  assert.equal(findRow(panel, 'identity.tch_base')?.value, '6');
+  assert.equal(findRow(panel, 'attributes.S5')?.value, '双层百叶风口 (text)');
+  assert.equal(findRow(panel, 'attributes.S5#2')?.value, '第二项 (text)');
+  assert.equal(findRow(panel, 'attributes.%E5%9E%8B%E5%8F%B7')?.value, '12.5 (double)');
+});
+
+test('every registered TCH class has a translation in both i18n catalogs', async () => {
+  const zh = JSON.parse(await readFile(
+    new URL('../../../crates/cad-ui-core/i18n/zh-CN.json', import.meta.url), 'utf8',
+  )) as Record<string, string>;
+  const en = JSON.parse(await readFile(
+    new URL('../../../crates/cad-ui-core/i18n/en.json', import.meta.url), 'utf8',
+  )) as Record<string, string>;
+  assert.ok(TCH_CLASS_NAMES.length > 100);
+  for (const name of TCH_CLASS_NAMES) {
+    const key = `properties.tch.class.${name}`;
+    assert.equal(typeof zh[key], 'string', `zh-CN missing ${key}`);
+    assert.equal(typeof en[key], 'string', `en missing ${key}`);
+    assert.notEqual(zh[key], name, `zh-CN must translate ${name}`);
+    assert.notEqual(en[key], name, `en must translate ${name}`);
+  }
 });

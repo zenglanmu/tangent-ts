@@ -335,8 +335,26 @@ function formatNumber(value: number): string {
   return text === '' || text === '-0' ? '0' : text;
 }
 
-/** Stable attribute row key (`attributes.<name>`), with duplicates suffixed. */
+/**
+ * Stable attribute row key (`attributes.<name>`), with duplicates suffixed.
+ *
+ * The row key has to survive a DOM id/title and stay distinct for names that
+ * differ only outside ASCII (real drawings carry Chinese property names). The
+ * stable alphabet is `[A-Za-z0-9_.$-]`; anything else is UTF-8 percent-encoded
+ * (`%XX`), which the host reverses for the fallback label. Because `#` is
+ * encoded as `%23`, the duplicate suffix (`#2`, ...) appended by the property
+ * panel stays unambiguous.
+ */
 export function attributeRowKey(name: string): string {
-  const sanitized = name.replace(/[^A-Za-z0-9_.$-]/g, '_');
-  return `attributes.${sanitized}`;
+  let encoded = '';
+  for (const char of name) {
+    if (/^[A-Za-z0-9_.$-]$/.test(char)) {
+      encoded += char;
+      continue;
+    }
+    for (const byte of new TextEncoder().encode(char)) {
+      encoded += `%${byte.toString(16).toUpperCase().padStart(2, '0')}`;
+    }
+  }
+  return `attributes.${encoded}`;
 }
