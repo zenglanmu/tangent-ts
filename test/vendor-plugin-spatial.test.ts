@@ -279,11 +279,11 @@ test('spatial opening with source block handles marks block reference path pendi
   }), { handle: handles });
   const frame = buildRecordsFrame(950n, 960n, [opening]);
   const result = decodeView(frame, 'spatial');
-  assert.ok(entityKinds(result).get(0x950n)?.includes(5));
+  assert.ok(entityKinds(result).get(0x950n)?.includes(7));
   assert.ok(diagnostics(result).some(line =>
     line.startsWith('vendor.tch.opening_source_block_pending: 1')));
   const projected = decodeView(frame, 'axon');
-  assert.ok(entityKinds(projected).get(0x950n)?.includes(5));
+  assert.ok(entityKinds(projected).get(0x950n)?.includes(7));
   assert.ok(diagnostics(projected).some(line =>
     line.startsWith('vendor.tch.view_opening_source_block_pending: 1')));
 });
@@ -307,23 +307,25 @@ test('semantics opening refs preserve source block handles for pending detection
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 294n);
   assert.ok(entity);
-  const block = entity.primitives.find(item => item.kind === 5);
-  assert.ok(block && block.kind === 5);
+  const block = entity.primitives.find(item => item.kind === 7);
+  assert.ok(block && block.kind === 7);
   assert.equal(block.block, 0x2b0n);
-  assert.deepEqual(block.scale, { x: 1000, y: 200, z: 2000 });
+  assert.deepEqual(block.targetSize, { x: 1000, y: 200, z: 2000 });
+  assert.equal(block.anchor, 1, 'the real-size 3D block is centred on the opening in XY');
+  assert.equal(block.flags, 0);
   assert.ok(result.diagnostics.some(item =>
     item.includes('vendor.tch.opening_source_block_pending: 1')));
   const projected = renderView(model, { kind: 'axon' });
   const projectedEntity = projected.entities.find(item =>
-    item.handle === 294n && item.primitives.some(primitive => primitive.kind === 5));
+    item.handle === 294n && item.primitives.some(primitive => primitive.kind === 7));
   assert.ok(projectedEntity);
-  const projectedBlock = projectedEntity.primitives.find(item => item.kind === 5);
-  assert.ok(projectedBlock && projectedBlock.kind === 5);
+  const projectedBlock = projectedEntity.primitives.find(item => item.kind === 7);
+  assert.ok(projectedBlock && projectedBlock.kind === 7);
   assert.equal(projectedBlock.block, 0x2b0n);
-  assert.deepEqual(projectedBlock.scale, { x: 1000, y: 200, z: 2000 });
+  assert.deepEqual(projectedBlock.targetSize, { x: 1000, y: 200, z: 2000 });
 });
 
-test('opening source block reference applies mirror signs to scale', () => {
+test('opening source block reference fits its nominal 3D block and keeps mirror handedness', () => {
   const model = modelFromSemantics([{
     sourceHandle: 302n,
     row: {
@@ -338,8 +340,33 @@ test('opening source block reference applies mirror signs to scale', () => {
   const result = renderSpatial(model);
   const entity = result.entities.find(item => item.handle === 302n);
   assert.ok(entity);
+  const block = entity.primitives.find(item => item.kind === 7);
+  assert.ok(block && block.kind === 7);
+  assert.deepEqual(block.targetSize, { x: 1000, y: 200, z: 2000 });
+  assert.deepEqual(block.origin, { x: 10, y: 20, z: 30 });
+  assert.equal(block.anchor, 1);
+  assert.equal(block.flags, 4, 'mirror 3 flips local Y only');
+  assert.ok(Math.abs(block.rotation - Math.PI / 4) < 1e-9);
+});
+
+test('unit-sized 2D symbol block fallback keeps the affine scale and mirror signs', () => {
+  const model = modelFromSemantics([{
+    sourceHandle: 313n,
+    row: {
+      status: 'ok', class: 'TCH_OPENING', units: { scale: 1 },
+      refs: [{ role: 'block2d', handle: '2a0', kind: 'block' }],
+      params: {
+        position: [10, 20, 30], width: 1000, thickness: 200, height: 2000,
+        kind: 1, mirror: 3, angle: Math.PI / 4, segments: [], parts: [],
+      },
+    },
+  }] as never);
+  const result = renderSpatial(model);
+  const entity = result.entities.find(item => item.handle === 313n);
+  assert.ok(entity);
   const block = entity.primitives.find(item => item.kind === 5);
   assert.ok(block && block.kind === 5);
+  assert.equal(block.block, 0x2a0n);
   assert.deepEqual(block.scale, { x: 1000, y: -200, z: 2000 });
   assert.deepEqual(block.origin, { x: 10, y: 20, z: 30 });
   assert.ok(Math.abs(block.rotation - Math.PI / 4) < 1e-9);

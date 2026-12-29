@@ -43,8 +43,13 @@ export const BLOCK_FIT_ANCHOR_CENTER_XY = 1;
 export const BLOCK_FIT_ANCHOR_BOTTOM_CENTER = 2;
 /** Kind-7 fit flags: Y follows the fitted X scale for tall blocks. */
 export const BLOCK_FIT_FLAG_Y_FOLLOW_X = 1;
+/** Kind-7 fit flag: mirror the block about its local YZ (X sign flips). */
+export const BLOCK_FIT_FLAG_MIRROR_X = 2;
+/** Kind-7 fit flag: mirror the block about its local XZ (Y sign flips). */
+export const BLOCK_FIT_FLAG_MIRROR_Y = 4;
 /** Every kind-7 fit flag this host understands. */
-export const BLOCK_FIT_KNOWN_FLAGS = BLOCK_FIT_FLAG_Y_FOLLOW_X;
+export const BLOCK_FIT_KNOWN_FLAGS =
+  BLOCK_FIT_FLAG_Y_FOLLOW_X | BLOCK_FIT_FLAG_MIRROR_X | BLOCK_FIT_FLAG_MIRROR_Y;
 /** Largest kind-7 anchor mode value. */
 export const MAX_BLOCK_FIT_ANCHOR = BLOCK_FIT_ANCHOR_BOTTOM_CENTER;
 /**

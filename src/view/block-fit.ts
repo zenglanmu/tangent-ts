@@ -5,7 +5,10 @@ import {
   BLOCK_FIT_ANCHOR_BOTTOM_CENTER,
   BLOCK_FIT_ANCHOR_CENTER_XY,
   BLOCK_FIT_ANCHOR_ORIGIN,
+  BLOCK_FIT_FLAG_MIRROR_X,
+  BLOCK_FIT_FLAG_MIRROR_Y,
   BLOCK_FIT_FLAG_Y_FOLLOW_X,
+  BLOCK_FIT_KNOWN_FLAGS,
 } from '../abi/types.ts';
 import type { Point3 } from '../core/bit-reader.ts';
 
@@ -13,6 +16,8 @@ export {
   BLOCK_FIT_ANCHOR_BOTTOM_CENTER,
   BLOCK_FIT_ANCHOR_CENTER_XY,
   BLOCK_FIT_ANCHOR_ORIGIN,
+  BLOCK_FIT_FLAG_MIRROR_X,
+  BLOCK_FIT_FLAG_MIRROR_Y,
   BLOCK_FIT_FLAG_Y_FOLLOW_X,
 };
 
@@ -53,7 +58,7 @@ export function blockFitPrimitive(spec: BlockFitSpec): BlockFitPrimitive | null 
   if (!Number.isInteger(anchor) || anchor < 0 || anchor > BLOCK_FIT_ANCHOR_BOTTOM_CENTER) {
     return null;
   }
-  if (!Number.isInteger(flags) || flags < 0 || (flags & ~BLOCK_FIT_FLAG_Y_FOLLOW_X) !== 0) {
+  if (!Number.isInteger(flags) || flags < 0 || (flags & ~BLOCK_FIT_KNOWN_FLAGS) !== 0) {
     return null;
   }
   if (!Number.isFinite(rotation) || Math.abs(rotation) > MAX_BLOCK_FIT_VALUE) return null;

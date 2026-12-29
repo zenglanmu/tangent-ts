@@ -6,7 +6,13 @@ import { readBase6, ClassText, openRecord } from '../../core/base6.ts';
 import { add, bump } from '../../core/diagnostics.ts';
 import { bulgeArc } from '../../core/geometry.ts';
 import { tchBuiltinBlock } from '../../blocks/builtin.ts';
-import { doorWinBlockFit } from '../../view/block-fit.ts';
+import {
+  BLOCK_FIT_ANCHOR_CENTER_XY,
+  BLOCK_FIT_FLAG_MIRROR_X,
+  BLOCK_FIT_FLAG_MIRROR_Y,
+  blockFitPrimitive,
+  doorWinBlockFit,
+} from '../../view/block-fit.ts';
 import type { Primitive } from '../../abi/types.ts';
 import type { WallData } from './wall.ts';
 import type { VendorRecord } from '../../abi/types.ts';
@@ -138,16 +144,32 @@ export function openingSourceBlockPrimitives(opening: OpeningSourceLike): Primit
   const block2d = opening.block2d ?? 0n;
   const xSign = opening.mirror === 1 || opening.mirror === 2 ? -1 : 1;
   const sy = opening.mirror === 2 || opening.mirror === 3 ? -opening.thickness : opening.thickness;
-  const make = (origin: Point3, sx: number, block: bigint): Primitive => ({
+  if (block3d !== 0n) {
+    // Source 3D door/window blocks are drawn at their nominal size (a real-size
+    // `$TCHSYS$DOOR3D` / `$TCHSYS$WIN3D` definition measured in drawing units),
+    // not unit-sized like the 2D symbol blocks. Scale them to fit the opening's
+    // width/thickness/height; the mirror flags keep the opening's handedness.
+    const flags = (xSign < 0 ? BLOCK_FIT_FLAG_MIRROR_X : 0)
+      | (sy < 0 ? BLOCK_FIT_FLAG_MIRROR_Y : 0);
+    const fit = blockFitPrimitive({
+      block: block3d,
+      origin: opening.position,
+      targetSize: { x: opening.width, y: opening.thickness, z: opening.height },
+      rotation: opening.angle,
+      anchor: BLOCK_FIT_ANCHOR_CENTER_XY,
+      flags,
+    });
+    return fit === null ? [] : [fit];
+  }
+  if (block2d === 0n) return [];
+  // The 2D symbol blocks are unit-sized, so the plain affine scale is exact.
+  return [{
     kind: 5,
-    block,
-    origin,
-    scale: { x: sx, y: sy, z: opening.height },
+    block: block2d,
+    origin: opening.position,
+    scale: { x: xSign * opening.width, y: sy, z: opening.height },
     rotation: opening.angle,
-  });
-  const block = block3d !== 0n ? block3d : block2d;
-  if (block === 0n) return [];
-  return [make(opening.position, xSign * opening.width, block)];
+  }];
 }
 
 /**

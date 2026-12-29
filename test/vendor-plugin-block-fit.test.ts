@@ -60,7 +60,7 @@ test('buildResult refuses invalid kind-7 handles, anchors, flags and values', ()
   assert.throws(() => frameWith(fit({ block: 0n })), /vendor\.invalid_block_fit/);
   assert.throws(() => frameWith(fit({ anchor: 3 })), /vendor\.invalid_block_fit/);
   assert.throws(() => frameWith(fit({ anchor: 1.5 })), /vendor\.invalid_block_fit/);
-  assert.throws(() => frameWith(fit({ flags: 2 })), /vendor\.invalid_block_fit/);
+  assert.throws(() => frameWith(fit({ flags: 8 })), /vendor\.invalid_block_fit/);
   assert.throws(() => frameWith(fit({ rotation: Number.POSITIVE_INFINITY })), /vendor\.invalid_block_fit/);
   assert.throws(
     () => frameWith(fit({ targetSize: { x: Number.NaN, y: 1, z: 1 } })),
@@ -84,7 +84,7 @@ test('readResultFrame rejects corrupted kind-7 payloads', () => {
   assert.throws(() => readResultFrame(badAnchor.buffer), /vendor\.invalid_block_fit/);
 
   const badFlags = new Uint8Array(frameWith(fit()));
-  badFlags[118] = 4;
+  badFlags[118] = 8;
   assert.throws(() => readResultFrame(badFlags.buffer), /vendor\.invalid_block_fit/);
 
   const nanTarget = new Uint8Array(frameWith(fit()));
